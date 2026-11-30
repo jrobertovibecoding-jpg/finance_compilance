@@ -15917,15 +15917,65 @@
       f.total += val;
     };
 
+    const _normNomeBenef = (s) => String(s || '').trim().toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    const _toksSigBenef = (norm) => norm.split(' ').filter(t => t && !['DE', 'DA', 'DO', 'DOS', 'DAS'].includes(t));
+    const _mesmaPessoaBenef = (normA, normB) => {
+      if (!normA || !normB) return false;
+      if (normA === normB) return true;
+      const tA = _toksSigBenef(normA);
+      const tB = _toksSigBenef(normB);
+      if (tA.length < 2 || tB.length < 2) return false;
+      if (tA[0] !== tB[0]) return false;
+      const menor = tA.length <= tB.length ? tA : tB;
+      const maior = tA.length <= tB.length ? tB : tA;
+      // Prefixo completo (ex: "DAISY MAIRA CERQUEIRA OLIVEIRA" vs "... OLIVEIRA SANTOS")
+      if (menor.length >= 3 && menor.every((t, i) => maior[i] === t)) return true;
+      // Mesmo primeiro + último sobrenome e tokens intermediários iguais ou iniciais (ex: "JOAO E L A C SANTOS", "ANA CRISTINA S MENEZES")
+      if (tA.length === tB.length && tA[tA.length - 1] === tB[tB.length - 1]) {
+        return tA.every((tok, i) => {
+          const o = tB[i];
+          return tok === o || (tok.length === 1 && o.startsWith(tok)) || (o.length === 1 && tok.startsWith(o));
+        });
+      }
+      return false;
+    };
+
+    const idxBenefPorCpf = {};
     const addBenef = (nome, cpf, filial, nat, val, detalhe = null) => {
       const nomeLimpo = String(nome || '').trim();
-      const key = nomeLimpo.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ');
-      if (!porBeneficiario[key]) {
-        porBeneficiario[key] = { nome: nomeLimpo, cpf: cpf || '-', filial, salarios: 0, domingos: 0, vt: 0, alimentacao: 0, outros: 0, total: 0, pagamentos: [] };
+      const normNome = _normNomeBenef(nomeLimpo);
+      const cpfDig = String(cpf || '').replace(/\D/g, '');
+      const temCpf = cpfDig.length === 11;
+
+      let keyAlvo = temCpf ? idxBenefPorCpf[cpfDig] : null;
+      if (!keyAlvo && porBeneficiario[normNome]) {
+        keyAlvo = normNome;
       }
-      const b = porBeneficiario[key];
+      if (!keyAlvo) {
+        for (const k of Object.keys(porBeneficiario)) {
+          const cand = porBeneficiario[k];
+          const candCpf = String(cand.cpf || '').replace(/\D/g, '');
+          if (temCpf && candCpf.length === 11 && candCpf !== cpfDig) continue;
+          if (_mesmaPessoaBenef(normNome, cand._normNome || _normNomeBenef(cand.nome))) {
+            keyAlvo = k;
+            break;
+          }
+        }
+      }
+
+      if (!keyAlvo) {
+        keyAlvo = normNome || cpfDig || String(Object.keys(porBeneficiario).length + 1);
+        porBeneficiario[keyAlvo] = { nome: nomeLimpo, _normNome: normNome, cpf: cpf || '-', filial, salarios: 0, domingos: 0, vt: 0, alimentacao: 0, outros: 0, total: 0, pagamentos: [] };
+      }
+      const b = porBeneficiario[keyAlvo];
+      if (temCpf) idxBenefPorCpf[cpfDig] = keyAlvo;
       if ((!b.cpf || b.cpf === '-') && cpf && cpf !== '-') {
         b.cpf = cpf;
+      }
+      // Mantém o nome mais completo (evita ficar com versão abreviada)
+      if (nomeLimpo.length > (b.nome || '').length && _toksSigBenef(normNome).filter(t => t.length === 1).length <= _toksSigBenef(b._normNome || '').filter(t => t.length === 1).length) {
+        b.nome = nomeLimpo;
+        b._normNome = normNome;
       }
       if ((!b.filial || b.filial === 'A Classificar' || b.filial === 'Boah - Matriz') && filial && filial !== 'A Classificar') {
         b.filial = filial;
@@ -15976,8 +16026,8 @@
             filial: filColab,
             isPago,
             valor: valItem,
-            comprovanteId: it.comprovante_id || t.primeiro_anexo_id || '',
-            comprovanteNome: it.comprovante_nome || t.primeiro_anexo_nome || ''
+            comprovanteId: it.comprovante_id || '',
+            comprovanteNome: it.comprovante_nome || ''
           });
         });
       } else {
