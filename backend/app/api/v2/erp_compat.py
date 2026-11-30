@@ -2132,6 +2132,11 @@ def _match_texto_comprovante(txt: str, digs: str, txt_norm: str, txt_toks: set[s
         return True
     if nome_norm and len(nome_norm) >= 8 and nome_norm in txt_norm:
         return True
+    if nome_norm and len(nome_norm) >= 10:
+        nome_comp = nome_norm.replace(" ", "")
+        txt_comp = txt_norm.replace(" ", "")
+        if len(nome_comp) >= 8 and nome_comp in txt_comp:
+            return True
     # Remove sufixos societários (LTDA, SA, ME, EPP, EIRELI) que podem ser truncados nos boletos Itaú (ex: 'LT')
     toks_sig = [t for t in toks if t not in {"LTDA", "LT", "SA", "S", "A", "ME", "EPP", "EIRELI", "CIA"}]
     if len(toks_sig) >= 2 and all(t in txt_toks for t in toks_sig[:3]) and len(toks_sig[0]) >= 2:
@@ -2198,7 +2203,9 @@ def _vincular_comprovantes_pdf_folha(
         if not txt.strip():
             continue
         digs = re.sub(r"\D", "", txt)
-        txt_norm = _norm_nome_forn(txt)
+        txt_esp = re.sub(r"(\d)([A-Za-zÀ-ÿ])", r"\1 \2", txt)
+        txt_esp = re.sub(r"([a-zà-ÿ])([A-ZÀ-Ÿ])", r"\1 \2", txt_esp)
+        txt_norm = _norm_nome_forn(txt_esp)
         txt_toks = set(txt_norm.split())
         dv_p, dp_p = _extrair_datas_pagina_comprovante(txt)
         if dv_p:
