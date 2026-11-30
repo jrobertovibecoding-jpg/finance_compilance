@@ -15949,7 +15949,7 @@
       f.total += val;
     };
 
-    const _normNomeBenef = (s) => String(s || '').trim().toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    const _normNomeBenef = (s) => String(s || '').trim().toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Z0-9\s]/g, ' ').replace(/\b(A\s+RIO|ARIO|FUNCIONARIO|USUARIO)\b/g, ' ').replace(/\s+/g, ' ').trim();
     const _toksSigBenef = (norm) => norm.split(' ').filter(t => t && !['DE', 'DA', 'DO', 'DOS', 'DAS'].includes(t));
     const _mesmaPessoaBenef = (normA, normB) => {
       if (!normA || !normB) return false;
@@ -15960,8 +15960,8 @@
       if (tA[0] !== tB[0]) return false;
       const menor = tA.length <= tB.length ? tA : tB;
       const maior = tA.length <= tB.length ? tB : tA;
-      // Prefixo completo (ex: "DAISY MAIRA CERQUEIRA OLIVEIRA" vs "... OLIVEIRA SANTOS")
-      if (menor.length >= 3 && menor.every((t, i) => maior[i] === t)) return true;
+      // Prefixo completo: 2 tokens (ex: "AMARILDO FERREIRA" vs "AMARILDO FERREIRA DOS ANJOS") ou 3+ tokens (ex: "DAISY MAIRA CERQUEIRA OLIVEIRA")
+      if (menor.length >= 2 && menor.every((t, i) => maior[i] === t)) return true;
       // Mesmo primeiro + último sobrenome e tokens intermediários iguais ou iniciais (ex: "JOAO E L A C SANTOS", "ANA CRISTINA S MENEZES")
       if (tA.length === tB.length && tA[tA.length - 1] === tB[tB.length - 1]) {
         return tA.every((tok, i) => {

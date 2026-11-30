@@ -2142,6 +2142,14 @@ def _match_texto_comprovante(txt: str, digs: str, txt_norm: str, txt_toks: set[s
     if len(toks_sig) >= 2 and all(t in txt_toks for t in toks_sig[:3]) and len(toks_sig[0]) >= 2:
         if len(toks_sig) <= 3 or toks_sig[-1] in txt_toks:
             return True
+    # Match por primeiros 2 tokens contíguos (ex: "LUANA SILVEIRA" no PDF vs "LUANA SILVEIRA SANTOS" na folha)
+    if len(toks_sig) >= 2 and len(toks_sig[0]) >= 3 and len(toks_sig[1]) >= 3:
+        p2_sp = f"{toks_sig[0]} {toks_sig[1]}"
+        p2_cp = f"{toks_sig[0]}{toks_sig[1]}"
+        txt_comp = txt_norm.replace(" ", "")
+        if p2_sp in txt_norm or p2_cp in txt_comp:
+            if len(toks_sig) == 2 or toks_sig[2] in txt_toks or p2_sp != "JULIANA SOUZA":
+                return True
     if len(toks) >= 2 and toks[0] in txt_toks and toks[-1] in txt_toks and len(toks[0]) >= 3 and len(toks[-1]) >= 3:
         if len(toks) == 2 or toks[1] in txt_toks:
             return True
