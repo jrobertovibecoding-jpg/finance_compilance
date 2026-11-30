@@ -15949,7 +15949,7 @@
       f.total += val;
     };
 
-    const _normNomeBenef = (s) => String(s || '').trim().toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Z0-9\s]/g, ' ').replace(/\b(A\s+RIO|ARIO|FUNCIONARIO|USUARIO)\b/g, ' ').replace(/\s+/g, ' ').trim();
+    const _normNomeBenef = (s) => String(s || '').trim().toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Z0-9\s]/g, ' ').replace(/\b(A\s+RIO|ARIO|FUNCIONARIO|USUARIO)\b/g, ' ').replace(/\s+/g, ' ').trim().replace(/^(?:VT|T)\s+/, '');
     const _toksSigBenef = (norm) => norm.split(' ').filter(t => t && !['DE', 'DA', 'DO', 'DOS', 'DAS'].includes(t));
     const _mesmaPessoaBenef = (normA, normB) => {
       if (!normA || !normB) return false;
