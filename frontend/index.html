@@ -15563,7 +15563,10 @@
     }
     if (event?.target) event.target.value = '';
     await carregarListaAnexosTitulo();
-    if (typeof carregarDadosIniciais === 'function') carregarDadosIniciais();
+    if (typeof carregarDadosIniciais === 'function') {
+      await carregarDadosIniciais();
+      if (typeof renderizarRelatorioAtual === 'function') renderizarRelatorioAtual();
+    }
   }
 
   async function revincularAnexosTitulo() {
@@ -15582,7 +15585,10 @@
           ? `✅ ${qtd} comprovante(s) vinculados aos colaboradores/títulos!`
           : 'Nenhum novo vínculo encontrado nos PDFs.';
       }
-      if (typeof carregarDadosIniciais === 'function') await carregarDadosIniciais();
+      if (typeof carregarDadosIniciais === 'function') {
+        await carregarDadosIniciais();
+        if (typeof renderizarRelatorioAtual === 'function') renderizarRelatorioAtual();
+      }
     } catch (e) {
       if (elStatus) elStatus.innerText = `❌ ${e.message}`;
       alert('Erro ao re-vincular: ' + e.message);
