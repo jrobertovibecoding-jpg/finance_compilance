@@ -2606,6 +2606,221 @@ def compat_revincular_anexos_titulo(
     }
 
 
+@router.post("/titulos/{id_ref}/anexos/baixar-titulos-pdf")
+def compat_baixar_titulos_pdf_anexos(
+    id_ref: str,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    """Dá baixa automática nos títulos pendentes encontrados nos PDFs de comprovante anexados ao Dossiê."""
+    from pypdf import PdfReader
+
+    _, raw_id = _strip_ref_id(id_ref)
+    titulo = db.query(Titulo).filter(Titulo.tenant_id == ctx.tenant_id, Titulo.id == raw_id).first()
+    if not titulo:
+        raise HTTPException(status_code=404, detail="Título não encontrado.")
+
+    anexos_pdf = (
+        db.query(DocumentoAnexo)
+        .filter(
+            DocumentoAnexo.tenant_id == ctx.tenant_id,
+            DocumentoAnexo.entidade_tipo == "TITULO",
+            DocumentoAnexo.entidade_id == titulo.id,
+        )
+        .order_by(DocumentoAnexo.criado_em.desc())
+        .all()
+    )
+    dt_pgto_map: dict[str, date] = {}
+    tits_alvo_ids: set[str] = {titulo.id}
+
+    for ax in anexos_pdf:
+        if not (ax.nome_original or "").lower().endswith(".pdf"):
+            continue
+        raw_bytes = _baixar_bytes_anexo(ax)
+        if not raw_bytes:
+            continue
+        vinc = _vincular_comprovantes_pdf_folha(db, ctx, titulo, raw_bytes)
+        for v in vinc:
+            if v.get("titulo_id"):
+                tits_alvo_ids.add(v["titulo_id"])
+        try:
+            reader = PdfReader(io.BytesIO(raw_bytes))
+            for page in reader.pages:
+                _, dp_p = _extrair_datas_pagina_comprovante(page.extract_text() or "")
+                if dp_p:
+                    dt_pgto_map.setdefault(titulo.id, dp_p)
+                    for v in vinc:
+                        if v.get("titulo_id"):
+                            dt_pgto_map.setdefault(v["titulo_id"], dp_p)
+        except Exception:
+            pass
+
+    tits_db = (
+        db.query(Titulo)
+        .filter(Titulo.tenant_id == ctx.tenant_id, Titulo.id.in_(list(tits_alvo_ids)))
+        .all()
+    )
+    baixados = []
+    hoje = date.today()
+    for tx in tits_db:
+        if tx.conciliado and tx.status in ("PAGO", "CONCILIADO"):
+            continue
+        dt_bx = dt_pgto_map.get(tx.id) or hoje
+        tx.conciliado = True
+        tx.status = "PAGO"
+        tx.dt_pagamento = dt_bx
+        tx.valor_pago = tx.valor_liquido
+        baixados.append({
+            "id": tx.id,
+            "numero_doc": tx.numero_documento,
+            "favorecido": tx.favorecido_nome,
+            "valor": float(to_dec(tx.valor_liquido)),
+            "dt_pagamento": dt_bx.isoformat(),
+        })
+
+    if baixados:
+        registrar_audit_v2(
+            db,
+            ctx.tenant_id,
+            ctx.usuario,
+            "BAIXA_AUTOMATICA_COMPROVANTE_PDF",
+            "titulos",
+            titulo.id,
+            dados_depois={"qtd_baixados": len(baixados), "titulos": [b["numero_doc"] for b in baixados]},
+            ip=extrair_ip(request),
+        )
+    db.commit()
+    return {"success": True, "qtd_baixados": len(baixados), "baixados": baixados}
+
+
+class FechamentoZipRequest(BaseModel):
+    data_ini: Optional[str] = None
+    data_fim: Optional[str] = None
+    filial: Optional[str] = None
+
+
+@router.post("/relatorios/exportar-fechamento-zip")
+def compat_exportar_fechamento_zip(
+    req: FechamentoZipRequest,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    """Exporta pacote .ZIP de fechamento contábil/auditoria com resumo CSV + anexos dos títulos e comprovantes por colaborador."""
+    import csv
+    import zipfile
+
+    q = db.query(Titulo).filter(Titulo.tenant_id == ctx.tenant_id)
+    if req.data_ini:
+        q = q.filter(Titulo.dt_vencimento >= _parse_date(req.data_ini, date.today()))
+    if req.data_fim:
+        q = q.filter(Titulo.dt_vencimento <= _parse_date(req.data_fim, date.today()))
+    tits = q.order_by(Titulo.dt_vencimento.asc()).all()
+    if not tits:
+        raise HTTPException(status_code=404, detail="Nenhum título encontrado no período selecionado.")
+
+    tit_ids = [t.id for t in tits]
+    tits_map = {t.id: t for t in tits}
+    itens_colab = (
+        db.query(TituloItem)
+        .filter(
+            TituloItem.tenant_id == ctx.tenant_id,
+            TituloItem.titulo_id.in_(tit_ids),
+            TituloItem.unidade == "FOLHA_COLAB",
+        )
+        .all()
+    )
+    colab_by_id = {it.id: it for it in itens_colab}
+
+    anexos_tit = (
+        db.query(DocumentoAnexo)
+        .filter(
+            DocumentoAnexo.tenant_id == ctx.tenant_id,
+            DocumentoAnexo.entidade_tipo == "TITULO",
+            DocumentoAnexo.entidade_id.in_(tit_ids),
+        )
+        .all()
+    )
+    anexos_col = (
+        db.query(DocumentoAnexo)
+        .filter(
+            DocumentoAnexo.tenant_id == ctx.tenant_id,
+            DocumentoAnexo.entidade_tipo == "TITULO_COLAB",
+            DocumentoAnexo.entidade_id.in_(list(colab_by_id.keys())),
+        )
+        .all()
+        if colab_by_id
+        else []
+    )
+    cnt_anexos_tit: dict[str, int] = {}
+    for ax in anexos_tit:
+        cnt_anexos_tit[ax.entidade_id] = cnt_anexos_tit.get(ax.entidade_id, 0) + 1
+
+    buf_zip = io.BytesIO()
+    with zipfile.ZipFile(buf_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        csv_io = io.StringIO()
+        w = csv.writer(csv_io, delimiter=";")
+        w.writerow(["Vencimento", "Data_Pagamento", "Documento", "Favorecido", "CPF_CNPJ", "Valor_Liquido", "Situacao", "Qtd_Anexos"])
+        for t in tits:
+            w.writerow([
+                t.dt_vencimento.isoformat() if t.dt_vencimento else "",
+                t.dt_pagamento.isoformat() if t.dt_pagamento else "",
+                t.numero_documento or "",
+                t.favorecido_nome or "",
+                t.favorecido_doc or "",
+                f"{float(to_dec(t.valor_liquido)):.2f}".replace(".", ","),
+                "PAGO" if t.conciliado else "ABERTO",
+                cnt_anexos_tit.get(t.id, 0),
+            ])
+        zf.writestr("00_RESUMO_FECHAMENTO.csv", ("\ufeff" + csv_io.getvalue()).encode("utf-8"))
+
+        vistos_paths: set[str] = set()
+        def _nome_seguro(s: str, lim: int = 50) -> str:
+            return re.sub(r"[^A-Za-z0-9._-]+", "_", str(s or "").strip())[:lim] or "ITEM"
+
+        for ax in anexos_tit:
+            raw_b = _baixar_bytes_anexo(ax)
+            if not raw_b:
+                continue
+            tx = tits_map.get(ax.entidade_id)
+            pasta = f"Titulos/{_nome_seguro((tx.favorecido_nome if tx else '') or 'GERAL', 40)}_{_nome_seguro((tx.numero_documento if tx else '') or ax.entidade_id[:8], 25)}"
+            arq_path = f"{pasta}/{_nome_seguro(ax.nome_original, 80)}"
+            if arq_path in vistos_paths:
+                arq_path = f"{pasta}/{ax.id[:6]}_{_nome_seguro(ax.nome_original, 70)}"
+            vistos_paths.add(arq_path)
+            zf.writestr(arq_path, raw_b)
+
+        for ax in anexos_col:
+            it = colab_by_id.get(ax.entidade_id)
+            if not it:
+                continue
+            fil = (it.ncm or "Geral").strip()
+            if req.filial and req.filial != "TODAS" and fil != req.filial:
+                continue
+            raw_b = _baixar_bytes_anexo(ax)
+            if not raw_b:
+                continue
+            pasta = f"Colaboradores/{_nome_seguro(fil, 30)}/{_nome_seguro(it.descricao, 45)}"
+            arq_path = f"{pasta}/{_nome_seguro(ax.nome_original, 80)}"
+            if arq_path in vistos_paths:
+                arq_path = f"{pasta}/{ax.id[:6]}_{_nome_seguro(ax.nome_original, 70)}"
+            vistos_paths.add(arq_path)
+            zf.writestr(arq_path, raw_b)
+
+    buf_zip.seek(0)
+    slug_ini = (req.data_ini or date.today().isoformat()).replace("-", "")
+    slug_fim = (req.data_fim or date.today().isoformat()).replace("-", "")
+    nome_zip = f"Fechamento_{slug_ini}_{slug_fim}.zip"
+    return Response(
+        content=buf_zip.getvalue(),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{nome_zip}"',
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
+    )
+
+
 @router.get("/anexos/{anexo_id}/download")
 def compat_download_anexo(
     anexo_id: str,
