@@ -15962,6 +15962,8 @@
       const maior = tA.length <= tB.length ? tB : tA;
       // Prefixo completo: 2 tokens (ex: "AMARILDO FERREIRA" vs "AMARILDO FERREIRA DOS ANJOS") ou 3+ tokens (ex: "DAISY MAIRA CERQUEIRA OLIVEIRA")
       if (menor.length >= 2 && menor.every((t, i) => maior[i] === t)) return true;
+      // Primeiro + último sobrenome quando um dos registros tem apenas 2 tokens (ex: "LILIA PINTO" vs "LILIA DE JESUS PINTO")
+      if (tA[tA.length - 1] === tB[tB.length - 1] && (tA.length === 2 || tB.length === 2)) return true;
       // Mesmo primeiro + último sobrenome e tokens intermediários iguais ou iniciais (ex: "JOAO E L A C SANTOS", "ANA CRISTINA S MENEZES")
       if (tA.length === tB.length && tA[tA.length - 1] === tB[tB.length - 1]) {
         return tA.every((tok, i) => {
