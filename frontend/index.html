@@ -9362,6 +9362,7 @@
         } else {
           // Segue exatamente o XML: não mantém retenções sugeridas pelo CNAE quando a nota não retém
           if (el) el.value = '0.00';
+          if (chkEl) chkEl.checked = false;
         }
       });
       if (typeof alternarVisibilidadeRetencoes === 'function') {
@@ -9388,9 +9389,12 @@
     if (elItemLc && lcAntesForn) elItemLc.value = lcAntesForn;
     if (elCtn && ctnAntesForn) elCtn.value = ctnAntesForn;
     if (resumoTipo === 'NFS-e Serviço') {
+      const mapChkIds = { ret_iss: 'chk_iss', ret_irrf: 'chk_irrf', ret_pis: 'chk_pis', ret_cofins: 'chk_cofins', ret_csll: 'chk_csll' };
       retAntesForn.forEach(([id, v]) => {
         const el = document.getElementById(id);
+        const chkEl = document.getElementById(mapChkIds[id]);
         if (el) el.value = v;
+        if (chkEl) chkEl.checked = (parseFloat(v) || 0) > 0;
       });
       if (typeof alternarVisibilidadeRetencoes === 'function') {
         alternarVisibilidadeRetencoes(temRetAntesForn);
