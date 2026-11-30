@@ -2539,6 +2539,61 @@ async def compat_upload_anexo_titulo(
     }
 
 
+def _baixar_bytes_anexo(anexo: DocumentoAnexo) -> Optional[bytes]:
+    sb_url, sb_key, sb_bucket = _supabase_storage_cfg()
+    if sb_url and sb_key:
+        dl_resp = requests.get(
+            f"{sb_url}/storage/v1/object/{sb_bucket}/{anexo.storage_key}",
+            headers={"Authorization": f"Bearer {sb_key}", "apikey": sb_key},
+            timeout=25,
+        )
+        if dl_resp.status_code >= 400:
+            return None
+        return dl_resp.content
+    arq = _diretorio_anexos_base() / anexo.storage_key
+    if not arq.exists():
+        return None
+    return arq.read_bytes()
+
+
+@router.post("/titulos/{id_ref}/anexos/revincular")
+def compat_revincular_anexos_titulo(
+    id_ref: str,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "SOLICITANTE")),
+    db: Session = Depends(get_db),
+):
+    """Reprocessa os PDFs já anexados no Dossiê do título para vincular comprovantes individuais aos colaboradores/títulos."""
+    _, raw_id = _strip_ref_id(id_ref)
+    titulo = db.query(Titulo).filter(Titulo.tenant_id == ctx.tenant_id, Titulo.id == raw_id).first()
+    if not titulo:
+        raise HTTPException(status_code=404, detail="Título não encontrado.")
+
+    anexos_pdf = (
+        db.query(DocumentoAnexo)
+        .filter(
+            DocumentoAnexo.tenant_id == ctx.tenant_id,
+            DocumentoAnexo.entidade_tipo == "TITULO",
+            DocumentoAnexo.entidade_id == titulo.id,
+        )
+        .order_by(DocumentoAnexo.criado_em.desc())
+        .all()
+    )
+    vinculados_total = []
+    for ax in anexos_pdf:
+        if not (ax.nome_original or "").lower().endswith(".pdf"):
+            continue
+        raw_bytes = _baixar_bytes_anexo(ax)
+        if not raw_bytes:
+            continue
+        vinculados_total.extend(_vincular_comprovantes_pdf_folha(db, ctx, titulo, raw_bytes))
+    db.commit()
+    return {
+        "success": True,
+        "comprovantes_vinculados": len(vinculados_total),
+        "colaboradores_vinculados": vinculados_total,
+    }
+
+
 @router.get("/anexos/{anexo_id}/download")
 def compat_download_anexo(
     anexo_id: str,

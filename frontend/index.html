@@ -3462,7 +3462,10 @@
 
     <div style="padding: 12px 16px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
       <input type="file" id="input-upload-anexo-titulo" accept=".pdf,.png,.jpg,.jpeg,.webp,.xml" multiple style="display: none;" onchange="enviarAnexosTitulo(event)">
-      <button type="button" class="tool-btn primary" onclick="document.getElementById('input-upload-anexo-titulo').click()" style="padding: 5px 12px; font-size: 11.5px;">+ Anexar Arquivo (PDF / Imagem / XML)</button>
+      <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+        <button type="button" class="tool-btn primary" onclick="document.getElementById('input-upload-anexo-titulo').click()" style="padding: 5px 12px; font-size: 11.5px;">+ Anexar Arquivo (PDF / Imagem / XML)</button>
+        <button type="button" class="tool-btn" onclick="revincularAnexosTitulo()" title="Reprocessar PDFs já anexados para vincular aos colaboradores e títulos" style="padding: 5px 10px; font-size: 11px; border-color: #0284c7; color: #0369a1; background: #e0f2fe; font-weight: 700;">🔄 Re-vincular PDFs</button>
+      </div>
       <span id="modal-anexos-status" style="font-size: 11px; font-weight: 600; color: #0369a1;"></span>
     </div>
 
@@ -15561,6 +15564,29 @@
     if (event?.target) event.target.value = '';
     await carregarListaAnexosTitulo();
     if (typeof carregarDadosIniciais === 'function') carregarDadosIniciais();
+  }
+
+  async function revincularAnexosTitulo() {
+    if (!_anexoTituloIdAtual) return;
+    const elStatus = document.getElementById('modal-anexos-status');
+    if (elStatus) elStatus.innerText = 'Reprocessando PDFs anexados...';
+    try {
+      const resp = await apiFetch(`${API_BASE}/titulos/${encodeURIComponent(_anexoTituloIdAtual)}/anexos/revincular`, {
+        method: 'POST'
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.detail || 'Falha ao re-vincular');
+      const qtd = Number(data.comprovantes_vinculados || 0);
+      if (elStatus) {
+        elStatus.innerText = qtd > 0
+          ? `✅ ${qtd} comprovante(s) vinculados aos colaboradores/títulos!`
+          : 'Nenhum novo vínculo encontrado nos PDFs.';
+      }
+      if (typeof carregarDadosIniciais === 'function') await carregarDadosIniciais();
+    } catch (e) {
+      if (elStatus) elStatus.innerText = `❌ ${e.message}`;
+      alert('Erro ao re-vincular: ' + e.message);
+    }
   }
 
   async function baixarAnexoTitulo(anexoId, nomeArquivo) {
