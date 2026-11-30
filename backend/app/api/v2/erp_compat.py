@@ -2199,8 +2199,12 @@ def _vincular_comprovantes_pdf_folha(
     datas_pgto_pdf: set[date] = set()
     datas_venc_pdf: set[date] = set()
     for p_idx, page in enumerate(reader.pages):
-        txt = page.extract_text() or ""
-        if not txt.strip():
+        try:
+            txt_layout = page.extract_text(extraction_mode="layout") or ""
+        except Exception:
+            txt_layout = ""
+        txt = (txt_layout + "\n" + (page.extract_text() or "")).strip()
+        if not txt:
             continue
         digs = re.sub(r"\D", "", txt)
         txt_esp = re.sub(r"(\d)([A-Za-zÀ-ÿ])", r"\1 \2", txt)

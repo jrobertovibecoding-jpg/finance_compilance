@@ -16048,6 +16048,7 @@
           somaTituloFiltrado += valItem;
           benefsDoLanc.push({ nome: nomeColab, cpf: cpfColab || '-', filial: filColab, valor: valItem });
           addFilialBucket(filColab, nat, valItem);
+          const ehBoletoOperadora = (nat === 'ALIMENTACAO' || nat === 'VT' || /TICKET|SALVADOR|TRANSCARD|METROPASSE/i.test(favNome));
           addBenef(nomeColab, cpfColab, filColab, nat, valItem, {
             vencimento: t.vencimento || '',
             dataBaixa: t.data_baixa || '',
@@ -16058,8 +16059,8 @@
             filial: filColab,
             isPago,
             valor: valItem,
-            comprovanteId: it.comprovante_id || '',
-            comprovanteNome: it.comprovante_nome || ''
+            comprovanteId: it.comprovante_id || (ehBoletoOperadora ? (t.primeiro_anexo_id || '') : ''),
+            comprovanteNome: it.comprovante_nome || (ehBoletoOperadora ? (t.primeiro_anexo_nome || '') : '')
           });
         });
       } else {
