@@ -7639,10 +7639,12 @@
     }
     setVal('item_lc116', t.item_lc116 || '');
     if (t.ccusto || t.categoria) {
-      const catVal = t.ccusto || t.categoria;
-      setVal('categoria_rapida_aba1', catVal);
-      const elCat = document.getElementById('categoria_rapida_aba1');
-      if (elCat && typeof autocompletarCategoriaLive === 'function') autocompletarCategoriaLive(elCat);
+      const catVal = String(t.ccusto || t.categoria || '').trim();
+      if (catVal && !/^(Boah|Solar|LALUA)\s*-/i.test(catVal)) {
+        setVal('categoria_rapida_aba1', catVal);
+        const elCat = document.getElementById('categoria_rapida_aba1');
+        if (elCat && typeof autocompletarCategoriaLive === 'function') autocompletarCategoriaLive(elCat);
+      }
     }
     setVal('solicitante_despesa_aba1', t.solicitante || '');
     setVal('solicitante_despesa', t.solicitante || '');
@@ -11364,7 +11366,13 @@
         <td>
           <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
             <span style="font-size: 9.5px; font-weight: 800; background: ${badgeFormaBg}; color: ${badgeFormaCor}; padding: 1px 6px; border-radius: 3px; white-space: nowrap;">${escapeHtml(formaUp)}</span>
-            <span style="font-weight: 600; color: #090d16; font-size: 11.5px;">${escapeHtml(limparHistoricoRedundante(item.descricao || item.historico))}</span>
+            <span style="font-weight: 600; color: #090d16; font-size: 11.5px;">${(() => {
+              const descLimpa = limparHistoricoRedundante(item.descricao || item.historico);
+              if ((item.tipo_doc === 'DOMINGO_FERIADO' || String(item.numero_doc || '').startsWith('DOM-')) && /^(?:(?:Boah|Solar|LALUA)\s*-\s*)?(Matriz|Barra|Paseo|Horto|SDB|Vilas|Geral)$/i.test(String(descLimpa || '').trim())) {
+                return escapeHtml(`Domingos e Feriados Trabalhados — ${descLimpa}`);
+              }
+              return escapeHtml(descLimpa);
+            })()}</span>
           </div>
         </td>
 
