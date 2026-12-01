@@ -1670,8 +1670,12 @@ def compat_conciliar_grupo(
         ctx.usuario,
         "CONCILIAR_GRUPO_ERP",
         "titulos",
-        ",".join(ids_limpos[:3]),
-        dados_depois={"qtd_titulos": len(titulos), "valor_extrato": str(extrato_val)},
+        ids_limpos[0] if ids_limpos else "LOTE",
+        dados_depois={
+            "qtd_titulos": len(titulos),
+            "valor_extrato": str(extrato_val),
+            "titulo_ids": ids_limpos,
+        },
         ip=extrair_ip(request),
     )
     db.commit()

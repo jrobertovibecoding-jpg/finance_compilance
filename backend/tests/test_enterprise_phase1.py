@@ -1,7 +1,9 @@
 from fastapi.testclient import TestClient
 from sqlalchemy import inspect
 
-from app.db.session import get_engine
+from app.api.v2.deps import registrar_audit_v2
+from app.db.models import AuditLog
+from app.db.session import get_engine, get_sessionmaker, set_rls_context
 from app.main import app
 
 
@@ -118,3 +120,70 @@ def test_refresh_v2_retorna_tenant_metadata(isolated_env):
             "nome_fantasia": "Empresa Refresh Meta",
             "slug": reg["tenant"]["slug"],
         }
+
+
+def test_conciliar_grupo_audit_log_nao_estoura_varchar_64(client):
+    reg = _criar_tenant(client, "Empresa Conciliacao", "11.222.333/0001-81", "conc_grupo@empresa.com.br")
+    hdr = {"Authorization": f"Bearer {reg['access_token']}"}
+
+    tit_ids = []
+    for idx in range(1, 4):
+        r_tit = client.post(
+            "/api/v2/titulos",
+            headers=hdr,
+            json={
+                "empresa_id": reg["empresa_padrao_id"],
+                "numero_documento": f"NF-GRP-{idx}",
+                "favorecido_nome": f"Fornecedor {idx}",
+                "dt_emissao": "2026-12-01",
+                "dt_vencimento": "2026-12-10",
+                "valor_bruto": "100.00",
+            },
+        )
+        assert r_tit.status_code == 201, r_tit.text
+        tit_ids.append(r_tit.json()["id"])
+
+    r_conc = client.post(
+        "/api/v2/erp/conciliar-grupo",
+        headers=hdr,
+        json={
+            "titulo_ids": tit_ids,
+            "extrato_valor": 300.00,
+            "extrato_data": "2026-12-01",
+        },
+    )
+    assert r_conc.status_code == 200, r_conc.text
+    assert r_conc.json()["qtd_titulos"] == 3
+
+    SessionLocal = get_sessionmaker()
+    db = SessionLocal()
+    try:
+        set_rls_context(db, reg["tenant"]["id"])
+        log_grupo = (
+            db.query(AuditLog)
+            .filter(AuditLog.tenant_id == reg["tenant"]["id"], AuditLog.acao == "CONCILIAR_GRUPO_ERP")
+            .first()
+        )
+        assert log_grupo is not None
+        assert len(log_grupo.entidade_id) <= 64
+        assert log_grupo.entidade_id == tit_ids[0]
+        assert set(log_grupo.dados_depois["titulo_ids"]) == set(tit_ids)
+
+        registrar_audit_v2(
+            db,
+            reg["tenant"]["id"],
+            None,
+            "ACAO_" + ("X" * 80),
+            "ENT_" + ("Y" * 80),
+            "ID_" + ("Z" * 100),
+            ip="1.2.3.4",
+        )
+        db.commit()
+
+        logs_todos = db.query(AuditLog).filter(AuditLog.tenant_id == reg["tenant"]["id"]).all()
+        trunc_log = [l for l in logs_todos if l.acao.startswith("ACAO_")][0]
+        assert len(trunc_log.acao) == 60
+        assert len(trunc_log.entidade) == 60
+        assert len(trunc_log.entidade_id) == 64
+    finally:
+        db.close()
