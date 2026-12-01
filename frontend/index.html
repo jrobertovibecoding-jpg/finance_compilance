@@ -963,9 +963,12 @@
           <span id="badge-subtab-adiantamentos" style="background: #cbd5e1; color: #0f172a; padding: 0 6px; border-radius: 10px; font-size: 10px;">0</span>
         </button>
       </div>
-      <span id="subtab-lanc-dica" style="font-size: 10.5px; color: #334155; font-weight: 600;">
-        Lançamento direto de NFS-e, NF-e, Boletos, Recibos e Retenções
-      </span>
+      <div style="display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+        <span id="subtab-lanc-dica" style="font-size: 10.5px; color: #334155; font-weight: 600;">
+          Lançamento direto de NFS-e, NF-e, Boletos, Recibos e Retenções
+        </span>
+        <button type="button" class="tool-btn" onclick="abrirModalFormularioCaixa()" style="background: #fffbeb; border-color: #f59e0b; color: #92400e; font-weight: 700; padding: 4px 10px; font-size: 11px;" title="Gerar formulário/recibo imprimível para despesas sem nota fiscal (colocar no caixa)">🧾 Formulário p/ Caixa</button>
+      </div>
     </div>
 
     <!-- ALERTA DE DUPLICIDADE DETALHADO -->
@@ -3826,6 +3829,129 @@
     <div id="det-tit-conteudo" style="padding: 14px 16px; overflow-y: auto; flex: 1; background: #f8fafc; font-size: 11.5px;"></div>
 
     <div id="det-tit-acoes" style="padding: 10px 16px; background: #ffffff; border-top: 1px solid #cbd5e1; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;"></div>
+  </div>
+</div>
+
+<!-- ==================== MODAL FORMULÁRIO DE DESPESA PARA CAIXA (SEM DOCUMENTO FISCAL) ==================== -->
+<div id="modal-formulario-caixa" onclick="if(event.target===this) fecharModalFormularioCaixa()" style="display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, 0.75); backdrop-filter: blur(3px); z-index: 100080; justify-content: center; align-items: center; padding: 14px;">
+  <div style="background: #ffffff; border: 2px solid #004b87; border-radius: 6px; width: 920px; max-width: 97vw; max-height: 92vh; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.45);">
+    <div class="no-print" style="background: linear-gradient(to right, #003661, #004b87); color: #ffffff; padding: 10px 16px; display: flex; justify-content: space-between; align-items: center; gap: 8px; border-bottom: 3px solid #f59e0b;">
+      <div style="font-weight: 800; font-size: 12.5px;">🧾 Formulário de Despesa para Caixa (Sem Documento Fiscal)</div>
+      <button type="button" onclick="fecharModalFormularioCaixa()" style="background: transparent; border: none; color: #ffffff; cursor: pointer; font-size: 16px; font-weight: 700;">✕</button>
+    </div>
+
+    <div style="padding: 14px 16px; overflow-y: auto; flex: 1; background: #e2e8f0;">
+      <datalist id="datalist-fcx-fornecedores"></datalist>
+
+      <!-- PAINEL DE PREENCHIMENTO (NÃO IMPRIME) -->
+      <div class="no-print" style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 5px; padding: 12px; margin-bottom: 14px;">
+        <div style="font-size: 10.5px; font-weight: 800; color: #004b87; text-transform: uppercase; margin-bottom: 8px; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px;">
+          Dados do Formulário / Recibo Interno (Atualiza a folha A4 abaixo em tempo real)
+        </div>
+
+        <div style="display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 8px; margin-bottom: 8px;">
+          <div>
+            <label style="display: block; font-size: 10px; font-weight: 700; color: #334155; margin-bottom: 2px;">Modelo do Formulário</label>
+            <select id="fcx-tipo-doc" onchange="renderizarPreviewFormularioCaixa()" style="width: 100%; padding: 5px 6px; border: 1px solid #94a3b8; border-radius: 3px; font-size: 11px; font-weight: 600; background: #fff;">
+              <option value="FORMULÁRIO DE DESPESA SEM DOCUMENTO FISCAL">Formulário de Despesa Sem Documento Fiscal</option>
+              <option value="RECIBO DE ALUGUEL / LOCAÇÃO">Recibo de Aluguel / Locação</option>
+              <option value="COMPROVANTE DE PAGAMENTO / CAIXA">Comprovante de Pagamento / Caixa</option>
+              <option value="AUTORIZAÇÃO DE SAÍDA DE CAIXA">Autorização de Saída de Caixa</option>
+            </select>
+          </div>
+          <div>
+            <label style="display: block; font-size: 10px; font-weight: 700; color: #334155; margin-bottom: 2px;">Protocolo / Nº</label>
+            <input type="text" id="fcx-protocolo" oninput="renderizarPreviewFormularioCaixa()" placeholder="FCX-202612-001" style="width: 100%; padding: 5px 6px; border: 1px solid #94a3b8; border-radius: 3px; font-size: 11px; font-family: monospace; font-weight: 700;">
+          </div>
+          <div>
+            <label style="display: block; font-size: 10px; font-weight: 700; color: #334155; margin-bottom: 2px;">Competência</label>
+            <input type="text" id="fcx-competencia" oninput="renderizarPreviewFormularioCaixa()" placeholder="12/2026" style="width: 100%; padding: 5px 6px; border: 1px solid #94a3b8; border-radius: 3px; font-size: 11px;">
+          </div>
+          <div>
+            <label style="display: block; font-size: 10px; font-weight: 700; color: #334155; margin-bottom: 2px;">Data</label>
+            <input type="date" id="fcx-data" onchange="renderizarPreviewFormularioCaixa()" style="width: 100%; padding: 4px 6px; border: 1px solid #94a3b8; border-radius: 3px; font-size: 11px;">
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1.5fr 2fr 1.2fr; gap: 8px; margin-bottom: 8px;">
+          <div>
+            <label style="display: block; font-size: 10px; font-weight: 700; color: #334155; margin-bottom: 2px;">Empresa Pagadora / Filial</label>
+            <input type="text" id="fcx-empresa-pagadora" oninput="renderizarPreviewFormularioCaixa()" placeholder="Empresa / Filial" style="width: 100%; padding: 5px 6px; border: 1px solid #94a3b8; border-radius: 3px; font-size: 11px; font-weight: 600;">
+          </div>
+          <div>
+            <label style="display: block; font-size: 10px; font-weight: 700; color: #334155; margin-bottom: 2px;">Favorecido / Beneficiário (busca do cadastro)</label>
+            <input type="text" id="fcx-favorecido" list="datalist-fcx-fornecedores" oninput="aoSelecionarFornecedorFormCaixa(this.value); renderizarPreviewFormularioCaixa();" placeholder="Ex: LAPA PATRIMONIAL LTDA" style="width: 100%; padding: 5px 6px; border: 1px solid #94a3b8; border-radius: 3px; font-size: 11px; font-weight: 700;">
+          </div>
+          <div>
+            <label style="display: block; font-size: 10px; font-weight: 700; color: #334155; margin-bottom: 2px;">CNPJ / CPF</label>
+            <input type="text" id="fcx-cnpj" oninput="renderizarPreviewFormularioCaixa()" placeholder="38.265.141/0001-09" style="width: 100%; padding: 5px 6px; border: 1px solid #94a3b8; border-radius: 3px; font-size: 11px; font-family: monospace;">
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1.4fr 1fr 1.2fr; gap: 8px; margin-bottom: 8px;">
+          <div>
+            <label style="display: block; font-size: 10px; font-weight: 700; color: #334155; margin-bottom: 2px;">Telefone</label>
+            <input type="text" id="fcx-telefone" oninput="renderizarPreviewFormularioCaixa()" placeholder="(71) 9184-4875" style="width: 100%; padding: 5px 6px; border: 1px solid #94a3b8; border-radius: 3px; font-size: 11px;">
+          </div>
+          <div>
+            <label style="display: block; font-size: 10px; font-weight: 700; color: #334155; margin-bottom: 2px;">E-mail</label>
+            <input type="text" id="fcx-email" oninput="renderizarPreviewFormularioCaixa()" placeholder="contato@favorecido.com" style="width: 100%; padding: 5px 6px; border: 1px solid #94a3b8; border-radius: 3px; font-size: 11px;">
+          </div>
+          <div>
+            <label style="display: block; font-size: 10px; font-weight: 700; color: #004b87; margin-bottom: 2px;">Valor (R$) *</label>
+            <input type="number" step="0.01" min="0" id="fcx-valor" oninput="renderizarPreviewFormularioCaixa()" placeholder="0.00" style="width: 100%; padding: 5px 6px; border: 1px solid #0284c7; border-radius: 3px; font-size: 11.5px; font-weight: 800; color: #004b87;">
+          </div>
+          <div>
+            <label style="display: block; font-size: 10px; font-weight: 700; color: #334155; margin-bottom: 2px;">Forma de Pagamento</label>
+            <select id="fcx-forma-pgto" onchange="renderizarPreviewFormularioCaixa()" style="width: 100%; padding: 5px 6px; border: 1px solid #94a3b8; border-radius: 3px; font-size: 11px; background: #fff;">
+              <option value="PIX">PIX</option>
+              <option value="Transferência Bancária">Transferência Bancária</option>
+              <option value="Dinheiro / Caixa">Dinheiro / Caixa</option>
+              <option value="Débito em Conta">Débito em Conta</option>
+              <option value="Boleto">Boleto</option>
+              <option value="Cartão Corporativo">Cartão Corporativo</option>
+            </select>
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1.3fr 1.3fr 1fr; gap: 8px; margin-bottom: 8px;">
+          <div>
+            <label style="display: block; font-size: 10px; font-weight: 700; color: #334155; margin-bottom: 2px;">Chave PIX / Banco / Ag / Conta</label>
+            <input type="text" id="fcx-dados-pgto" oninput="renderizarPreviewFormularioCaixa()" placeholder="Chave PIX ou Banco/Ag/Cc" style="width: 100%; padding: 5px 6px; border: 1px solid #94a3b8; border-radius: 3px; font-size: 11px; font-family: monospace;">
+          </div>
+          <div>
+            <label style="display: block; font-size: 10px; font-weight: 700; color: #334155; margin-bottom: 2px;">Categoria / Centro de Custo</label>
+            <input type="text" id="fcx-categoria" list="lista-categorias-oficiais" oninput="renderizarPreviewFormularioCaixa()" placeholder="Ex: 21101 - Aluguel" style="width: 100%; padding: 5px 6px; border: 1px solid #94a3b8; border-radius: 3px; font-size: 11px;">
+          </div>
+          <div>
+            <label style="display: block; font-size: 10px; font-weight: 700; color: #334155; margin-bottom: 2px;">Responsável / Solicitante</label>
+            <input type="text" id="fcx-solicitante" oninput="renderizarPreviewFormularioCaixa()" placeholder="Financeiro / Diretoria" style="width: 100%; padding: 5px 6px; border: 1px solid #94a3b8; border-radius: 3px; font-size: 11px;">
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1.2fr 1.8fr; gap: 8px;">
+          <div>
+            <label style="display: block; font-size: 10px; font-weight: 700; color: #334155; margin-bottom: 2px;">Descrição / Referente a *</label>
+            <input type="text" id="fcx-descricao" oninput="renderizarPreviewFormularioCaixa()" placeholder="Ex: Aluguel do Ateliê" style="width: 100%; padding: 5px 6px; border: 1px solid #94a3b8; border-radius: 3px; font-size: 11px; font-weight: 600;">
+          </div>
+          <div>
+            <label style="display: block; font-size: 10px; font-weight: 700; color: #334155; margin-bottom: 2px;">Justificativa (Ausência de Documento Fiscal)</label>
+            <input type="text" id="fcx-justificativa" oninput="renderizarPreviewFormularioCaixa()" value="Despesa sem emissão de documento fiscal (contrato / recibo interno para arquivo no caixa e contabilidade)." style="width: 100%; padding: 5px 6px; border: 1px solid #94a3b8; border-radius: 3px; font-size: 11px;">
+          </div>
+        </div>
+      </div>
+
+      <!-- PRÉ-VISUALIZAÇÃO DO DOCUMENTO A4 IMPRIMÍVEL -->
+      <div id="form-caixa-documento-imprimir" style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; padding: 20px 24px; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.1);"></div>
+    </div>
+
+    <div class="no-print" style="padding: 10px 16px; background: #ffffff; border-top: 1px solid #cbd5e1; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+      <button type="button" id="fcx-btn-lancar-pagar" class="tool-btn" onclick="lancarFormularioCaixaNoContasPagar()" style="background: #ecfdf5; border-color: #10b981; color: #065f46; font-weight: 700;" title="Preenche os campos da Aba 1 para gravar no Contas a Pagar">💾 Preencher no Contas a Pagar</button>
+      <div style="display: flex; gap: 8px;">
+        <button type="button" class="tool-btn" onclick="fecharModalFormularioCaixa()">Fechar</button>
+        <button type="button" class="tool-btn primary" onclick="imprimirFormularioCaixa()" style="background: #004b87; border-color: #003661; color: #ffffff; font-weight: 700;">🖨️ Imprimir / Salvar PDF (A4)</button>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -11464,6 +11590,7 @@
           <button type="button" class="tool-btn" onclick="fecharModalDetalhesTitulo(); abrirModalEdicaoTitulo('${item.id}')">${bimerIcon('pencil', 'bimer-svg-xs')} Editar</button>
           <button type="button" class="tool-btn" onclick="fecharModalDetalhesTitulo(); repetirLancamentoTitulo('${item.id}')">${bimerIcon('refresh', 'bimer-svg-xs')} Repetir / Clonar</button>
           <button type="button" class="tool-btn" onclick="fecharModalDetalhesTitulo(); abrirFolhaRostoTitulo('${item.id}')">${bimerIcon('printer', 'bimer-svg-xs')} Folha de Rosto</button>
+          <button type="button" class="tool-btn" style="border-color: #f59e0b; color: #92400e; background: #fffbeb; font-weight: 700;" onclick="fecharModalDetalhesTitulo(); abrirModalFormularioCaixa('${item.id}')" title="Gerar formulário / comprovante para arquivo no caixa">🧾 Formulário p/ Caixa</button>
           <button type="button" class="tool-btn" style="border-color: #0284c7; color: #0369a1; background: #e0f2fe; font-weight: 700;" onclick="abrirModalAnexosTitulo('${item.id}', 'Doc: ${escapeHtml(item.numero_doc || '-').replace(/'/g, '')} • ${escapeHtml(item.favorecido || '-').replace(/'/g, '')}')">Dossiê / Anexos${item.anexos_count > 0 ? ` (${item.anexos_count})` : ''}</button>
           <button type="button" class="tool-btn" style="border-color: #7c3aed; color: #5b21b6; background: #f5f3ff; font-weight: 700;" onclick="abrirModalBeneficiariosTitulo('${item.id}')">👥 Beneficiários / Rateio${(item.itens && item.itens.some(x => x.unidade === 'FOLHA_COLAB')) ? ` (${item.itens.filter(x => x.unidade === 'FOLHA_COLAB').length})` : ''}</button>
           <button type="button" class="tool-btn" style="border-color: #c084fc; color: #6b21a8; background: #faf5ff; font-weight: 700;" onclick="abrirModalFaccaoParaTitulo('${item.id}')" title="Informar ou editar Modelo, Peças, NF Remessa 5901 e Matéria-Prima deste lançamento">🧵 Facção / Romaneio</button>
@@ -11697,6 +11824,355 @@
 
   function fecharFolhaRosto() {
     document.getElementById('modal-folha-rosto').style.display = 'none';
+  }
+
+  /* ==========================================================================
+     FORMULÁRIO DE DESPESA PARA CAIXA (SEM DOCUMENTO FISCAL)
+     ========================================================================== */
+
+  function popularDatalistFornecedoresFormCaixa() {
+    const dl = document.getElementById('datalist-fcx-fornecedores');
+    if (!dl) return;
+    const lista = Array.isArray(LISTA_FORNECEDORES) ? LISTA_FORNECEDORES : [];
+    dl.innerHTML = lista.map((f) => {
+      const nome = f.razao_social || f.nome_fantasia || '';
+      const doc = f.cnpj_cpf ? ` — ${f.cnpj_cpf}` : '';
+      return `<option value="${escapeHtml(nome)}">${escapeHtml(nome + doc)}</option>`;
+    }).join('');
+  }
+
+  function aoSelecionarFornecedorFormCaixa(nomeDigitado) {
+    const termo = (nomeDigitado || '').trim().toLowerCase();
+    if (!termo || !Array.isArray(LISTA_FORNECEDORES)) return;
+    const termoLimpo = termo.replace(/\D/g, '');
+    const forn = LISTA_FORNECEDORES.find((f) => {
+      const rz = String(f.razao_social || '').trim().toLowerCase();
+      const nf = String(f.nome_fantasia || '').trim().toLowerCase();
+      const doc = String(f.cnpj_cpf || '').replace(/\D/g, '');
+      return rz === termo || nf === termo || (termoLimpo && doc && doc === termoLimpo);
+    });
+    if (!forn) return;
+
+    const elCnpj = document.getElementById('fcx-cnpj');
+    const elCat = document.getElementById('fcx-categoria');
+    const elForma = document.getElementById('fcx-forma-pgto');
+    const elDados = document.getElementById('fcx-dados-pgto');
+
+    if (elCnpj && forn.cnpj_cpf) elCnpj.value = formatarCnpjCpf(forn.cnpj_cpf);
+    if (elCat && (forn.categoria || forn.ccusto)) elCat.value = forn.categoria || forn.ccusto;
+    if (elDados && (forn.pix_chave || forn.dados_banco)) elDados.value = forn.pix_chave || forn.dados_banco;
+    if (elForma && forn.forma_pgto) {
+      const fpUp = String(forn.forma_pgto).toUpperCase();
+      if (fpUp.includes('PIX')) elForma.value = 'PIX';
+      else if (fpUp.includes('BOLETO')) elForma.value = 'Boleto';
+      else if (fpUp.includes('TRANSF') || fpUp.includes('TED')) elForma.value = 'Transferência Bancária';
+      else if (fpUp.includes('DEB')) elForma.value = 'Débito em Conta';
+      else if (fpUp.includes('DINH') || fpUp.includes('CAIXA')) elForma.value = 'Dinheiro / Caixa';
+    }
+  }
+
+  function _sugerirProximoProtocoloFormCaixa(dataRef) {
+    const dt = dataRef || new Date().toISOString().split('T')[0];
+    const ym = dt.slice(0, 7).replace('-', '');
+    const seq = String((Array.isArray(titulos) ? titulos.length : 0) + 1).padStart(3, '0');
+    return `FCX-${ym}-${seq}`;
+  }
+
+  function abrirModalFormularioCaixa(tituloId = null) {
+    popularDatalistFornecedoresFormCaixa();
+    const ctxEmp = typeof obterContextoContaAutorizacao === 'function' ? obterContextoContaAutorizacao() : { nomeEmpresa: 'Empresa Atual' };
+    const hojeIso = new Date().toISOString().split('T')[0];
+
+    const elTipo = document.getElementById('fcx-tipo-doc');
+    const elProto = document.getElementById('fcx-protocolo');
+    const elComp = document.getElementById('fcx-competencia');
+    const elData = document.getElementById('fcx-data');
+    const elEmp = document.getElementById('fcx-empresa-pagadora');
+    const elFav = document.getElementById('fcx-favorecido');
+    const elCnpj = document.getElementById('fcx-cnpj');
+    const elTel = document.getElementById('fcx-telefone');
+    const elEmail = document.getElementById('fcx-email');
+    const elValor = document.getElementById('fcx-valor');
+    const elForma = document.getElementById('fcx-forma-pgto');
+    const elDados = document.getElementById('fcx-dados-pgto');
+    const elCat = document.getElementById('fcx-categoria');
+    const elSol = document.getElementById('fcx-solicitante');
+    const elDesc = document.getElementById('fcx-descricao');
+    const elJust = document.getElementById('fcx-justificativa');
+    const btnLancar = document.getElementById('fcx-btn-lancar-pagar');
+
+    let item = null;
+    if (tituloId) {
+      item = (titulos || []).find((x) => String(x.id) === String(tituloId))
+        || (window._relatorioExemplosAtivos || []).find((x) => String(x.id) === String(tituloId));
+    }
+
+    if (item) {
+      const dtBase = (item.data_baixa || item.vencimento || hojeIso).slice(0, 10);
+      const descLimpa = typeof limparHistoricoRedundante === 'function'
+        ? limparHistoricoRedundante(item.descricao || item.historico || '')
+        : (item.descricao || item.historico || '');
+      const descUp = String(descLimpa).toUpperCase();
+
+      if (elTipo) {
+        elTipo.value = (descUp.includes('ALUGUEL') || descUp.includes('LOCA'))
+          ? 'RECIBO DE ALUGUEL / LOCAÇÃO'
+          : 'COMPROVANTE DE PAGAMENTO / CAIXA';
+      }
+      if (elProto) elProto.value = item.numero_doc || item.numero_id || _sugerirProximoProtocoloFormCaixa(dtBase);
+      if (elData) elData.value = dtBase;
+      if (elComp) elComp.value = `${dtBase.slice(5, 7)}/${dtBase.slice(0, 4)}`;
+      if (elEmp) elEmp.value = ctxEmp.nomeEmpresa || 'Empresa Atual';
+      if (elFav) elFav.value = item.favorecido || '';
+      if (elCnpj) elCnpj.value = item.cnpj ? formatarCnpjCpf(item.cnpj) : '';
+      if (elTel) elTel.value = '';
+      if (elEmail) elEmail.value = '';
+      if (elValor) elValor.value = Number(item.valor || item.valor_bruto || 0).toFixed(2);
+
+      const fpUp = String(item.forma_pgto || 'PIX').toUpperCase();
+      if (elForma) {
+        if (fpUp.includes('PIX')) elForma.value = 'PIX';
+        else if (fpUp.includes('BOLETO')) elForma.value = 'Boleto';
+        else if (fpUp.includes('TRANSF') || fpUp.includes('TED')) elForma.value = 'Transferência Bancária';
+        else if (fpUp.includes('DEB')) elForma.value = 'Débito em Conta';
+        else if (fpUp.includes('CART')) elForma.value = 'Cartão Corporativo';
+        else elForma.value = 'Dinheiro / Caixa';
+      }
+      if (elDados) elDados.value = typeof obterDadosBancoTitulo === 'function' ? (obterDadosBancoTitulo(item) || '') : (item.dados_banco || '');
+      if (elCat) elCat.value = item.ccusto || item.categoria || '';
+      if (elSol) elSol.value = item.solicitante || 'Financeiro / Diretoria';
+      if (elDesc) elDesc.value = descLimpa;
+      if (elJust) elJust.value = 'Despesa sem emissão de documento fiscal (comprovante interno / recibo para arquivo no caixa e contabilidade).';
+      if (btnLancar) btnLancar.style.display = 'none';
+    } else {
+      const dtAba1 = (document.getElementById('vencimento_principal')?.value || document.getElementById('data_emissao')?.value || hojeIso).slice(0, 10);
+      const favAba1 = document.getElementById('razao_favorecido')?.value.trim() || '';
+      const cnpjAba1 = document.getElementById('cnpj_favorecido')?.value.trim() || '';
+      const docAba1 = document.getElementById('numero_doc')?.value.trim() || '';
+      const valAba1 = parseFloat(document.getElementById('valor_bruto')?.value) || 0;
+      const catAba1 = document.getElementById('categoria_rapida_aba1')?.value.trim() || '';
+      const solAba1 = document.getElementById('solicitante_despesa_aba1')?.value.trim() || 'Financeiro';
+      const descAba1 = document.getElementById('descricao_detalhada')?.value.trim() || '';
+      const fpAba1 = String(document.getElementById('forma_pagamento')?.value || 'PIX').toUpperCase();
+      const dadosAba1 = document.getElementById('dados_bancarios')?.value.trim() || '';
+
+      if (elTipo) {
+        elTipo.value = descAba1.toUpperCase().includes('ALUGUEL')
+          ? 'RECIBO DE ALUGUEL / LOCAÇÃO'
+          : 'FORMULÁRIO DE DESPESA SEM DOCUMENTO FISCAL';
+      }
+      if (elProto) elProto.value = docAba1 || _sugerirProximoProtocoloFormCaixa(dtAba1);
+      if (elData) elData.value = dtAba1;
+      if (elComp) elComp.value = `${dtAba1.slice(5, 7)}/${dtAba1.slice(0, 4)}`;
+      if (elEmp) elEmp.value = ctxEmp.nomeEmpresa || 'Empresa Atual';
+      if (elFav) elFav.value = favAba1;
+      if (elCnpj) elCnpj.value = cnpjAba1 ? formatarCnpjCpf(cnpjAba1) : '';
+      if (elTel) elTel.value = '';
+      if (elEmail) elEmail.value = '';
+      if (elValor) elValor.value = valAba1 > 0 ? valAba1.toFixed(2) : '';
+      if (elForma) {
+        if (fpAba1.includes('PIX')) elForma.value = 'PIX';
+        else if (fpAba1.includes('BOLETO')) elForma.value = 'Boleto';
+        else if (fpAba1.includes('TRANSF')) elForma.value = 'Transferência Bancária';
+        else if (fpAba1.includes('DEB')) elForma.value = 'Débito em Conta';
+        else elForma.value = 'Dinheiro / Caixa';
+      }
+      if (elDados) elDados.value = dadosAba1;
+      if (elCat) elCat.value = catAba1;
+      if (elSol) elSol.value = solAba1;
+      if (elDesc) elDesc.value = descAba1;
+      if (elJust) elJust.value = 'Despesa sem emissão de documento fiscal (contrato / recibo interno para arquivo no caixa e contabilidade).';
+      if (btnLancar) btnLancar.style.display = 'inline-flex';
+    }
+
+    renderizarPreviewFormularioCaixa();
+    const modal = document.getElementById('modal-formulario-caixa');
+    if (modal) modal.style.display = 'flex';
+  }
+
+  function fecharModalFormularioCaixa() {
+    const modal = document.getElementById('modal-formulario-caixa');
+    if (modal) modal.style.display = 'none';
+  }
+
+  function renderizarPreviewFormularioCaixa() {
+    const container = document.getElementById('form-caixa-documento-imprimir');
+    if (!container) return;
+
+    const val = (id) => (document.getElementById(id)?.value || '').trim();
+    const tipoDoc = val('fcx-tipo-doc') || 'FORMULÁRIO DE DESPESA SEM DOCUMENTO FISCAL';
+    const protocolo = val('fcx-protocolo') || _sugerirProximoProtocoloFormCaixa();
+    const competencia = val('fcx-competencia') || '-';
+    const dataIso = val('fcx-data') || new Date().toISOString().split('T')[0];
+    const dataFmt = formatarData(dataIso);
+    const empresa = val('fcx-empresa-pagadora') || 'Empresa Pagadora';
+    const favorecido = val('fcx-favorecido') || '-';
+    const cnpj = val('fcx-cnpj') || '-';
+    const telefone = val('fcx-telefone') || '-';
+    const email = val('fcx-email') || '-';
+    const valorNum = parseFloat(document.getElementById('fcx-valor')?.value) || 0;
+    const valorFmt = formatarMoeda(valorNum);
+    const extenso = valorNum > 0 ? numeroPorExtenso(valorNum) : 'Zero reais';
+    const formaPgto = val('fcx-forma-pgto') || '-';
+    const dadosPgto = val('fcx-dados-pgto') || 'Não informado';
+    const categoria = val('fcx-categoria') || '-';
+    const solicitante = val('fcx-solicitante') || '-';
+    const descricao = val('fcx-descricao') || '-';
+    const justificativa = val('fcx-justificativa') || 'Despesa sem documento fiscal para arquivo de caixa.';
+    const geradoEm = new Date().toLocaleString('pt-BR');
+
+    container.innerHTML = `
+      <div style="border-bottom: 2px solid #004b87; padding-bottom: 10px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;">
+        <div>
+          <div style="font-size: 10px; font-weight: 800; color: #b45309; text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 2px;">CONTROLE INTERNO DE CAIXA &amp; CONTABILIDADE</div>
+          <h2 style="font-size: 16px; font-weight: 800; color: #004b87; margin: 0 0 3px 0;">${escapeHtml(tipoDoc)}</h2>
+          <div style="font-size: 11px; color: #1e293b; font-weight: 700;">Empresa / Unidade Pagadora: ${escapeHtml(empresa)}</div>
+        </div>
+        <div style="text-align: right; border: 1px solid #cbd5e1; background: #f8fafc; padding: 6px 10px; border-radius: 4px; min-width: 170px;">
+          <div style="font-size: 10px; color: #475569; font-weight: 700;">PROTOCOLO / Nº DOCUMENTO</div>
+          <div style="font-size: 13px; font-family: monospace; font-weight: 800; color: #004b87;">${escapeHtml(protocolo)}</div>
+          <div style="font-size: 10px; color: #334155; margin-top: 2px;">Data: <strong>${escapeHtml(dataFmt)}</strong> • Comp.: <strong>${escapeHtml(competencia)}</strong></div>
+        </div>
+      </div>
+
+      <div style="background: #eff6ff; border: 1.5px solid #004b87; border-radius: 4px; padding: 10px 14px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+        <div>
+          <div style="font-size: 9.5px; font-weight: 800; color: #1e3a8a; text-transform: uppercase;">Importância / Valor Bruto (por extenso)</div>
+          <div style="font-size: 12px; font-weight: 700; color: #0f172a; margin-top: 2px;">${escapeHtml(extenso)}</div>
+        </div>
+        <div style="text-align: right;">
+          <div style="font-size: 9.5px; font-weight: 800; color: #1e3a8a; text-transform: uppercase;">Valor (R$)</div>
+          <div style="font-size: 18px; font-weight: 800; color: #004b87;">${escapeHtml(valorFmt)}</div>
+        </div>
+      </div>
+
+      <div style="font-size: 11px; font-weight: 800; color: #004b87; text-transform: uppercase; margin-bottom: 5px;">1. Dados do Favorecido / Locador / Beneficiário</div>
+      <table style="width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 11.5px;">
+        <tr>
+          <td style="padding: 6px 8px; border: 1px solid #cbd5e1; background: #f8fafc; width: 22%; font-weight: 700;">Razão Social / Nome:</td>
+          <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-weight: 700;" colspan="3">${escapeHtml(favorecido)}</td>
+        </tr>
+        <tr>
+          <td style="padding: 6px 8px; border: 1px solid #cbd5e1; background: #f8fafc; font-weight: 700;">CNPJ / CPF:</td>
+          <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-family: monospace;">${escapeHtml(cnpj)}</td>
+          <td style="padding: 6px 8px; border: 1px solid #cbd5e1; background: #f8fafc; width: 16%; font-weight: 700;">Telefone:</td>
+          <td style="padding: 6px 8px; border: 1px solid #cbd5e1;">${escapeHtml(telefone)}</td>
+        </tr>
+        <tr>
+          <td style="padding: 6px 8px; border: 1px solid #cbd5e1; background: #f8fafc; font-weight: 700;">E-mail:</td>
+          <td style="padding: 6px 8px; border: 1px solid #cbd5e1;" colspan="3">${escapeHtml(email)}</td>
+        </tr>
+      </table>
+
+      <div style="font-size: 11px; font-weight: 800; color: #004b87; text-transform: uppercase; margin-bottom: 5px;">2. Detalhamento da Despesa &amp; Pagamento</div>
+      <table style="width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 11.5px;">
+        <tr>
+          <td style="padding: 6px 8px; border: 1px solid #cbd5e1; background: #f8fafc; width: 22%; font-weight: 700;">Objeto / Referente a:</td>
+          <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-weight: 700;" colspan="3">${escapeHtml(descricao)}</td>
+        </tr>
+        <tr>
+          <td style="padding: 6px 8px; border: 1px solid #cbd5e1; background: #f8fafc; font-weight: 700;">Categoria / C. Custo:</td>
+          <td style="padding: 6px 8px; border: 1px solid #cbd5e1;">${escapeHtml(categoria)}</td>
+          <td style="padding: 6px 8px; border: 1px solid #cbd5e1; background: #f8fafc; width: 18%; font-weight: 700;">Responsável:</td>
+          <td style="padding: 6px 8px; border: 1px solid #cbd5e1;">${escapeHtml(solicitante)}</td>
+        </tr>
+        <tr>
+          <td style="padding: 6px 8px; border: 1px solid #cbd5e1; background: #f8fafc; font-weight: 700;">Forma de Pagamento:</td>
+          <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-weight: 600;">${escapeHtml(formaPgto)}</td>
+          <td style="padding: 6px 8px; border: 1px solid #cbd5e1; background: #f8fafc; font-weight: 700;">PIX / Dados Bancários:</td>
+          <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-family: monospace;">${escapeHtml(dadosPgto)}</td>
+        </tr>
+        <tr>
+          <td style="padding: 6px 8px; border: 1px solid #cbd5e1; background: #fffbeb; font-weight: 700; color: #92400e;">Justificativa (Sem NF):</td>
+          <td style="padding: 6px 8px; border: 1px solid #cbd5e1; background: #fffbeb; color: #78350f;" colspan="3">${escapeHtml(justificativa)}</td>
+        </tr>
+      </table>
+
+      <div style="border: 1px dashed #94a3b8; background: #f8fafc; padding: 9px 12px; border-radius: 4px; font-size: 11px; color: #1e293b; line-height: 1.45; margin-bottom: 34px;">
+        <strong>Declaração para Arquivo de Caixa:</strong> Declaramos, para fins de comprovação interna de caixa, conciliação bancária e escrituração contábil, a veracidade da despesa acima descrita no valor de <strong>${escapeHtml(valorFmt)}</strong> (${escapeHtml(extenso)}), em favor de <strong>${escapeHtml(favorecido)}</strong>, na ausência de nota fiscal / documento equivalente.
+      </div>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 18px; text-align: center; font-size: 10.5px; margin-bottom: 16px;">
+        <div style="border-top: 1px solid #334155; padding-top: 6px;">
+          <strong>Solicitante / Responsável</strong><br>${escapeHtml(solicitante)}<br>Data: ___/___/______
+        </div>
+        <div style="border-top: 1px solid #334155; padding-top: 6px;">
+          <strong>Financeiro / Conferência Caixa</strong><br>${escapeHtml(empresa)}<br>Data: ___/___/______
+        </div>
+        <div style="border-top: 1px solid #334155; padding-top: 6px;">
+          <strong>Favorecido / Aprovação Diretoria</strong><br>${escapeHtml(favorecido)}<br>CPF/CNPJ: ${escapeHtml(cnpj)}
+        </div>
+      </div>
+
+      <div style="border-top: 1px solid #e2e8f0; padding-top: 6px; display: flex; justify-content: space-between; font-size: 9.5px; color: #64748b;">
+        <span>JR FinCloud · Comprovante Interno para Arquivo de Caixa</span>
+        <span>Emitido em ${escapeHtml(geradoEm)}</span>
+      </div>
+    `;
+  }
+
+  function imprimirFormularioCaixa() {
+    const protocolo = (document.getElementById('fcx-protocolo')?.value || 'Caixa').trim().replace(/[^\w\-]+/g, '_');
+    imprimirDocumentoLimpo('#form-caixa-documento-imprimir', `Formulario_Caixa_${protocolo}`, 'portrait');
+  }
+
+  function lancarFormularioCaixaNoContasPagar() {
+    const val = (id) => (document.getElementById(id)?.value || '').trim();
+    const tipoSel = document.getElementById('tipo_documento');
+    if (tipoSel) {
+      tipoSel.value = 'RECIBO';
+      if (typeof aoMudarTipoDocumento === 'function') aoMudarTipoDocumento();
+    }
+
+    const setVal = (id, v) => {
+      const el = document.getElementById(id);
+      if (el && v !== undefined && v !== null) el.value = v;
+    };
+
+    const dataVal = val('fcx-data') || new Date().toISOString().split('T')[0];
+    setVal('numero_doc', val('fcx-protocolo') || _sugerirProximoProtocoloFormCaixa(dataVal));
+    setVal('cnpj_favorecido', val('fcx-cnpj'));
+    setVal('razao_favorecido', val('fcx-favorecido'));
+    setVal('data_emissao', dataVal);
+    setVal('data_entrada', dataVal);
+    setVal('vencimento_principal', dataVal);
+    const valorNum = parseFloat(document.getElementById('fcx-valor')?.value) || 0;
+    setVal('valor_bruto', valorNum > 0 ? valorNum.toFixed(2) : '');
+    setVal('dados_bancarios', val('fcx-dados-pgto'));
+    setVal('solicitante_despesa_aba1', val('fcx-solicitante') || 'Financeiro');
+    setVal('descricao_detalhada', val('fcx-descricao'));
+
+    const cat = val('fcx-categoria');
+    if (cat) {
+      const elCat1 = document.getElementById('categoria_rapida_aba1');
+      if (elCat1) {
+        elCat1.value = cat;
+        if (typeof autocompletarCategoriaLive === 'function') autocompletarCategoriaLive(elCat1);
+      }
+    }
+
+    const fp = val('fcx-forma-pgto').toUpperCase();
+    const dados = val('fcx-dados-pgto');
+    const selFp = document.getElementById('forma_pagamento');
+    if (selFp) {
+      if (fp.includes('PIX')) {
+        const digits = dados.replace(/\D/g, '');
+        if (dados.includes('@') || (digits.length >= 10 && digits.length <= 13)) selFp.value = 'PIX Chave Tel / E-mail';
+        else if (digits.length === 11) selFp.value = 'PIX Chave CPF';
+        else selFp.value = 'PIX Chave CNPJ';
+      } else if (fp.includes('TRANSF')) {
+        selFp.value = 'Transferência Bancária';
+      } else if (fp.includes('DEB')) {
+        selFp.value = 'Débito Automático';
+      } else if (fp.includes('BOLETO')) {
+        selFp.value = 'Boleto Itaú';
+      }
+    }
+
+    if (typeof recalcularValores === 'function') recalcularValores();
+    if (typeof atualizarHistoricoDinamico === 'function') atualizarHistoricoDinamico();
+    fecharModalFormularioCaixa();
+    if (typeof trocarAba === 'function') trocarAba('aba-geral');
   }
 
   /* ==========================================================================
