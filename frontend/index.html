@@ -4091,10 +4091,31 @@
     return API_BASE.replace(/\/erp\/?$/, '').replace(/\/api\/contas-a-pagar\/?$/, '/api/v2');
   }
 
-  // ── AUTENTICAÇÃO, SESSÃO & SEGURANÇA XSS ───────────────────────────────
-  const AUTH_STORAGE_TOKEN = 'bimer_auth_token_v1';
-  const AUTH_STORAGE_USER = 'bimer_auth_user_v1';
-  const AUTH_STORAGE_TENANT = 'jrfincloud_tenant_v2';
+  // ── AUTENTICAÇÃO EM MEMÓRIA, REFRESH HTTPONLY & SEGURANÇA XSS ──────────
+  const LEGACY_SENSITIVE_LOCALSTORAGE_KEYS = [
+    'bimer_auth_token_v1',
+    'bimer_auth_user_v1',
+    'jrfincloud_tenant_v2',
+    'alterdata_bimer_contas_pagar_v_zerado',
+    'alterdata_bimer_previsoes_v_zerado',
+    'alterdata_bimer_adiantamentos_v_zerado',
+    'bimer_cloud_extrato_bancario',
+    'alterdata_bimer_contas_pagar_v2',
+    'alterdata_bimer_previsoes_v1',
+    'alterdata_bimer_adiantamentos_v1',
+  ];
+
+  let _authAccessToken = '';
+  let _authCurrentUser = null;
+  let _authCurrentTenant = null;
+  let _refreshInFlight = null;
+
+  function limparCacheFinanceiroLegado() {
+    try {
+      LEGACY_SENSITIVE_LOCALSTORAGE_KEYS.forEach((k) => localStorage.removeItem(k));
+    } catch (_) {}
+  }
+  limparCacheFinanceiroLegado();
 
   function escapeHtml(val) {
     if (val === null || val === undefined) return '';
@@ -4107,7 +4128,69 @@
   }
 
   function obterToken() {
-    return localStorage.getItem(AUTH_STORAGE_TOKEN) || '';
+    return _authAccessToken || '';
+  }
+
+  function obterUsuarioAtualMemoria() {
+    return _authCurrentUser || null;
+  }
+
+  function obterTenantAtualMemoria() {
+    return _authCurrentTenant || {};
+  }
+
+  function definirSessaoMemoria(accessToken, usuario = null, tenant = null) {
+    if (typeof accessToken === 'string') {
+      _authAccessToken = accessToken;
+    }
+    if (usuario !== null && usuario !== undefined) {
+      _authCurrentUser = usuario;
+    }
+    if (tenant !== null && tenant !== undefined) {
+      _authCurrentTenant = tenant;
+    }
+  }
+
+  function limparSessaoMemoria() {
+    _authAccessToken = '';
+    _authCurrentUser = null;
+    _authCurrentTenant = null;
+    limparCacheFinanceiroLegado();
+  }
+
+  function gerarIdempotencyKey() {
+    try {
+      if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return crypto.randomUUID();
+      }
+    } catch (_) {}
+    return `idem-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+  }
+
+  async function renovarSessaoSilenciosa() {
+    if (_refreshInFlight) return _refreshInFlight;
+    _refreshInFlight = (async () => {
+      try {
+        const resp = await fetch(`${getApiV2Base()}/auth/refresh`, {
+          method: 'POST',
+          credentials: 'include',
+          cache: 'no-store',
+        });
+        if (!resp.ok) return false;
+        const data = await resp.json().catch(() => ({}));
+        if (!data.success || !data.access_token) return false;
+        const userObj = data.usuario
+          ? { ...data.usuario, perfil: data.role || data.usuario.perfil, role: data.role || data.usuario.role, tenant_id: data.tenant_id || data.tenant?.id }
+          : _authCurrentUser;
+        definirSessaoMemoria(data.access_token, userObj, data.tenant || _authCurrentTenant);
+        return true;
+      } catch (_) {
+        return false;
+      } finally {
+        _refreshInFlight = null;
+      }
+    })();
+    return _refreshInFlight;
   }
 
   function getAuthHeaders(extraHeaders = {}) {
@@ -4120,18 +4203,42 @@
   }
 
   async function apiFetch(url, options = {}) {
+    const method = String(options.method || 'GET').toUpperCase();
     const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
-    const baseHeaders = isFormData ? {} : (options.headers || {});
-    const mergedHeaders = getAuthHeaders(baseHeaders);
+    const baseHeaders = isFormData ? {} : { ...(options.headers || {}) };
     if (isFormData && options.headers) {
       Object.entries(options.headers).forEach(([k, v]) => {
-        if (k.toLowerCase() !== 'content-type') mergedHeaders[k] = v;
+        if (k.toLowerCase() !== 'content-type') baseHeaders[k] = v;
       });
     }
-    const resp = await fetch(url, { ...options, headers: mergedHeaders });
+
+    const isMutatingV2 =
+      ['POST', 'PUT', 'PATCH'].includes(method) &&
+      !isFormData &&
+      String(url).includes('/api/v2/') &&
+      !String(url).includes('/api/v2/auth/') &&
+      !String(url).includes('/api/v2/erp/auth/');
+    if (isMutatingV2 && !baseHeaders['Idempotency-Key'] && !baseHeaders['idempotency-key']) {
+      baseHeaders['Idempotency-Key'] = gerarIdempotencyKey();
+    }
+
+    const reqOpts = { ...options, credentials: 'include', headers: getAuthHeaders(baseHeaders) };
+    let resp = await fetch(url, reqOpts);
+
+    if (resp.status === 401 && !options._retriedAfterRefresh) {
+      const renovou = await renovarSessaoSilenciosa();
+      if (renovou) {
+        resp = await fetch(url, {
+          ...options,
+          _retriedAfterRefresh: true,
+          credentials: 'include',
+          headers: getAuthHeaders(baseHeaders),
+        });
+      }
+    }
+
     if (resp.status === 401) {
-      localStorage.removeItem(AUTH_STORAGE_TOKEN);
-      localStorage.removeItem(AUTH_STORAGE_USER);
+      limparSessaoMemoria();
       const loginModal = document.getElementById('bimer-login-modal');
       if (loginModal) loginModal.style.display = 'flex';
       throw new Error('Sessão expirada ou não autenticada. Faça login novamente.');
@@ -4140,32 +4247,44 @@
   }
 
   async function verificarSessao() {
-    const token = obterToken();
     const loginModal = document.getElementById('bimer-login-modal');
     const userDisplay = document.getElementById('user-name-display');
     const alertBox = document.getElementById('login-erro-alerta');
 
-    if (!token) {
-      if (loginModal) loginModal.style.display = 'flex';
-      return false;
+    if (!obterToken()) {
+      const renovou = await renovarSessaoSilenciosa();
+      if (!renovou) {
+        if (loginModal) loginModal.style.display = 'flex';
+        return false;
+      }
     }
 
     try {
-      const resp = await fetch(`${API_BASE}/auth/me`, {
+      let resp = await fetch(`${API_BASE}/auth/me`, {
         headers: getAuthHeaders(),
+        credentials: 'include',
         cache: 'no-store'
       });
+      if (resp.status === 401) {
+        const renovou = await renovarSessaoSilenciosa();
+        if (renovou) {
+          resp = await fetch(`${API_BASE}/auth/me`, {
+            headers: getAuthHeaders(),
+            credentials: 'include',
+            cache: 'no-store'
+          });
+        }
+      }
       if (resp.ok) {
         const data = await resp.json();
         if (data.success && data.usuario) {
-          localStorage.setItem(AUTH_STORAGE_USER, JSON.stringify(data.usuario));
+          definirSessaoMemoria(obterToken(), data.usuario, null);
           if (userDisplay) userDisplay.textContent = data.usuario.nome || 'Usuário';
           if (loginModal) loginModal.style.display = 'none';
           return true;
         }
       }
-      localStorage.removeItem(AUTH_STORAGE_TOKEN);
-      localStorage.removeItem(AUTH_STORAGE_USER);
+      limparSessaoMemoria();
       if (loginModal) loginModal.style.display = 'flex';
       return false;
     } catch (e) {
@@ -4210,15 +4329,14 @@
     try {
       const resp = await fetch(`${API_BASE}/auth/login`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, senha })
       });
 
       const data = await resp.json().catch(() => ({}));
       if (resp.ok && data.success && data.access_token && data.usuario) {
-        localStorage.setItem(AUTH_STORAGE_TOKEN, data.access_token);
-        localStorage.setItem(AUTH_STORAGE_USER, JSON.stringify(data.usuario));
-        if (data.tenant) localStorage.setItem(AUTH_STORAGE_TENANT, JSON.stringify(data.tenant));
+        definirSessaoMemoria(data.access_token, data.usuario, data.tenant || null);
         document.getElementById('bimer-login-modal').style.display = 'none';
         const userDisplay = document.getElementById('user-name-display');
         if (userDisplay) userDisplay.textContent = data.usuario.nome || data.usuario.email || 'Usuário';
@@ -4267,15 +4385,14 @@
     try {
       const resp = await fetch(`${getApiV2Base()}/auth/register-tenant`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
       const data = await resp.json().catch(() => ({}));
       if (resp.ok && data.success && data.access_token) {
-        localStorage.setItem(AUTH_STORAGE_TOKEN, data.access_token);
         const userObj = { ...(data.usuario || {}), perfil: data.role || 'OWNER', role: data.role || 'OWNER' };
-        localStorage.setItem(AUTH_STORAGE_USER, JSON.stringify(userObj));
-        if (data.tenant) localStorage.setItem(AUTH_STORAGE_TENANT, JSON.stringify(data.tenant));
+        definirSessaoMemoria(data.access_token, userObj, data.tenant || null);
         document.getElementById('bimer-login-modal').style.display = 'none';
         const userDisplay = document.getElementById('user-name-display');
         if (userDisplay) userDisplay.textContent = userObj.nome || userObj.email || 'Owner';
@@ -4301,9 +4418,15 @@
 
   function fazerLogout() {
     if (!confirm('Deseja realmente sair da sua sessão?')) return;
-    localStorage.removeItem(AUTH_STORAGE_TOKEN);
-    localStorage.removeItem(AUTH_STORAGE_USER);
-    localStorage.removeItem(AUTH_STORAGE_TENANT);
+    fetch(`${getApiV2Base()}/auth/logout`, {
+      method: 'POST',
+      credentials: 'include',
+    }).catch(() => {});
+    limparSessaoMemoria();
+    titulos = [];
+    previsoes = [];
+    adiantamentos = [];
+    extratoBancario = [];
     const wsWrap = document.getElementById('saas-workspace-wrap');
     if (wsWrap) wsWrap.style.display = 'none';
     alternarModoAuthModal('login');
@@ -4341,6 +4464,7 @@
     try {
       const resp = await fetch(`${API_BASE}/auth/alterar-senha`, {
         method: 'POST',
+        credentials: 'include',
         headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ senha_atual: atual, nova_senha: nova })
       });
@@ -4378,16 +4502,10 @@
     }
   }
 
-  const STORAGE_KEY = 'alterdata_bimer_contas_pagar_v_zerado';
-  const STORAGE_PREV_KEY = 'alterdata_bimer_previsoes_v_zerado';
-  const STORAGE_AD_KEY = 'alterdata_bimer_adiantamentos_v_zerado';
-  const STORAGE_CONC_KEY = 'bimer_cloud_extrato_bancario';
-
-  let titulos = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]').filter(t => !/DELTA AUDITORIA/i.test(t.favorecido || '') && !/1789050/i.test(t.numero_doc || ''));
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(titulos));
-  let previsoes = JSON.parse(localStorage.getItem(STORAGE_PREV_KEY) || '[]');
-  let adiantamentos = JSON.parse(localStorage.getItem(STORAGE_AD_KEY) || '[]');
-  let extratoBancario = JSON.parse(localStorage.getItem(STORAGE_CONC_KEY) || '[]');
+  let titulos = [];
+  let previsoes = [];
+  let adiantamentos = [];
+  let extratoBancario = [];
   let adiantamentoAtivoId = null;
 
   // Função universal de verificação de liquidação / baixa contábil e bancária
@@ -4406,13 +4524,8 @@
     titulos = [];
     previsoes = [];
     adiantamentos = [];
-    localStorage.setItem(STORAGE_KEY, JSON.stringify([]));
-    localStorage.setItem(STORAGE_PREV_KEY, JSON.stringify([]));
-    localStorage.setItem(STORAGE_AD_KEY, JSON.stringify([]));
-    localStorage.removeItem('bimer_cloud_extrato_bancario');
-    localStorage.removeItem('alterdata_bimer_contas_pagar_v2');
-    localStorage.removeItem('alterdata_bimer_previsoes_v1');
-    localStorage.removeItem('alterdata_bimer_adiantamentos_v1');
+    extratoBancario = [];
+    limparCacheFinanceiroLegado();
 
     renderizarGridTitulos();
     renderizarGridPrevisoes();
@@ -7398,7 +7511,6 @@
     if (isBackendOnline) {
       await carregarDadosIniciais();
     } else {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(titulos));
       renderizarGridTitulos();
       atualizarTotaisGerais();
       atualizarAgendaFinanceira();
@@ -7652,7 +7764,6 @@
       }
     });
     if (alterado) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(titulos));
     }
   }
 
@@ -9600,7 +9711,6 @@
             }
             return t;
           });
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(titulos));
           isBackendOnline = true;
           if (badgeStatus) {
             badgeStatus.style.background = '#dcfce7';
@@ -9618,7 +9728,6 @@
           const dataPrev = await respPrev.json();
           if (dataPrev.success && Array.isArray(dataPrev.previsoes)) {
             previsoes = dataPrev.previsoes;
-            localStorage.setItem(STORAGE_PREV_KEY, JSON.stringify(previsoes));
           }
         }
       } catch (ePrev) {}
@@ -9631,7 +9740,6 @@
           if (dataAd.success && Array.isArray(dataAd.adiantamentos)) {
             adiantamentos = dataAd.adiantamentos;
             garantirIdsAdiantamentos();
-            localStorage.setItem(STORAGE_AD_KEY, JSON.stringify(adiantamentos));
           }
         }
       } catch (eAd) {}
@@ -10704,7 +10812,6 @@
       });
     });
 
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(titulos));
     renderizarGridTitulos();
     atualizarTotaisGerais();
     atualizarAgendaFinanceira();
@@ -10729,7 +10836,6 @@
     const item = titulos.find(t => t.id === id);
     if (item) {
       item.status = item.status === 'CONCILIADO' ? 'PENDENTE' : 'CONCILIADO';
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(titulos));
       renderizarGridTitulos();
       atualizarTotaisGerais();
       atualizarAgendaFinanceira();
@@ -10752,7 +10858,6 @@
     }
 
     titulos = titulos.filter(t => t.id !== id);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(titulos));
     renderizarGridTitulos();
     atualizarTotaisGerais();
     atualizarAgendaFinanceira();
@@ -11857,8 +11962,7 @@
   let totalSaidasAtualAutorizacao = 0;
 
   function obterContextoContaAutorizacao() {
-    let t = {};
-    try { t = JSON.parse(localStorage.getItem(AUTH_STORAGE_TENANT) || '{}'); } catch (_) {}
+    const t = obterTenantAtualMemoria();
     const selWs = document.getElementById('saas-workspace-select');
     const optWs = (selWs && selWs.selectedIndex >= 0) ? String(selWs.options[selWs.selectedIndex]?.text || '') : '';
     const nome = String(t.nome || t.nome_fantasia || t.razao_social || optWs || '').trim();
@@ -12503,21 +12607,15 @@
      MÓDULO DE CONCILIAÇÃO BANCÁRIA (PADRÃO ALTERDATA BIMER / JR SOLUTIONS)
      ========================================================================== */
 
-  // STORAGE_CONC_KEY e extratoBancario inicializados no topo com os demais armazenamentos
+  // extratoBancario mantido exclusivamente em memória (sem localStorage)
 
   function carregarExtratoSalvo() {
-    try {
-      const salvo = localStorage.getItem(STORAGE_CONC_KEY);
-      if (salvo) {
-        extratoBancario = JSON.parse(salvo);
-      }
-    } catch (e) {
+    if (!Array.isArray(extratoBancario)) {
       extratoBancario = [];
     }
   }
 
   function salvarExtratoConciliacao() {
-    localStorage.setItem(STORAGE_CONC_KEY, JSON.stringify(extratoBancario));
     renderizarTelasConciliacao();
     atualizarBarraRodape();
   }
@@ -12856,7 +12954,6 @@
       }
     }
 
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(titulos));
     salvarExtratoConciliacao();
     renderizarGridTitulos();
     renderizarTelasConciliacao();
@@ -12985,7 +13082,6 @@
     }
 
     if (titulosAlterados) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(titulos));
     }
     salvarExtratoConciliacao();
 
@@ -13041,7 +13137,6 @@
         delete tit.conciliado_com_extrato;
         delete tit.data_baixa;
         delete tit.banco_baixa;
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(titulos));
 
         if (isBackendOnline && tit.id) {
           try {
@@ -13090,7 +13185,6 @@
     };
 
     titulos.push(novoTitulo);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(titulos));
 
     ext.conciliado = true;
     ext.titulo_id = novoTitulo.id;
@@ -13278,7 +13372,6 @@
     if (dif < -0.05) ext.desconto_valor = Math.round(Math.abs(dif) * 100) / 100;
     ext.tipo_diferenca = Math.abs(dif) > 0.05 ? tipoDif : null;
 
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(titulos));
     salvarExtratoConciliacao();
 
     // Persistir no backend se online
@@ -17178,7 +17271,6 @@
       });
     }
 
-    localStorage.setItem(STORAGE_PREV_KEY, JSON.stringify(previsoes));
     atualizarFiltrosMeses();
     renderizarGridPrevisoes();
 
@@ -17234,7 +17326,6 @@
       }
     });
 
-    localStorage.setItem(STORAGE_PREV_KEY, JSON.stringify(previsoes));
     atualizarFiltrosMeses();
     renderizarGridPrevisoes();
     alert('[SUCESSO] Despesas fixas carregadas com sucesso! (Aluguel, Luz, Internet, ERP e Contabilidade para os próximos 6 meses).');
@@ -17487,8 +17578,6 @@
     prev.status = 'EFETIVADA';
     prev.valor = valorReal;
 
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(titulos));
-    localStorage.setItem(STORAGE_PREV_KEY, JSON.stringify(previsoes));
 
     fecharModalEfetivar();
     renderizarGridPrevisoes();
@@ -17501,7 +17590,6 @@
   function excluirPrevisao(id) {
     if (confirm('Deseja excluir esta previsão?')) {
       previsoes = previsoes.filter(p => p.id !== id);
-      localStorage.setItem(STORAGE_PREV_KEY, JSON.stringify(previsoes));
       atualizarFiltrosMeses();
       renderizarGridPrevisoes();
     }
@@ -17510,7 +17598,6 @@
   function limparPrevisoes() {
     if (confirm('Tem certeza que deseja limpar todas as previsões cadastradas?')) {
       previsoes = [];
-      localStorage.setItem(STORAGE_PREV_KEY, JSON.stringify(previsoes));
       atualizarFiltrosMeses();
       renderizarGridPrevisoes();
     }
@@ -17621,7 +17708,6 @@
       }
     });
     if (alterado) {
-      localStorage.setItem(STORAGE_AD_KEY, JSON.stringify(adiantamentos));
     }
   }
 
@@ -17730,7 +17816,6 @@
   }
 
   function salvarAdiantamentos() {
-    localStorage.setItem(STORAGE_AD_KEY, JSON.stringify(adiantamentos));
     atualizarSelectAdiantamentos();
     renderizarListaAdiantamentosLateral();
     renderizarPainelAdiantamentoAtivo();
@@ -18167,7 +18252,6 @@
       ativo.status = 'QUITADO_REEMBOLSO';
       ativo.dataFechamento = hoje;
 
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(titulos));
       salvarAdiantamentos();
       renderizarGridTitulos();
       atualizarTotaisGerais();
@@ -19236,7 +19320,7 @@
       }).join('');
       const atual = saasV2State.workspaces.find(w => w.ativo_atual);
       if (atual) {
-        localStorage.setItem(AUTH_STORAGE_TENANT, JSON.stringify(atual));
+        definirSessaoMemoria(null, null, atual);
       }
       wrap.style.display = saasV2State.workspaces.length ? 'inline-flex' : 'none';
     } catch (e) {
@@ -19254,8 +19338,7 @@
       });
       const data = await resp.json().catch(() => ({}));
       if (resp.ok && data.access_token) {
-        localStorage.setItem(AUTH_STORAGE_TOKEN, data.access_token);
-        if (data.tenant) localStorage.setItem(AUTH_STORAGE_TENANT, JSON.stringify(data.tenant));
+        definirSessaoMemoria(data.access_token, null, data.tenant || null);
         await carregarWorkspacesSaaS();
         await carregarDadosIniciais();
       } else {
@@ -19278,7 +19361,7 @@
 
   async function criarClienteBPO(e) {
     e.preventDefault();
-    const tenantAtual = JSON.parse(localStorage.getItem(AUTH_STORAGE_TENANT) || '{}');
+    const tenantAtual = obterTenantAtualMemoria();
     const parentId = tenantAtual.tenant_id || tenantAtual.id || null;
     if (!parentId) {
       alert('Identifique seu workspace atual antes de cadastrar um cliente BPO.');

@@ -294,6 +294,7 @@ def refresh_v2(
         user_agent=request.headers.get("user-agent", ""),
         ip_origem=extrair_ip(request),
     )
+    tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
     set_refresh_cookie(response, novo_raw_refresh)
     return {
         "success": True,
@@ -301,6 +302,7 @@ def refresh_v2(
         "token_type": "Bearer",
         "expires_in": ACCESS_TOKEN_TTL_SECONDS,
         "tenant_id": tenant_id,
+        "tenant": {"id": tenant.id, "nome_fantasia": tenant.nome_fantasia, "slug": tenant.slug} if tenant else None,
         "role": role_str,
         "usuario": {"id": usuario.id, "nome": usuario.nome, "email": usuario.email},
     }

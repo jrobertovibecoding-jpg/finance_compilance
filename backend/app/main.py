@@ -1,12 +1,24 @@
 from contextlib import asynccontextmanager
 import logging
+import uuid
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import text
 
-from .core.config import BASE_DIR, PROJECT_NAME, VERSION, API_PREFIX, API_V2_PREFIX, CORS_ORIGINS, CORS_ORIGIN_REGEX
+from .core.config import (
+    API_PREFIX,
+    API_V2_PREFIX,
+    BASE_DIR,
+    CORS_ORIGIN_REGEX,
+    CORS_ORIGINS,
+    ENABLE_API_DOCS,
+    ENV,
+    PROJECT_NAME,
+    VERSION,
+)
 from .core.database import get_connection, init_db
+from .core.idempotency import idempotency_http_middleware
 from .core.security import obter_usuario_logado
 from .db.models import TituloItem
 from .db.session import get_engine
@@ -20,6 +32,21 @@ logging.basicConfig(
     datefmt="%Y-%m-%d %H:%M:%S",
 )
 logger = logging.getLogger("jrfincloud.main")
+
+_PAGE_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob: https:; "
+    "font-src 'self' data:; "
+    "connect-src 'self' https://brasilapi.com.br https://*.up.railway.app https://*.jrfincloud.com.br https://*.r2.cloudflarestorage.com https://*.amazonaws.com http://localhost:* http://127.0.0.1:*; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'; "
+    "frame-ancestors 'none'; "
+    "frame-src 'self' blob:"
+)
+_API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
 
 
 @asynccontextmanager
@@ -38,6 +65,9 @@ app = FastAPI(
     version=VERSION,
     description="Backend Oficial JR Solutions (JR FinCloud) - Gestão Financeira, Contas a Pagar e Retenções Tributárias",
     lifespan=lifespan,
+    docs_url="/docs" if ENABLE_API_DOCS else None,
+    redoc_url="/redoc" if ENABLE_API_DOCS else None,
+    openapi_url="/openapi.json" if ENABLE_API_DOCS else None,
 )
 
 allow_all_origins = "*" in CORS_ORIGINS
@@ -47,19 +77,38 @@ app.add_middleware(
     allow_origin_regex=None if allow_all_origins else (CORS_ORIGIN_REGEX or None),
     allow_credentials=not allow_all_origins,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-Tenant-Id", "Accept"],
+    allow_headers=["Authorization", "Content-Type", "X-Tenant-Id", "Idempotency-Key", "X-Request-Id", "Accept"],
+    expose_headers=["X-Request-Id", "X-Idempotency-Replayed"],
 )
 
 
 @app.middleware("http")
+async def _idempotency_middleware(request: Request, call_next):
+    return await idempotency_http_middleware(request, call_next)
+
+
+@app.middleware("http")
 async def security_headers_middleware(request: Request, call_next):
+    request_id = (request.headers.get("X-Request-Id") or uuid.uuid4().hex)[:64]
+    request.state.request_id = request_id
     response: Response = await call_next(request)
+    response.headers["X-Request-Id"] = request_id
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
-    if request.url.path.startswith("/api/"):
+
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").lower()
+    if ENV == "production" or proto == "https":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+
+    path = request.url.path
+    if path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
+        response.headers["Content-Security-Policy"] = _API_CSP
+    elif path not in ("/docs", "/redoc", "/openapi.json"):
+        response.headers["Content-Security-Policy"] = _PAGE_CSP
+
     return response
 
 
@@ -109,7 +158,7 @@ def api_info():
         "app": PROJECT_NAME,
         "version": VERSION,
         "status": "online",
-        "docs": "/docs",
+        "docs": "/docs" if ENABLE_API_DOCS else None,
     }
 
 
@@ -129,7 +178,7 @@ def root():
         "app": PROJECT_NAME,
         "version": VERSION,
         "status": "online",
-        "docs": "/docs",
+        "docs": "/docs" if ENABLE_API_DOCS else None,
     }
 
 

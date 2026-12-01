@@ -467,6 +467,24 @@ class AuditLog(UUIDPrimaryKeyMixin, TenantMixin, Base):
     )
 
 
+class IdempotencyRecord(UUIDPrimaryKeyMixin, TenantMixin, Base):
+    __tablename__ = "idempotency_keys"
+
+    idem_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    method: Mapped[str] = mapped_column(String(10), nullable=False)
+    path: Mapped[str] = mapped_column(String(255), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    status_code: Mapped[int] = mapped_column(Integer, nullable=False)
+    response_body: Mapped[str] = mapped_column(Text, nullable=False)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "idem_key", "method", "path", name="uq_idempotency_tenant_key_route"),
+        Index("ix_idempotency_tenant_expires", "tenant_id", "expires_at"),
+    )
+
+
 TENANT_SCOPED_TABLES = [
     "empresas",
     "centros_custo",
@@ -477,6 +495,7 @@ TENANT_SCOPED_TABLES = [
     "fornecedores",
     "titulos",
     "titulo_impostos",
+    "titulo_itens",
     "titulo_rateios",
     "titulo_aprovacoes",
     "despesas_recorrentes",
@@ -487,4 +506,5 @@ TENANT_SCOPED_TABLES = [
     "conciliacao_itens",
     "documentos_anexos",
     "audit_logs",
+    "idempotency_keys",
 ]

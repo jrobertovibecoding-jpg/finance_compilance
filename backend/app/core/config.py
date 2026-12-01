@@ -51,6 +51,17 @@ TURSO_AUTH_TOKEN = os.getenv("TURSO_AUTH_TOKEN", "").strip()
 
 # Segurança & Sessão
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "true" if ENV == "production" else "false").strip().lower() == "true"
+ENABLE_API_DOCS = os.getenv("ENABLE_API_DOCS", "false" if ENV == "production" else "true").strip().lower() == "true"
+_raw_samesite = os.getenv("COOKIE_SAMESITE", "none" if COOKIE_SECURE else "lax").strip().lower()
+COOKIE_SAMESITE = _raw_samesite if _raw_samesite in ("lax", "strict", "none") else "lax"
+if COOKIE_SAMESITE == "none" and not COOKIE_SECURE:
+    COOKIE_SAMESITE = "lax"
+
+# Pool de Conexões SQLAlchemy (PostgreSQL)
+DB_POOL_SIZE = int(os.getenv("DB_POOL_SIZE", "10"))
+DB_MAX_OVERFLOW = int(os.getenv("DB_MAX_OVERFLOW", "20"))
+DB_POOL_TIMEOUT = int(os.getenv("DB_POOL_TIMEOUT", "30"))
+DB_POOL_RECYCLE = int(os.getenv("DB_POOL_RECYCLE", "1800"))
 
 # Bootstrap seguro de administrador inicial (opcional, apenas se tabela vazia)
 ADMIN_INITIAL_EMAIL = os.getenv("ADMIN_INITIAL_EMAIL", "").strip().lower()

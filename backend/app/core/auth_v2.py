@@ -168,14 +168,20 @@ def set_refresh_cookie(response: Response, raw_refresh_token: str) -> None:
         value=raw_refresh_token,
         httponly=True,
         secure=config.COOKIE_SECURE,
-        samesite="lax",
+        samesite=config.COOKIE_SAMESITE,
         max_age=REFRESH_TOKEN_TTL_DAYS * 86400,
         path="/api/v2/auth",
     )
 
 
 def clear_refresh_cookie(response: Response) -> None:
-    response.delete_cookie(key=REFRESH_COOKIE_NAME, path="/api/v2/auth")
+    response.delete_cookie(
+        key=REFRESH_COOKIE_NAME,
+        path="/api/v2/auth",
+        secure=config.COOKIE_SECURE,
+        httponly=True,
+        samesite=config.COOKIE_SAMESITE,
+    )
 
 
 def get_tenant_context(

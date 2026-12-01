@@ -41,15 +41,29 @@ def get_database_url() -> str:
 def get_engine() -> Engine:
     url = get_database_url()
     if url not in _ENGINE_CACHE:
-        connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
-        engine = create_engine(url, pool_pre_ping=True, future=True, connect_args=connect_args)
         if url.startswith("sqlite"):
+            engine = create_engine(
+                url,
+                pool_pre_ping=True,
+                future=True,
+                connect_args={"check_same_thread": False},
+            )
             @event.listens_for(engine, "connect")
             def _set_sqlite_pragma(dbapi_connection, _connection_record):
                 cursor = dbapi_connection.cursor()
                 cursor.execute("PRAGMA foreign_keys=ON")
                 cursor.execute("PRAGMA journal_mode=WAL")
                 cursor.close()
+        else:
+            engine = create_engine(
+                url,
+                pool_size=config.DB_POOL_SIZE,
+                max_overflow=config.DB_MAX_OVERFLOW,
+                pool_timeout=config.DB_POOL_TIMEOUT,
+                pool_recycle=config.DB_POOL_RECYCLE,
+                pool_pre_ping=True,
+                future=True,
+            )
         _ENGINE_CACHE[url] = engine
     return _ENGINE_CACHE[url]
 
