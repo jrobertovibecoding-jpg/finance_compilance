@@ -2874,6 +2874,7 @@
     </div>
 
     <input type="hidden" id="mod-efet-id">
+    <input type="hidden" id="mod-efet-cnpj">
 
     <div class="form-field" style="margin-bottom: 10px;">
       <label>Valor Real da Fatura / Boleto (R$) *</label>
@@ -2886,14 +2887,39 @@
       <input type="text" id="mod-efet-doc" placeholder="Ex: FAT-ENEL-2026/10 ou NF 5541">
     </div>
 
+    <div style="display: grid; grid-template-columns: 1fr 1.4fr; gap: 8px; margin-bottom: 10px;">
+      <div class="form-field" style="margin-bottom: 0;">
+        <label>Forma de Pagamento *</label>
+        <select id="mod-efet-forma-pgto">
+          <option value="PIX Chave CNPJ">PIX Chave CNPJ</option>
+          <option value="PIX Chave CPF">PIX Chave CPF</option>
+          <option value="PIX Chave Tel / E-mail">PIX Chave Tel / E-mail</option>
+          <option value="Boleto Itaú">Boleto Itaú</option>
+          <option value="Boleto Outros Bancos">Boleto Outros Bancos</option>
+          <option value="Transferência Bancária">Transferência Bancária</option>
+          <option value="Folha Itaú (C/C)">Folha Itaú (C/C)</option>
+          <option value="Débito Automático">Débito Automático</option>
+          <option value="Guia Municipal">Guia Municipal</option>
+          <option value="DARF Federal">DARF Federal</option>
+        </select>
+      </div>
+      <div class="form-field" style="margin-bottom: 0;">
+        <label>Chave PIX / Dados Bancários</label>
+        <div style="display: flex; gap: 4px;">
+          <input type="text" id="mod-efet-dados-banco" placeholder="Chave PIX ou Banco/Ag/Cc" style="flex: 1; font-family: monospace;">
+          <button type="button" class="tool-btn" onclick="usarCnpjNaEfetivacao()" style="font-size: 10.5px; white-space: nowrap;" title="Preencher com o CNPJ/CPF do favorecido">Usar CNPJ/CPF</button>
+        </div>
+      </div>
+    </div>
+
     <div class="form-field" style="margin-bottom: 14px;">
       <label>Código de Barras / Linha Digitável (Opcional)</label>
-      <input type="text" id="mod-efet-barras" placeholder="Cole a linha digitável do boleto para pagamento rápido">
+      <input type="text" id="mod-efet-barras" placeholder="Cole a linha digitável do boleto para pagamento rápido" oninput="if(this.value.replace(/\D/g,'').length>=44){const s=document.getElementById('mod-efet-forma-pgto');if(s && !s.value.toUpperCase().includes('BOLETO')) s.value='Boleto Itaú';}">
     </div>
 
     <div style="display: flex; justify-content: flex-end; gap: 8px;">
       <button class="tool-btn" onclick="fecharModalEfetivar()">Cancelar</button>
-      <button class="tool-btn primary" onclick="confirmarEfetivacaoConta()"><svg class="bimer-svg" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg> Enviar para Contas a Pagar</button>
+      <button id="btn-confirmar-efetivacao" class="tool-btn primary" onclick="confirmarEfetivacaoConta()"><svg class="bimer-svg" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg> Enviar para Contas a Pagar</button>
     </div>
   </div>
 </div>
@@ -17993,74 +18019,150 @@
   }
 
   function abrirModalEfetivar(previsaoId) {
-    const prev = previsoes.find(p => p.id === previsaoId);
+    const prev = previsoes.find(p => String(p.id) === String(previsaoId));
     if (!prev) return;
 
     document.getElementById('mod-efet-id').value = prev.id;
+    document.getElementById('mod-efet-cnpj').value = prev.cnpj || '';
     document.getElementById('mod-efet-nome').innerText = prev.nome;
     document.getElementById('mod-efet-favorecido').innerText = prev.favorecido;
     document.getElementById('mod-efet-mes').innerText = prev.mesRef;
     document.getElementById('mod-efet-venc').innerText = formatarData(prev.vencimento);
     document.getElementById('mod-efet-valor').value = prev.valor;
-    document.getElementById('mod-efet-doc').value = `FAT-${prev.mesRef.replace('/', '')}`;
+    document.getElementById('mod-efet-doc').value = `FAT-${String(prev.mesRef || '').replace('/', '')}`;
     document.getElementById('mod-efet-barras').value = '';
 
+    // Pre-preenche forma de pagamento e PIX/dados bancários a partir do cadastro de fornecedores
+    const cnpjLimpo = String(prev.cnpj || '').replace(/\D/g, '');
+    const favLow = String(prev.favorecido || prev.nome || '').trim().toLowerCase();
+    const fornMatch = (Array.isArray(LISTA_FORNECEDORES) ? LISTA_FORNECEDORES : []).find(f => {
+      const fDoc = String(f.cnpj_cpf || '').replace(/\D/g, '');
+      const fRz = String(f.razao_social || '').trim().toLowerCase();
+      const fNf = String(f.nome_fantasia || '').trim().toLowerCase();
+      return (cnpjLimpo && fDoc && fDoc === cnpjLimpo) || (favLow && (fRz === favLow || fNf === favLow));
+    });
+
+    const elForma = document.getElementById('mod-efet-forma-pgto');
+    const elDados = document.getElementById('mod-efet-dados-banco');
+    if (elDados) {
+      elDados.value = (fornMatch && (fornMatch.pix_chave || fornMatch.dados_banco))
+        ? (fornMatch.pix_chave || fornMatch.dados_banco)
+        : (prev.cnpj || '');
+    }
+    if (elForma) {
+      const fpForn = fornMatch?.forma_pgto ? String(fornMatch.forma_pgto).trim() : '';
+      const hasOption = Array.from(elForma.options).some(o => o.value === fpForn);
+      if (hasOption) {
+        elForma.value = fpForn;
+      } else if (fpForn.toUpperCase().includes('BOLETO')) {
+        elForma.value = 'Boleto Itaú';
+      } else if (fpForn.toUpperCase().includes('TRANSF')) {
+        elForma.value = 'Transferência Bancária';
+      } else if (cnpjLimpo.length === 11) {
+        elForma.value = 'PIX Chave CPF';
+      } else if (cnpjLimpo.length === 14) {
+        elForma.value = 'PIX Chave CNPJ';
+      } else {
+        elForma.value = 'Boleto Itaú';
+      }
+    }
+
     document.getElementById('modal-efetivar-previsao').style.display = 'flex';
+  }
+
+  function usarCnpjNaEfetivacao() {
+    const cnpjRaw = (document.getElementById('mod-efet-cnpj')?.value || '').trim();
+    const cnpjLimpo = cnpjRaw.replace(/\D/g, '');
+    const elDados = document.getElementById('mod-efet-dados-banco');
+    const elForma = document.getElementById('mod-efet-forma-pgto');
+    if (!cnpjLimpo) {
+      alert('Esta previsão não possui CNPJ/CPF cadastrado. Preencha manualmente a chave PIX.');
+      return;
+    }
+    if (elDados) elDados.value = cnpjRaw;
+    if (elForma) elForma.value = cnpjLimpo.length === 11 ? 'PIX Chave CPF' : 'PIX Chave CNPJ';
   }
 
   function fecharModalEfetivar() {
     document.getElementById('modal-efetivar-previsao').style.display = 'none';
   }
 
-  function confirmarEfetivacaoConta() {
+  async function confirmarEfetivacaoConta() {
     const id = document.getElementById('mod-efet-id').value;
-    const prev = previsoes.find(p => p.id === id);
+    const prev = previsoes.find(p => String(p.id) === String(id));
     if (!prev) return;
 
-    const valorReal = parseFloat(document.getElementById('mod-efet-valor').value) || prev.valor;
-    const numDoc = document.getElementById('mod-efet-doc').value.trim() || `FAT-${prev.mesRef.replace('/', '')}`;
+    const valorReal = parseFloat(document.getElementById('mod-efet-valor').value) || 0;
+    if (valorReal <= 0) {
+      alert('Informe um valor real válido maior que zero.');
+      return;
+    }
+    const numDoc = document.getElementById('mod-efet-doc').value.trim() || `FAT-${String(prev.mesRef || '').replace('/', '')}`;
+    const formaPgto = document.getElementById('mod-efet-forma-pgto')?.value || 'PIX Chave CNPJ';
+    const dadosBanco = document.getElementById('mod-efet-dados-banco')?.value.trim() || '';
     const codBarras = document.getElementById('mod-efet-barras').value.trim();
+    const hojeIso = new Date().toISOString().split('T')[0];
+    const nomeUp = String(prev.nome || '').toUpperCase();
+    const tipoDoc = (nomeUp.includes('ALUGUEL') || nomeUp.includes('LOCA')) ? 'CONTRATO' : 'FATURA';
 
-    // 1. Cria o título real no Contas a Pagar (Aba 4)
-    const loteId = 'LOTE_FIXA_' + Date.now();
-    titulos.push({
-      id: 'TIT_FIXA_' + Date.now(),
-      loteId,
-      tipo: 'DESPESA_GERAL',
-      tipo_doc: 'FATURA',
-      favorecido: prev.favorecido,
-      cnpj: prev.cnpj,
-      numero_doc: numDoc,
-      vencimento: prev.vencimento,
-      valor: valorReal,
-      valor_bruto: valorReal,
-      historico: `Vlr. ref. ${prev.nome} ref. ${prev.mesRef} conf. fatura ${numDoc} [${prev.ccusto}]`,
-      descricao: `${prev.nome} - Mês ${prev.mesRef} (${prev.obs || 'Despesa Fixa Recorrente'})`,
-      ccusto: prev.ccusto,
-      solicitante: 'Rotina Automática de Despesas Fixas',
-      contrato: prev.obs || '',
-      forma_pgto: codBarras ? 'BOLETO' : 'PIX',
-      dados_banco: '',
-      linha_dig: codBarras,
-      dataCriacao: hoje,
-      data_emissao: data_emissao || hoje,
-      itens: window.xmlItensNFeAtual || [],
-      status: 'PENDENTE'
-    });
-    window.xmlItensNFeAtual = [];
-    window.xmlParcelasNFeAtual = [];
+    const btn = document.getElementById('btn-confirmar-efetivacao');
+    const btnHtmlOrig = btn ? btn.innerHTML : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Gravando no servidor...';
+    }
 
-    // 2. Marca previsão como EFETIVADA
-    prev.status = 'EFETIVADA';
-    prev.valor = valorReal;
+    try {
+      const payloadDoc = {
+        tipo_doc: tipoDoc,
+        numero_doc: numDoc,
+        favorecido: prev.favorecido || prev.nome || 'Favorecido',
+        cnpj: prev.cnpj || '',
+        data_emissao: hojeIso,
+        data_entrada: hojeIso,
+        vencimento: prev.vencimento || hojeIso,
+        valor_bruto: valorReal,
+        historico: `Vlr. ref. ${prev.nome} ref. ${prev.mesRef} conf. fatura ${numDoc} [${prev.ccusto || 'Geral'}]`,
+        descricao: `${prev.nome} - Mês ${prev.mesRef} (${prev.obs || 'Despesa Fixa Recorrente'})`,
+        ccusto: prev.ccusto || 'Geral',
+        solicitante: 'Rotina Automática de Despesas Fixas',
+        contrato: prev.obs || '',
+        forma_pgto: formaPgto,
+        dados_banco: dadosBanco,
+        linha_dig: codBarras
+      };
 
+      const resp = await apiFetch(`${API_BASE}/gravar-documento`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payloadDoc)
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        alert(data.detail || `Não foi possível gravar o título no servidor (HTTP ${resp.status}).`);
+        return;
+      }
 
-    fecharModalEfetivar();
-    renderizarGridPrevisoes();
-    renderizarGridTitulos();
-    atualizarTotaisGerais();
+      prev.status = 'EFETIVADA';
+      prev.valor = valorReal;
 
-    alert(`[SUCESSO] CONTA EFETIVADA COM SUCESSO!\nA despesa "${prev.nome}" de ${formatarMoeda(valorReal)} foi enviada para o Contas a Pagar (Aba 4) pronta para pagamento.`);
+      await carregarDadosIniciais();
+      fecharModalEfetivar();
+      renderizarGridPrevisoes();
+      renderizarGridTitulos();
+      atualizarTotaisGerais();
+      if (typeof atualizarBarraRodape === 'function') atualizarBarraRodape();
+
+      alert(`[SUCESSO] CONTA EFETIVADA COM SUCESSO!\nA despesa "${prev.nome}" de ${formatarMoeda(valorReal)} (${formaPgto}) foi gravada no banco e enviada para o Contas a Pagar.`);
+    } catch (e) {
+      console.error('Erro ao efetivar previsão:', e);
+      alert('Falha de comunicação ao efetivar previsão no servidor.');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = btnHtmlOrig;
+      }
+    }
   }
 
   function excluirPrevisao(id) {
