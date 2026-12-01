@@ -188,3 +188,87 @@ def test_conciliar_grupo_audit_log_nao_estoura_varchar_64(client):
         assert len(trunc_log.entidade_id) == 64
     finally:
         db.close()
+
+
+def test_previsoes_lote_efetivar_permanece_na_lista_e_excluir(client):
+    reg = _criar_tenant(client, "Empresa Previsao", "11.222.333/0001-81", "prev_erp@empresa.com.br")
+    hdr = {"Authorization": f"Bearer {reg['access_token']}"}
+
+    lote_payload = {
+        "itens": [
+            {
+                "loteRecorrencia": "REC_ATELIE_01",
+                "nome": "ALUGUEL ATELIE",
+                "favorecido": "LAPA PATRIMONIAL LTDA",
+                "cnpj": "38.265.141/0001-09",
+                "mesRef": "12/2026",
+                "vencimento": "2026-12-01",
+                "valor": 14000.00,
+                "tipoValor": "FIXO",
+                "ccusto": "Administrativo / Diretoria",
+                "obs": "Despesa Fixa Recorrente",
+            },
+            {
+                "loteRecorrencia": "REC_ATELIE_01",
+                "nome": "ALUGUEL ATELIE",
+                "favorecido": "LAPA PATRIMONIAL LTDA",
+                "cnpj": "38.265.141/0001-09",
+                "mesRef": "01/2027",
+                "vencimento": "2027-01-01",
+                "valor": 14000.00,
+                "tipoValor": "FIXO",
+                "ccusto": "Administrativo / Diretoria",
+                "obs": "Despesa Fixa Recorrente",
+            },
+            {
+                "loteRecorrencia": "REC_ATELIE_01",
+                "nome": "ALUGUEL ATELIE",
+                "favorecido": "LAPA PATRIMONIAL LTDA",
+                "cnpj": "38.265.141/0001-09",
+                "mesRef": "02/2027",
+                "vencimento": "2027-02-01",
+                "valor": 14000.00,
+                "tipoValor": "FIXO",
+                "ccusto": "Administrativo / Diretoria",
+                "obs": "Despesa Fixa Recorrente",
+            },
+        ]
+    }
+    r_lote = client.post("/api/v2/erp/previsoes/lote", headers=hdr, json=lote_payload)
+    assert r_lote.status_code == 200, r_lote.text
+    assert r_lote.json()["qtd"] == 3
+
+    r_list = client.get("/api/v2/erp/previsoes", headers=hdr)
+    assert r_list.status_code == 200, r_list.text
+    itens = r_list.json()["previsoes"]
+    assert len(itens) == 3
+    assert all(p["status"] == "PREVISAO" for p in itens)
+    assert itens[0]["favorecido"] == "LAPA PATRIMONIAL LTDA"
+    assert itens[0]["cnpj"] == "38265141000109"
+
+    prev_mes1_id = itens[0]["id"]
+    r_ef = client.post(
+        f"/api/v2/erp/previsoes/{prev_mes1_id}/efetivar",
+        headers=hdr,
+        json={"valor_real": 14500.00, "titulo_id": "TIT_SIMULADO_01"},
+    )
+    assert r_ef.status_code == 200, r_ef.text
+    assert r_ef.json()["status"] == "EFETIVADA"
+    assert r_ef.json()["valor"] == 14500.00
+
+    # Após efetivar, TODOS os 3 itens continuam na listagem e o mês 1 aparece como EFETIVADA
+    r_after = client.get("/api/v2/erp/previsoes", headers=hdr)
+    assert r_after.status_code == 200
+    after_itens = r_after.json()["previsoes"]
+    assert len(after_itens) == 3
+    ef_row = [x for x in after_itens if x["id"] == prev_mes1_id][0]
+    assert ef_row["status"] == "EFETIVADA"
+    assert ef_row["valor"] == 14500.00
+    assert ef_row["titulo_efetivado_id"] == "TIT_SIMULADO_01"
+    assert sum(1 for x in after_itens if x["status"] == "PREVISAO") == 2
+
+    # Excluir 1 item mantém os outros 2
+    r_del = client.delete(f"/api/v2/erp/previsoes/{itens[1]['id']}", headers=hdr)
+    assert r_del.status_code == 200
+    r_final = client.get("/api/v2/erp/previsoes", headers=hdr)
+    assert len(r_final.json()["previsoes"]) == 2

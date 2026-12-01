@@ -339,6 +339,15 @@ class DespesaRecorrente(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     periodicidade: Mapped[str] = mapped_column(String(20), default="MENSAL", nullable=False)
     dia_vencimento: Mapped[int] = mapped_column(Integer, default=10, nullable=False)
     indice_reajuste: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    lote_recorrencia: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    favorecido_nome: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    favorecido_cnpj: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    mes_ref: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    data_vencimento: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    ccusto_nome: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
+    obs: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="PREVISAO", nullable=False)
+    titulo_efetivado_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
     ativo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 

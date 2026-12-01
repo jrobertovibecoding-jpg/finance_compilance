@@ -171,6 +171,7 @@ class TituloCompatEdicao(BaseModel):
 
 
 class PrevisaoCompatEntrada(BaseModel):
+    loteRecorrencia: Optional[str] = ""
     nome: str
     favorecido: str
     cnpj: Optional[str] = ""
@@ -180,6 +181,15 @@ class PrevisaoCompatEntrada(BaseModel):
     tipoValor: Optional[str] = "FIXO"
     ccusto: Optional[str] = "Administrativo"
     obs: Optional[str] = ""
+
+
+class PrevisaoLoteCompatEntrada(BaseModel):
+    itens: List[PrevisaoCompatEntrada]
+
+
+class PrevisaoEfetivarCompatEntrada(BaseModel):
+    valor_real: Optional[float] = None
+    titulo_id: Optional[str] = ""
 
 
 class AdiantamentoCompatEntrada(BaseModel):
@@ -1310,6 +1320,27 @@ def compat_excluir_titulo(
 # DESPESAS FIXAS / PREVISÕES
 # ---------------------------------------------------------------------------
 
+def _serializar_previsao_erp(r: DespesaRecorrente, cc_map: dict[str, str], hoje: date) -> dict:
+    dia = min(max(1, r.dia_vencimento), 28)
+    dt_venc = r.data_vencimento or date(hoje.year, hoje.month, dia)
+    status_norm = "EFETIVADA" if (r.status or "").strip().upper() == "EFETIVADA" else "PREVISAO"
+    return {
+        "id": r.id,
+        "loteRecorrencia": r.lote_recorrencia or "",
+        "nome": r.nome,
+        "favorecido": r.favorecido_nome or r.nome,
+        "cnpj": r.favorecido_cnpj or "",
+        "mesRef": r.mes_ref or f"{dt_venc.month:02d}/{dt_venc.year}",
+        "vencimento": dt_venc.isoformat(),
+        "valor": float(to_dec(r.valor_estimado)),
+        "tipoValor": r.tipo_valor,
+        "ccusto": r.ccusto_nome or cc_map.get(r.centro_custo_id or "") or "Geral",
+        "status": status_norm,
+        "obs": r.obs or r.indice_reajuste or "",
+        "titulo_efetivado_id": r.titulo_efetivado_id or "",
+    }
+
+
 @router.get("/previsoes")
 def compat_listar_previsoes(
     ctx: TenantContext = Depends(get_tenant_context),
@@ -1318,29 +1349,47 @@ def compat_listar_previsoes(
     recs = (
         db.query(DespesaRecorrente)
         .filter(DespesaRecorrente.tenant_id == ctx.tenant_id, DespesaRecorrente.ativo.is_(True))
-        .order_by(DespesaRecorrente.dia_vencimento.asc())
+        .order_by(DespesaRecorrente.data_vencimento.asc(), DespesaRecorrente.dia_vencimento.asc())
         .all()
     )
     garantir_seed_plano_contas_padrao(db, ctx.tenant_id)
     cc_map = {c.id: c.nome for c in db.query(CentroCusto).filter(CentroCusto.tenant_id == ctx.tenant_id).all()}
     hoje = date.today()
-    previsoes = []
-    for r in recs:
-        dia = min(max(1, r.dia_vencimento), 28)
-        previsoes.append({
-            "id": r.id,
-            "nome": r.nome,
-            "favorecido": r.nome,
-            "cnpj": "",
-            "mesRef": f"{hoje.year}-{hoje.month:02d}",
-            "vencimento": f"{hoje.year}-{hoje.month:02d}-{dia:02d}",
-            "valor": float(to_dec(r.valor_estimado)),
-            "tipoValor": r.tipo_valor,
-            "ccusto": cc_map.get(r.centro_custo_id or "") or "Geral",
-            "status": "PREVISTO",
-            "obs": r.indice_reajuste or "",
-        })
+    previsoes = [_serializar_previsao_erp(r, cc_map, hoje) for r in recs]
+    previsoes.sort(key=lambda p: p.get("vencimento") or "9999-99-99")
     return {"success": True, "total": len(previsoes), "previsoes": previsoes}
+
+
+def _criar_registro_previsao(
+    db: Session,
+    tenant_id: str,
+    emp_id: str,
+    prev: PrevisaoCompatEntrada,
+) -> DespesaRecorrente:
+    cc_obj, pc_obj = _resolver_plano_e_ccusto(db, tenant_id, emp_id, prev.ccusto)
+    dt_v = _parse_date(prev.vencimento, date.today()) or date.today()
+    cnpj_clean = limpar_documento(prev.cnpj) if prev.cnpj else ""
+    return DespesaRecorrente(
+        tenant_id=tenant_id,
+        empresa_id=emp_id,
+        centro_custo_id=cc_obj.id if cc_obj else None,
+        plano_conta_id=pc_obj.id if pc_obj else None,
+        nome=prev.nome.strip()[:180],
+        tipo_valor=(prev.tipoValor or "FIXO").strip().upper()[:20],
+        valor_estimado=to_dec(prev.valor),
+        periodicidade="MENSAL",
+        dia_vencimento=dt_v.day,
+        indice_reajuste=(prev.obs or "")[:20] or None,
+        lote_recorrencia=(prev.loteRecorrencia or "")[:64] or None,
+        favorecido_nome=(prev.favorecido or prev.nome).strip()[:200],
+        favorecido_cnpj=(cnpj_clean or prev.cnpj or "").strip()[:20] or None,
+        mes_ref=(prev.mesRef or f"{dt_v.month:02d}/{dt_v.year}").strip()[:16],
+        data_vencimento=dt_v,
+        ccusto_nome=(prev.ccusto or "Geral").strip()[:150],
+        obs=(prev.obs or "").strip()[:300] or None,
+        status="PREVISAO",
+        ativo=True,
+    )
 
 
 @router.post("/previsoes")
@@ -1351,22 +1400,7 @@ def compat_criar_previsao(
     db: Session = Depends(get_db),
 ):
     emp = _resolver_empresa_padrao(db, ctx.tenant_id)
-    cc_obj, pc_obj = _resolver_plano_e_ccusto(db, ctx.tenant_id, emp.id, prev.ccusto)
-    dt_v = _parse_date(prev.vencimento, date.today()) or date.today()
-
-    rec = DespesaRecorrente(
-        tenant_id=ctx.tenant_id,
-        empresa_id=emp.id,
-        centro_custo_id=cc_obj.id if cc_obj else None,
-        plano_conta_id=pc_obj.id if pc_obj else None,
-        nome=prev.nome.strip()[:180],
-        tipo_valor=(prev.tipoValor or "FIXO").strip().upper()[:20],
-        valor_estimado=to_dec(prev.valor),
-        periodicidade="MENSAL",
-        dia_vencimento=dt_v.day,
-        indice_reajuste=(prev.obs or "")[:20] or None,
-        ativo=True,
-    )
+    rec = _criar_registro_previsao(db, ctx.tenant_id, emp.id, prev)
     db.add(rec)
     db.flush()
     registrar_audit_v2(
@@ -1376,11 +1410,151 @@ def compat_criar_previsao(
         "CRIAR_PREVISAO_ERP",
         "despesas_recorrentes",
         rec.id,
-        dados_depois={"nome": rec.nome, "valor": str(rec.valor_estimado)},
+        dados_depois={"nome": rec.nome, "mes_ref": rec.mes_ref, "valor": str(rec.valor_estimado)},
         ip=extrair_ip(request),
     )
     db.commit()
     return {"success": True, "id": rec.id}
+
+
+@router.post("/previsoes/lote")
+def compat_criar_previsoes_lote(
+    lote: PrevisaoLoteCompatEntrada,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    if not lote.itens:
+        raise HTTPException(status_code=400, detail="Informe ao menos uma previsão no lote.")
+    emp = _resolver_empresa_padrao(db, ctx.tenant_id)
+    criados = []
+    for item in lote.itens:
+        rec = _criar_registro_previsao(db, ctx.tenant_id, emp.id, item)
+        db.add(rec)
+        db.flush()
+        criados.append(rec.id)
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "CRIAR_PREVISOES_LOTE_ERP",
+        "despesas_recorrentes",
+        criados[0],
+        dados_depois={"qtd": len(criados), "nome": lote.itens[0].nome, "ids": criados},
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    return {"success": True, "qtd": len(criados), "ids": criados}
+
+
+@router.post("/previsoes/{prev_id}/efetivar")
+def compat_efetivar_previsao(
+    prev_id: str,
+    req: PrevisaoEfetivarCompatEntrada,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    rec = (
+        db.query(DespesaRecorrente)
+        .filter(
+            DespesaRecorrente.id == prev_id,
+            DespesaRecorrente.tenant_id == ctx.tenant_id,
+            DespesaRecorrente.ativo.is_(True),
+        )
+        .first()
+    )
+    if not rec:
+        raise HTTPException(status_code=404, detail="Previsão não localizada neste workspace.")
+
+    antes = {"status": rec.status, "valor_estimado": str(rec.valor_estimado)}
+    rec.status = "EFETIVADA"
+    if req.valor_real is not None and req.valor_real > 0:
+        rec.valor_estimado = to_dec(req.valor_real)
+    if req.titulo_id and req.titulo_id.strip():
+        rec.titulo_efetivado_id = req.titulo_id.strip()[:36]
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "EFETIVAR_PREVISAO_ERP",
+        "despesas_recorrentes",
+        rec.id,
+        dados_antes=antes,
+        dados_depois={
+            "status": rec.status,
+            "valor_estimado": str(rec.valor_estimado),
+            "titulo_efetivado_id": rec.titulo_efetivado_id,
+        },
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    return {"success": True, "id": rec.id, "status": rec.status, "valor": float(to_dec(rec.valor_estimado))}
+
+
+@router.delete("/previsoes/{prev_id}")
+def compat_excluir_previsao(
+    prev_id: str,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    rec = (
+        db.query(DespesaRecorrente)
+        .filter(
+            DespesaRecorrente.id == prev_id,
+            DespesaRecorrente.tenant_id == ctx.tenant_id,
+            DespesaRecorrente.ativo.is_(True),
+        )
+        .first()
+    )
+    if not rec:
+        raise HTTPException(status_code=404, detail="Previsão não localizada neste workspace.")
+
+    rec.ativo = False
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "EXCLUIR_PREVISAO_ERP",
+        "despesas_recorrentes",
+        rec.id,
+        dados_antes={"nome": rec.nome, "mes_ref": rec.mes_ref, "status": rec.status},
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    return {"success": True, "id": rec.id}
+
+
+@router.delete("/previsoes")
+def compat_limpar_previsoes(
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    recs = (
+        db.query(DespesaRecorrente)
+        .filter(DespesaRecorrente.tenant_id == ctx.tenant_id, DespesaRecorrente.ativo.is_(True))
+        .all()
+    )
+    qtd = len(recs)
+    for rec in recs:
+        rec.ativo = False
+    if qtd > 0:
+        registrar_audit_v2(
+            db,
+            ctx.tenant_id,
+            ctx.usuario,
+            "LIMPAR_PREVISOES_ERP",
+            "despesas_recorrentes",
+            ctx.tenant_id,
+            dados_antes={"qtd": qtd},
+            ip=extrair_ip(request),
+        )
+    db.commit()
+    return {"success": True, "removidas": qtd}
 
 
 # ---------------------------------------------------------------------------

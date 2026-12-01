@@ -9886,7 +9886,10 @@
         if (respPrev.ok) {
           const dataPrev = await respPrev.json();
           if (dataPrev.success && Array.isArray(dataPrev.previsoes)) {
-            previsoes = dataPrev.previsoes;
+            const locaisPrev = (previsoes || []).filter(p => String(p.id || '').startsWith('PREV_'));
+            previsoes = [...dataPrev.previsoes, ...locaisPrev];
+            if (typeof atualizarFiltrosMeses === 'function') atualizarFiltrosMeses();
+            if (typeof renderizarGridPrevisoes === 'function') renderizarGridPrevisoes();
           }
         }
       } catch (ePrev) {}
@@ -17769,10 +17772,10 @@
      MÓDULO DE DESPESAS FIXAS & PREVISÕES RECORRENTES (ITEM 2)
      ========================================================================== */
 
-  function cadastrarDespesaFixa() {
+  async function cadastrarDespesaFixa() {
     const nome = document.getElementById('fixa_nome').value.trim();
     const favorecido = document.getElementById('fixa_favorecido').value.trim();
-    const cnpj = document.getElementById('fixa_cnpj').value.trim() || '---';
+    const cnpj = document.getElementById('fixa_cnpj').value.trim() || '';
     const dia = parseInt(document.getElementById('fixa_dia').value) || 10;
     const valor = parseFloat(document.getElementById('fixa_valor').value) || 0;
     const tipoValor = document.getElementById('fixa_tipo_valor').value;
@@ -17786,10 +17789,10 @@
     }
 
     const agora = new Date();
-    let anoAtual = agora.getFullYear();
-    let mesAtual = agora.getMonth(); // 0 a 11
-
+    const anoAtual = agora.getFullYear();
+    const mesAtual = agora.getMonth(); // 0 a 11
     const loteRecorrencia = 'REC_' + Date.now();
+    const itensLote = [];
 
     for (let i = 0; i < meses; i++) {
       let targetMes = mesAtual + i;
@@ -17804,8 +17807,7 @@
       const dataVenc = `${targetAno}-${mesPad}-${diaPad}`;
       const rotuloMes = `${mesPad}/${targetAno}`;
 
-      previsoes.push({
-        id: 'PREV_' + Date.now() + '_' + i,
+      itensLote.push({
         loteRecorrencia,
         nome,
         favorecido,
@@ -17815,9 +17817,26 @@
         valor,
         tipoValor,
         ccusto,
-        obs,
-        status: 'PREVISAO' // 'PREVISAO' ou 'EFETIVADA'
+        obs
       });
+    }
+
+    try {
+      const resp = await apiFetch(`${API_BASE}/previsoes/lote`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ itens: itensLote })
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        alert(data.detail || `Não foi possível salvar a despesa fixa no servidor (HTTP ${resp.status}).`);
+        return;
+      }
+      await carregarDadosIniciais();
+    } catch (e) {
+      console.error('Erro ao salvar previsões:', e);
+      alert('Falha de comunicação ao salvar despesa fixa no servidor.');
+      return;
     }
 
     atualizarFiltrosMeses();
@@ -17829,7 +17848,7 @@
     document.getElementById('fixa_valor').value = '';
     document.getElementById('fixa_obs').value = '';
 
-    alert(`[SUCESSO]\nForam geradas ${meses} previsões futuras no fluxo de caixa.`);
+    alert(`[SUCESSO]\nForam geradas e gravadas ${meses} previsões futuras no banco de dados.`);
   }
 
   function carregarExemplosDespesasFixas() {
@@ -18193,8 +18212,27 @@
       prev.status = 'EFETIVADA';
       prev.valor = valorReal;
 
+      if (!String(prev.id || '').startsWith('PREV_')) {
+        try {
+          const tituloIdCriado = String(
+            data.id || (Array.isArray(data.titulo_ids) && data.titulo_ids[0]) || ''
+          );
+          await apiFetch(`${API_BASE}/previsoes/${encodeURIComponent(prev.id)}/efetivar`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              valor_real: valorReal,
+              titulo_id: tituloIdCriado
+            })
+          });
+        } catch (errEf) {
+          console.warn('Aviso ao atualizar status da previsão no backend:', errEf);
+        }
+      }
+
       await carregarDadosIniciais();
       fecharModalEfetivar();
+      atualizarFiltrosMeses();
       renderizarGridPrevisoes();
       renderizarGridTitulos();
       atualizarTotaisGerais();
@@ -18212,20 +18250,26 @@
     }
   }
 
-  function excluirPrevisao(id) {
-    if (confirm('Deseja excluir esta previsão?')) {
-      previsoes = previsoes.filter(p => p.id !== id);
-      atualizarFiltrosMeses();
-      renderizarGridPrevisoes();
+  async function excluirPrevisao(id) {
+    if (!confirm('Deseja excluir esta previsão?')) return;
+    if (!String(id || '').startsWith('PREV_')) {
+      try {
+        await apiFetch(`${API_BASE}/previsoes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      } catch (e) {}
     }
+    previsoes = previsoes.filter(p => String(p.id) !== String(id));
+    atualizarFiltrosMeses();
+    renderizarGridPrevisoes();
   }
 
-  function limparPrevisoes() {
-    if (confirm('Tem certeza que deseja limpar todas as previsões cadastradas?')) {
-      previsoes = [];
-      atualizarFiltrosMeses();
-      renderizarGridPrevisoes();
-    }
+  async function limparPrevisoes() {
+    if (!confirm('Tem certeza que deseja limpar todas as previsões cadastradas?')) return;
+    try {
+      await apiFetch(`${API_BASE}/previsoes`, { method: 'DELETE' });
+    } catch (e) {}
+    previsoes = [];
+    atualizarFiltrosMeses();
+    renderizarGridPrevisoes();
   }
 
   function carregarExemploCompleto() {
