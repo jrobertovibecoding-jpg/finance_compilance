@@ -8589,7 +8589,12 @@
     const xMunFim = _xmlPrimeiroTexto(ide, ['xMunFim']);
     const cnpj = _xmlFormatarCNPJCPF(_xmlPrimeiroTexto(emit, ['CNPJ', 'CPF']));
     const favorecido = _xmlPrimeiroTexto(emit, ['xNome', 'xFant']);
-    const valor = _xmlParseValor(_xmlPrimeiroTexto(vPrest, ['vTPrest', 'vRec']));
+    const vRec = _xmlParseValor(_xmlPrimeiroTexto(vPrest, ['vRec']));
+    const vTPrest = _xmlParseValor(_xmlPrimeiroTexto(vPrest, ['vTPrest']));
+    const valor = vRec > 0 ? vRec : vTPrest;
+    const retencaoICMS = (vTPrest > 0 && vRec > 0 && (vTPrest - vRec) > 0.009)
+      ? Number((vTPrest - vRec).toFixed(2))
+      : 0;
 
     // Extrai NFs referenciadas dentro de <infDoc> (<infNFe><chave> ou <infNF><nDoc>)
     const refsNF = [];
@@ -8609,11 +8614,16 @@
 
     const refTexto = refsNF.length ? `NF-e ${refsNF.join(', ')}` : '';
     const rota = (xMunIni && xMunFim) ? ` (${xMunIni} → ${xMunFim})` : '';
-    const descricao = `Frete CT-e nº ${nCT || '-'}${rota}${refTexto ? ` • Ref. ${refTexto}` : ''}`;
+    const fmtValCTe = v => v.toFixed(2).replace('.', ',');
+    const notaRet = retencaoICMS > 0
+      ? ` • Bruto R$ ${fmtValCTe(vTPrest)} / Ret. ICMS-ST R$ ${fmtValCTe(retencaoICMS)}`
+      : '';
+    const descricao = `Frete CT-e nº ${nCT || '-'}${rota}${refTexto ? ` • Ref. ${refTexto}` : ''}${notaRet}`;
     const rawId = infCte.getAttribute('Id') || '';
     const chave = rawId.replace(/^CTe/i, '');
     return {
       nCT, serie, dhEmi, cnpj, favorecido, valor,
+      valorBrutoCTe: vTPrest, retencaoICMS,
       cod_operacao: cfopEnt || '1.353 - Aquisição de serviço de transporte por estabelecimento comercial',
       refTexto, refsNF, descricao, chave
     };
