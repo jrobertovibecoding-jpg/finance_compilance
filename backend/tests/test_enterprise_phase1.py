@@ -119,6 +119,7 @@ def test_refresh_v2_retorna_tenant_metadata(isolated_env):
             "id": reg["tenant"]["id"],
             "nome_fantasia": "Empresa Refresh Meta",
             "slug": reg["tenant"]["slug"],
+            "documento": "33000167000101",
         }
 
 

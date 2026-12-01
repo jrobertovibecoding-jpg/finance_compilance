@@ -204,6 +204,7 @@ def register_tenant(
             "id": tenant.id,
             "nome_fantasia": tenant.nome_fantasia,
             "slug": tenant.slug,
+            "documento": tenant.documento or "",
             "is_bpo_partner": tenant.is_bpo_partner,
         },
         "empresa_padrao_id": empresa.id,
@@ -272,7 +273,7 @@ def login_v2(
         "token_type": "Bearer",
         "expires_in": ACCESS_TOKEN_TTL_SECONDS,
         "usuario": {"id": usuario.id, "nome": usuario.nome, "email": usuario.email},
-        "tenant": {"id": tenant.id, "nome_fantasia": tenant.nome_fantasia, "slug": tenant.slug} if tenant else None,
+        "tenant": {"id": tenant.id, "nome_fantasia": tenant.nome_fantasia, "slug": tenant.slug, "documento": tenant.documento or ""} if tenant else None,
         "role": role_str,
     }
 
@@ -302,7 +303,7 @@ def refresh_v2(
         "token_type": "Bearer",
         "expires_in": ACCESS_TOKEN_TTL_SECONDS,
         "tenant_id": tenant_id,
-        "tenant": {"id": tenant.id, "nome_fantasia": tenant.nome_fantasia, "slug": tenant.slug} if tenant else None,
+        "tenant": {"id": tenant.id, "nome_fantasia": tenant.nome_fantasia, "slug": tenant.slug, "documento": tenant.documento or ""} if tenant else None,
         "role": role_str,
         "usuario": {"id": usuario.id, "nome": usuario.nome, "email": usuario.email},
     }
@@ -345,6 +346,7 @@ def listar_workspaces(
             "tenant_id": ten.id,
             "nome_fantasia": ten.nome_fantasia,
             "slug": ten.slug,
+            "documento": ten.documento or "",
             "role": mem.role,
             "via_bpo": False,
             "is_bpo_partner": ten.is_bpo_partner,
@@ -361,6 +363,7 @@ def listar_workspaces(
                     "tenant_id": cli.id,
                     "nome_fantasia": cli.nome_fantasia,
                     "slug": cli.slug,
+                    "documento": cli.documento or "",
                     "role": bpo_role,
                     "via_bpo": True,
                     "is_bpo_partner": cli.is_bpo_partner,
@@ -415,7 +418,7 @@ def switch_tenant(
         "access_token": access_token,
         "token_type": "Bearer",
         "expires_in": ACCESS_TOKEN_TTL_SECONDS,
-        "tenant": {"id": tenant.id, "nome_fantasia": tenant.nome_fantasia, "slug": tenant.slug},
+        "tenant": {"id": tenant.id, "nome_fantasia": tenant.nome_fantasia, "slug": tenant.slug, "documento": tenant.documento or ""},
         "role": role_alvo,
     }
 

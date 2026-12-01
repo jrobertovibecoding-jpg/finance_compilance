@@ -1975,7 +1975,7 @@
           <div style="background: #004b87; color: #ffffff; padding: 7px 12px; display: flex; justify-content: space-between; align-items: center;">
             <div style="font-weight: 700; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; display: flex; align-items: center; gap: 6px;">
               <span><svg class="bimer-svg" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"></rect><line x1="2" y1="10" x2="22" y2="10"></line></svg></span>
-              <span>Títulos Registrados no Contas a Pagar (JR Solutions)</span>
+              <span>Títulos Registrados no Contas a Pagar</span>
             </div>
             <span style="font-size: 10px; color: #93c5fd;" id="conc-sistema-contador">0 títulos</span>
           </div>
@@ -2624,6 +2624,7 @@
       <div>
         <h2 style="color: #004b87; font-size: 18px; font-weight: 800; margin-bottom: 2px;">ESPELHO DE LANÇAMENTO & CONFERÊNCIA DE DESPESA</h2>
         <p style="font-size: 11px; color: #334155;">Módulo Contas a Pagar - Rastreabilidade Fiscal e Tributária</p>
+        <div id="fr-empresa-info" style="font-size: 11px; font-weight: 700; color: #0f172a; margin-top: 3px;">-</div>
       </div>
       <div style="text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 4px;">
         <div style="display: flex; gap: 6px; align-items: center;">
@@ -2758,7 +2759,8 @@
         <div style="display: flex; align-items: center; gap: 12px;">
           <div style="background: linear-gradient(135deg, #004b87 0%, #0284c7 100%); color: white; font-weight: 900; font-size: 20px; padding: 8px 14px; border-radius: 6px; letter-spacing: 1px; box-shadow: 0 2px 4px rgba(0,0,0,0.15);">JR</div>
           <div>
-            <div style="font-size: 19px; font-weight: 800; color: #0f172a; line-height: 1.2;">JR Solutions · Gestão Financeira</div>
+            <div id="frd-empresa-titulo" style="font-size: 17px; font-weight: 800; color: #0f172a; line-height: 1.2;">Empresa Atual</div>
+            <div id="frd-empresa-cnpj" style="font-size: 10.5px; color: #334155; font-weight: 700; margin-bottom: 2px;">CNPJ: -</div>
             <div style="font-size: 12px; color: #004b87; font-weight: 800; text-transform: uppercase; letter-spacing: 0.8px;">FOLHA DE ROSTO RESUMIDA DO MOVIMENTO DIÁRIO (BORDERÔ DE CONTAS)</div>
           </div>
         </div>
@@ -2930,11 +2932,11 @@
     <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #004b87; padding-bottom: 12px; margin-bottom: 16px;">
       <div style="display: flex; align-items: center; gap: 12px;">
         <div style="background: #dcfce7; color: #166534; padding: 6px 12px; border-radius: 4px; font-weight: 900; font-size: 14px; border: 1px solid #86efac; letter-spacing: 0.8px;">
-          JR SOLUTIONS
+          JR
         </div>
         <div>
           <h2 style="color: #004b87; font-size: 16px; font-weight: 800; margin-bottom: 2px;">FECHAMENTO DE ADIANTAMENTO & PRESTAÇÃO DE CONTAS</h2>
-          <p style="font-size: 11px; color: #334155; margin: 0;">Plataforma de Gestão Financeira • Auditoria & Rastreabilidade de Recursos</p>
+          <p id="pc-empresa-info" style="font-size: 11px; color: #0f172a; font-weight: 700; margin: 0;">Empresa Atual</p>
         </div>
       </div>
       <div style="text-align: right;">
@@ -3004,7 +3006,7 @@
 
     <!-- TERMO FORMAL DE QUITAÇÃO & ASSINATURAS -->
     <div style="font-size: 10.5px; color: #1e293b; line-height: 1.5; margin-bottom: 25px; padding: 8px; background: #f1f5f9; border-left: 3px solid #004b87; border-radius: 2px;">
-      Declaramos para os devidos fins de prestação de contas que os comprovantes acima foram devidamente conferidos, atestados e conciliados perante as políticas financeiras e orçamentárias da <strong>JR Solutions</strong>.
+      Declaramos para os devidos fins de prestação de contas que os comprovantes acima foram devidamente conferidos, atestados e conciliados perante as políticas financeiras e orçamentárias de <strong id="pc-termo-empresa">Empresa Atual</strong>.
     </div>
 
     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 30px; text-align: center; font-size: 11px;">
@@ -3013,8 +3015,8 @@
         <span style="font-size: 10px; color: #334155;">Prestador de Contas / Responsável pelo Adiantamento</span>
       </div>
       <div style="border-top: 1px solid #475569; padding-top: 6px;">
-        <strong>Roberto - Controladoria & Gestão Financeira</strong><br>
-        <span style="font-size: 10px; color: #334155;">JR Solutions • Aprovação e Quitação Oficial</span>
+        <strong>Controladoria & Gestão Financeira</strong><br>
+        <span id="pc-sign-empresa" style="font-size: 10px; color: #334155;">Aprovação e Quitação Oficial</span>
       </div>
     </div>
 
@@ -3074,8 +3076,9 @@
         <div style="display: flex; align-items: center; gap: 12px;">
           <div style="background: linear-gradient(135deg, #004b87 0%, #0284c7 100%); color: white; font-weight: 800; font-size: 19px; padding: 8px 12px; border-radius: 6px; letter-spacing: 0.5px;">JR</div>
           <div>
-            <div style="font-size: 18px; font-weight: 800; color: #0f172a; line-height: 1.2;">JR Solutions · Gestão Financeira</div>
-            <div style="font-size: 11px; color: #334155; font-weight: 600; text-transform: uppercase; letter-spacing: 0.8px;">Relatório Executivo de Autorização de Pagamentos</div>
+            <div id="aut-empresa-titulo" style="font-size: 16.5px; font-weight: 800; color: #0f172a; line-height: 1.2;">Empresa Atual</div>
+            <div id="aut-empresa-cnpj" style="font-size: 10.5px; color: #334155; font-weight: 700; margin-bottom: 2px;">CNPJ: -</div>
+            <div style="font-size: 11px; color: #004b87; font-weight: 700; text-transform: uppercase; letter-spacing: 0.8px;">Relatório Executivo de Autorização de Pagamentos</div>
           </div>
         </div>
         <div style="text-align: right; font-size: 11.5px; line-height: 1.5;">
@@ -3899,17 +3902,21 @@
           </div>
         </div>
 
-        <div style="display: grid; grid-template-columns: 1.5fr 2fr 1.2fr; gap: 8px; margin-bottom: 8px;">
+        <div style="display: grid; grid-template-columns: 1.5fr 1fr 1.8fr 1.1fr; gap: 8px; margin-bottom: 8px;">
           <div>
             <label style="display: block; font-size: 10px; font-weight: 700; color: #334155; margin-bottom: 2px;">Empresa Pagadora / Filial</label>
             <input type="text" id="fcx-empresa-pagadora" oninput="renderizarPreviewFormularioCaixa()" placeholder="Empresa / Filial" style="width: 100%; padding: 5px 6px; border: 1px solid #94a3b8; border-radius: 3px; font-size: 11px; font-weight: 600;">
+          </div>
+          <div>
+            <label style="display: block; font-size: 10px; font-weight: 700; color: #334155; margin-bottom: 2px;">CNPJ Pagadora</label>
+            <input type="text" id="fcx-empresa-cnpj" oninput="renderizarPreviewFormularioCaixa()" placeholder="10.436.619/0001-05" style="width: 100%; padding: 5px 6px; border: 1px solid #94a3b8; border-radius: 3px; font-size: 11px; font-family: monospace;">
           </div>
           <div>
             <label style="display: block; font-size: 10px; font-weight: 700; color: #334155; margin-bottom: 2px;">Favorecido / Beneficiário (busca do cadastro)</label>
             <input type="text" id="fcx-favorecido" list="datalist-fcx-fornecedores" oninput="aoSelecionarFornecedorFormCaixa(this.value); renderizarPreviewFormularioCaixa();" placeholder="Ex: LAPA PATRIMONIAL LTDA" style="width: 100%; padding: 5px 6px; border: 1px solid #94a3b8; border-radius: 3px; font-size: 11px; font-weight: 700;">
           </div>
           <div>
-            <label style="display: block; font-size: 10px; font-weight: 700; color: #334155; margin-bottom: 2px;">CNPJ / CPF</label>
+            <label style="display: block; font-size: 10px; font-weight: 700; color: #334155; margin-bottom: 2px;">CNPJ / CPF Fav.</label>
             <input type="text" id="fcx-cnpj" oninput="renderizarPreviewFormularioCaixa()" placeholder="38.265.141/0001-09" style="width: 100%; padding: 5px 6px; border: 1px solid #94a3b8; border-radius: 3px; font-size: 11px; font-family: monospace;">
           </div>
         </div>
@@ -11724,6 +11731,7 @@
   }
 
   function abrirFolhaRostoTitulo(idOuLote) {
+    if (typeof aplicarIdentidadeEmpresaNosDocumentos === 'function') aplicarIdentidadeEmpresaNosDocumentos();
     if (!idOuLote && titulos.length > 0) {
       idOuLote = titulos[titulos.length - 1].id;
     }
@@ -11906,7 +11914,7 @@
 
   function abrirModalFormularioCaixa(tituloId = null) {
     popularDatalistFornecedoresFormCaixa();
-    const ctxEmp = typeof obterContextoContaAutorizacao === 'function' ? obterContextoContaAutorizacao() : { nomeEmpresa: 'Empresa Atual' };
+    const ctxEmp = typeof obterContextoContaAutorizacao === 'function' ? obterContextoContaAutorizacao() : { nomeEmpresa: 'Empresa Atual', cnpjFormatado: '' };
     const hojeIso = new Date().toISOString().split('T')[0];
 
     const elTipo = document.getElementById('fcx-tipo-doc');
@@ -11914,6 +11922,7 @@
     const elComp = document.getElementById('fcx-competencia');
     const elData = document.getElementById('fcx-data');
     const elEmp = document.getElementById('fcx-empresa-pagadora');
+    const elEmpCnpj = document.getElementById('fcx-empresa-cnpj');
     const elFav = document.getElementById('fcx-favorecido');
     const elCnpj = document.getElementById('fcx-cnpj');
     const elTel = document.getElementById('fcx-telefone');
@@ -11949,6 +11958,7 @@
       if (elData) elData.value = dtBase;
       if (elComp) elComp.value = `${dtBase.slice(5, 7)}/${dtBase.slice(0, 4)}`;
       if (elEmp) elEmp.value = ctxEmp.nomeEmpresa || 'Empresa Atual';
+      if (elEmpCnpj) elEmpCnpj.value = ctxEmp.cnpjFormatado || '';
       if (elFav) elFav.value = item.favorecido || '';
       if (elCnpj) elCnpj.value = item.cnpj ? formatarCnpjCpf(item.cnpj) : '';
       if (elTel) elTel.value = '';
@@ -11991,6 +12001,7 @@
       if (elData) elData.value = dtAba1;
       if (elComp) elComp.value = `${dtAba1.slice(5, 7)}/${dtAba1.slice(0, 4)}`;
       if (elEmp) elEmp.value = ctxEmp.nomeEmpresa || 'Empresa Atual';
+      if (elEmpCnpj) elEmpCnpj.value = ctxEmp.cnpjFormatado || '';
       if (elFav) elFav.value = favAba1;
       if (elCnpj) elCnpj.value = cnpjAba1 ? formatarCnpjCpf(cnpjAba1) : '';
       if (elTel) elTel.value = '';
@@ -12032,13 +12043,15 @@
     const dataIso = val('fcx-data') || new Date().toISOString().split('T')[0];
     const dataFmt = formatarData(dataIso);
     const empresa = val('fcx-empresa-pagadora') || 'Empresa Pagadora';
+    const empresaCnpj = val('fcx-empresa-cnpj');
     const favorecido = val('fcx-favorecido') || '-';
     const cnpj = val('fcx-cnpj') || '-';
     const telefone = val('fcx-telefone') || '-';
     const email = val('fcx-email') || '-';
     const valorNum = parseFloat(document.getElementById('fcx-valor')?.value) || 0;
     const valorFmt = formatarMoeda(valorNum);
-    const extenso = valorNum > 0 ? numeroPorExtenso(valorNum) : 'Zero reais';
+    const extensoRaw = valorNum > 0 ? numeroPorExtenso(valorNum) : 'Zero reais';
+    const extensoLimpo = String(extensoRaw).replace(/^\(+|\)+$/g, '').trim();
     const formaPgto = val('fcx-forma-pgto') || '-';
     const dadosPgto = val('fcx-dados-pgto') || 'Não informado';
     const categoria = val('fcx-categoria') || '-';
@@ -12049,10 +12062,13 @@
 
     container.innerHTML = `
       <div style="border-bottom: 2px solid #004b87; padding-bottom: 10px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;">
-        <div>
-          <div style="font-size: 10px; font-weight: 800; color: #b45309; text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 2px;">CONTROLE INTERNO DE CAIXA &amp; CONTABILIDADE</div>
-          <h2 style="font-size: 16px; font-weight: 800; color: #004b87; margin: 0 0 3px 0;">${escapeHtml(tipoDoc)}</h2>
-          <div style="font-size: 11px; color: #1e293b; font-weight: 700;">Empresa / Unidade Pagadora: ${escapeHtml(empresa)}</div>
+        <div style="display: flex; align-items: flex-start; gap: 10px;">
+          <div style="background: linear-gradient(135deg, #004b87 0%, #0284c7 100%); color: #ffffff; font-weight: 900; font-size: 16px; padding: 7px 11px; border-radius: 5px; letter-spacing: 0.6px; flex-shrink: 0;">JR</div>
+          <div>
+            <div style="font-size: 10px; font-weight: 800; color: #b45309; text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 2px;">CONTROLE INTERNO DE CAIXA &amp; CONTABILIDADE</div>
+            <h2 style="font-size: 15.5px; font-weight: 800; color: #004b87; margin: 0 0 3px 0;">${escapeHtml(tipoDoc)}</h2>
+            <div style="font-size: 11px; color: #0f172a; font-weight: 700;">Pagadora: ${escapeHtml(empresa)}${empresaCnpj ? ` • <span style="font-family: monospace;">CNPJ: ${escapeHtml(empresaCnpj)}</span>` : ''}</div>
+          </div>
         </div>
         <div style="text-align: right; border: 1px solid #cbd5e1; background: #f8fafc; padding: 6px 10px; border-radius: 4px; min-width: 170px;">
           <div style="font-size: 10px; color: #475569; font-weight: 700;">PROTOCOLO / Nº DOCUMENTO</div>
@@ -12064,7 +12080,7 @@
       <div style="background: #eff6ff; border: 1.5px solid #004b87; border-radius: 4px; padding: 10px 14px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
         <div>
           <div style="font-size: 9.5px; font-weight: 800; color: #1e3a8a; text-transform: uppercase;">Importância / Valor Bruto (por extenso)</div>
-          <div style="font-size: 12px; font-weight: 700; color: #0f172a; margin-top: 2px;">${escapeHtml(extenso)}</div>
+          <div style="font-size: 12px; font-weight: 700; color: #0f172a; margin-top: 2px;">(${escapeHtml(extensoLimpo)})</div>
         </div>
         <div style="text-align: right;">
           <div style="font-size: 9.5px; font-weight: 800; color: #1e3a8a; text-transform: uppercase;">Valor (R$)</div>
@@ -12115,7 +12131,7 @@
       </table>
 
       <div style="border: 1px dashed #94a3b8; background: #f8fafc; padding: 9px 12px; border-radius: 4px; font-size: 11px; color: #1e293b; line-height: 1.45; margin-bottom: 34px;">
-        <strong>Declaração para Arquivo de Caixa:</strong> Declaramos, para fins de comprovação interna de caixa, conciliação bancária e escrituração contábil, a veracidade da despesa acima descrita no valor de <strong>${escapeHtml(valorFmt)}</strong> (${escapeHtml(extenso)}), em favor de <strong>${escapeHtml(favorecido)}</strong>, na ausência de nota fiscal / documento equivalente.
+        <strong>Declaração para Arquivo de Caixa:</strong> A empresa pagadora <strong>${escapeHtml(empresa)}</strong>${empresaCnpj ? ` (CNPJ ${escapeHtml(empresaCnpj)})` : ''} declara, para fins de comprovação interna de caixa, conciliação bancária e escrituração contábil, a veracidade da despesa acima descrita no valor de <strong>${escapeHtml(valorFmt)}</strong> (${escapeHtml(extensoLimpo)}), em favor de <strong>${escapeHtml(favorecido)}</strong>, na ausência de nota fiscal / documento equivalente.
       </div>
 
       <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 18px; text-align: center; font-size: 10.5px; margin-bottom: 16px;">
@@ -12123,7 +12139,7 @@
           <strong>Solicitante / Responsável</strong><br>${escapeHtml(solicitante)}<br>Data: ___/___/______
         </div>
         <div style="border-top: 1px solid #334155; padding-top: 6px;">
-          <strong>Financeiro / Conferência Caixa</strong><br>${escapeHtml(empresa)}<br>Data: ___/___/______
+          <strong>Financeiro / Conferência Caixa</strong><br>${escapeHtml(empresa)}${empresaCnpj ? `<br>CNPJ: ${escapeHtml(empresaCnpj)}` : ''}<br>Data: ___/___/______
         </div>
         <div style="border-top: 1px solid #334155; padding-top: 6px;">
           <strong>Favorecido / Aprovação Diretoria</strong><br>${escapeHtml(favorecido)}<br>CPF/CNPJ: ${escapeHtml(cnpj)}
@@ -12131,7 +12147,7 @@
       </div>
 
       <div style="border-top: 1px solid #e2e8f0; padding-top: 6px; display: flex; justify-content: space-between; font-size: 9.5px; color: #64748b;">
-        <span>JR FinCloud · Comprovante Interno para Arquivo de Caixa</span>
+        <span>JR FinCloud · ${escapeHtml(empresa)}</span>
         <span>Emitido em ${escapeHtml(geradoEm)}</span>
       </div>
     `;
@@ -12302,6 +12318,7 @@
   }
 
   function abrirModalFolhaRostoDiaria() {
+    if (typeof aplicarIdentidadeEmpresaNosDocumentos === 'function') aplicarIdentidadeEmpresaNosDocumentos();
     const inputData = document.getElementById('frd-data-movimento');
     if (inputData) {
       inputData.value = obterDataPadraoParaRelatorios();
@@ -12467,15 +12484,44 @@
     const t = obterTenantAtualMemoria();
     const selWs = document.getElementById('saas-workspace-select');
     const optWs = (selWs && selWs.selectedIndex >= 0) ? String(selWs.options[selWs.selectedIndex]?.text || '') : '';
-    const nome = String(t.nome || t.nome_fantasia || t.razao_social || optWs || '').trim();
+    let nome = String(t.nome || t.nome_fantasia || t.razao_social || optWs || '').trim();
+    nome = nome.replace(/\s*\[[^\]]*\]\s*/g, ' ').replace(/\s*\((?:OWNER|DIRETOR_APROVADOR|FINANCEIRO|CONTADOR_LEITURA|SOLICITANTE)\)\s*$/i, '').trim();
     const up = (nome + ' ' + optWs).toUpperCase();
     const ehSolarOuSubBpo = up.includes('SOLAR') || (Boolean(t.via_bpo) && !up.includes('[MATRIZ BPO]') && !up.includes('LALUA') && !up.includes('BOAH'));
     const ehLaluaBoah = !ehSolarOuSubBpo;
-    const nomeCurto = nome ? nome.replace(/\s*\[.*?\]\s*\(.*?\)\s*$/g, '').split(' ').slice(0, 2).join(' ') : 'Empresa';
-    return { ehLaluaBoah, nomeEmpresa: nome || 'Empresa Atual', nomeCurto };
+    if (!nome || /JR\s+SOLUTIONS/i.test(nome)) {
+      nome = ehLaluaBoah ? 'LALUA COMERCIO DE MODAS LTDA' : (up.includes('SOLAR') ? 'Solar Serviços Administrativos' : 'Empresa Atual');
+    }
+    let cnpjRaw = String(t.documento || t.cnpj || '').replace(/\D/g, '');
+    if (!cnpjRaw || (ehLaluaBoah && cnpjRaw === '11222333000181')) {
+      cnpjRaw = ehLaluaBoah ? '10436619000105' : (up.includes('SOLAR') ? '26607445000128' : '');
+    }
+    const cnpjFormatado = cnpjRaw ? formatarCnpjCpf(cnpjRaw) : '';
+    const nomeCurto = nome ? nome.split(/\s+/).slice(0, 2).join(' ') : 'Empresa';
+    return { ehLaluaBoah, nomeEmpresa: nome, cnpjEmpresa: cnpjRaw, cnpjFormatado, nomeCurto };
+  }
+
+  function aplicarIdentidadeEmpresaNosDocumentos() {
+    const ctx = obterContextoContaAutorizacao();
+    const linhaCnpj = ctx.cnpjFormatado ? `CNPJ: ${ctx.cnpjFormatado}` : 'CNPJ: Não informado';
+    const linhaCompleta = ctx.cnpjFormatado ? `${ctx.nomeEmpresa} · CNPJ: ${ctx.cnpjFormatado}` : ctx.nomeEmpresa;
+
+    const setTxt = (id, txt) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = txt;
+    };
+    setTxt('fr-empresa-info', linhaCompleta);
+    setTxt('frd-empresa-titulo', ctx.nomeEmpresa);
+    setTxt('frd-empresa-cnpj', linhaCnpj);
+    setTxt('aut-empresa-titulo', ctx.nomeEmpresa);
+    setTxt('aut-empresa-cnpj', linhaCnpj);
+    setTxt('pc-empresa-info', linhaCompleta);
+    setTxt('pc-termo-empresa', ctx.nomeEmpresa);
+    setTxt('pc-sign-empresa', `${ctx.nomeEmpresa}${ctx.cnpjFormatado ? ' · CNPJ: ' + ctx.cnpjFormatado : ''} • Aprovação e Quitação Oficial`);
   }
 
   async function atualizarLabelsWorkspaceAutorizacao() {
+    aplicarIdentidadeEmpresaNosDocumentos();
     const ctx = obterContextoContaAutorizacao();
     const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
     const aplicarLabels = (contaPrincipal) => {
@@ -14195,12 +14241,13 @@
   function gerarCabecalhoRelatorio(titulo, subtitulo) {
     const hojeFmt = new Date().toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
     const { dataIni, dataFim } = obterFiltrosRelatorio();
+    const ctxEmp = typeof obterContextoContaAutorizacao === 'function' ? obterContextoContaAutorizacao() : { nomeEmpresa: 'Empresa Atual', cnpjFormatado: '' };
     return `
       <div style="border-bottom: 2px solid #004b87; padding-bottom: 12px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: flex-start;">
         <div>
           <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 3px;">
-            <span style="background: rgba(16, 185, 129, 0.16); color: #065f46; border: 1px solid rgba(16, 185, 129, 0.45); font-weight: 900; font-size: 11px; padding: 2px 7px; border-radius: 3px;">JR SOLUTIONS</span>
-            <span style="font-size: 10px; color: #334155; font-weight: 700;">SISTEMA DE GESTÃO FINANCEIRA & CONTROLADORIA</span>
+            <span style="background: rgba(16, 185, 129, 0.16); color: #065f46; border: 1px solid rgba(16, 185, 129, 0.45); font-weight: 900; font-size: 11px; padding: 2px 7px; border-radius: 3px;">JR</span>
+            <span style="font-size: 11px; color: #0f172a; font-weight: 800;">${escapeHtml(ctxEmp.nomeEmpresa)}${ctxEmp.cnpjFormatado ? ` · CNPJ: ${escapeHtml(ctxEmp.cnpjFormatado)}` : ''}</span>
           </div>
           <h2 style="color: #004b87; font-size: 16px; font-weight: 800; margin: 0; text-transform: uppercase;">${titulo}</h2>
           <p style="font-size: 11px; color: #1e293b; margin-top: 2px;">${subtitulo} • Período: <strong>${formatarData(dataIni)}</strong> a <strong>${formatarData(dataFim)}</strong></p>
@@ -14592,7 +14639,7 @@
       </table>
 
       <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 4px; padding: 10px 14px; font-size: 10px; color: #1e293b; line-height: 1.5;">
-        <strong>Nota de Auditoria Contábil & Fiscal (JR Solutions):</strong><br>
+        <strong>Nota de Auditoria Contábil & Fiscal:</strong><br>
         Os valores retidos acima devem ser transmitidos à Receita Federal através da <strong>EFD-Reinf (Série R-4000)</strong> e consolidados na <strong>DCTFWeb</strong> mensal. As retenções municipais de ISSQN alimentam a <strong>DMS / NFS-e Salvador</strong> para emissão da guia DAM unificada.
       </div>
     `;
@@ -18344,7 +18391,7 @@
       alerta.style.color = '#991b1b';
       if (tituloAlerta) tituloAlerta.innerHTML = '<svg class="bimer-svg bimer-svg-red" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line></svg> TRAVA DE COMPLIANCE / PENDÊNCIA IDENTIFICADA';
       if (linkPend) linkPend.style.display = 'inline-block';
-      msg.innerHTML = `O colaborador <strong>${pendenteExato.solicitante}</strong> possui o adiantamento <strong style="color:#004b87;">${pendenteExato.numero_id || pendenteExato.id}</strong> (Concedido em ${formatarData(pendenteExato.dataLib)} no valor de ${formatarMoeda(pendenteExato.valor)}) com <strong>prestação de contas em aberto</strong> (Saldo restante: ${formatarMoeda(saldoRestante)}).<br>Conforme política financeira da JR Solutions, é obrigatório concluir a prestação anterior antes de conceder novos recursos.`;
+      msg.innerHTML = `O colaborador <strong>${pendenteExato.solicitante}</strong> possui o adiantamento <strong style="color:#004b87;">${pendenteExato.numero_id || pendenteExato.id}</strong> (Concedido em ${formatarData(pendenteExato.dataLib)} no valor de ${formatarMoeda(pendenteExato.valor)}) com <strong>prestação de contas em aberto</strong> (Saldo restante: ${formatarMoeda(saldoRestante)}).<br>Conforme política financeira da empresa, é obrigatório concluir a prestação anterior antes de conceder novos recursos.`;
       btn.disabled = true;
       btn.style.opacity = '0.5';
       btn.style.cursor = 'not-allowed';
@@ -18483,7 +18530,7 @@
     });
 
     if (pendente) {
-      alert(`[BLOQUEIO DE POLÍTICA FINANCEIRA]:\n\nO colaborador "${solicitante}" já possui o adiantamento [${pendente.numero_id || pendente.id}] concedido em ${formatarData(pendente.dataLib)} no valor de ${formatarMoeda(pendente.valor)} com prestação de contas PENDENTE.\n\nRegra da JR Solutions: Não é permitida a concessão de novo adiantamento enquanto houver pendência de prestação anterior.`);
+      alert(`[BLOQUEIO DE POLÍTICA FINANCEIRA]:\n\nO colaborador "${solicitante}" já possui o adiantamento [${pendente.numero_id || pendente.id}] concedido em ${formatarData(pendente.dataLib)} no valor de ${formatarMoeda(pendente.valor)} com prestação de contas PENDENTE.\n\nRegra de compliance: Não é permitida a concessão de novo adiantamento enquanto houver pendência de prestação anterior.`);
       return;
     }
 
@@ -18860,6 +18907,7 @@
   }
 
   function abrirRelatorioPrestacaoContas() {
+    if (typeof aplicarIdentidadeEmpresaNosDocumentos === 'function') aplicarIdentidadeEmpresaNosDocumentos();
     const ativo = adiantamentos.find(a => a.id === adiantamentoAtivoId);
     if (!ativo) {
       alert('Selecione um adiantamento para imprimir o fechamento.');
@@ -19900,6 +19948,7 @@
       if (atual) {
         definirSessaoMemoria(null, null, atual);
       }
+      if (typeof aplicarIdentidadeEmpresaNosDocumentos === 'function') aplicarIdentidadeEmpresaNosDocumentos();
       wrap.style.display = saasV2State.workspaces.length ? 'inline-flex' : 'none';
     } catch (e) {
       console.warn('Não foi possível carregar lista de workspaces:', e);
