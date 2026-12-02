@@ -1,5 +1,5 @@
 // Service Worker do JR FinCloud
-const CACHE_NAME = 'jr-fincloud-v9';
+const CACHE_NAME = 'jr-fincloud-v10';
 const STATIC_ASSETS = [
   '/manifest.json',
   '/icon-192.png',
@@ -25,7 +25,9 @@ self.addEventListener('activate', (event) => {
 // Nunca intercepta /api/ nem paginas HTML (evita cache obsoleto apos deploy)
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
-  if (event.request.url.includes('/api/')) return;
+  const reqUrl = new URL(event.request.url);
+  if (reqUrl.origin !== self.location.origin) return;
+  if (reqUrl.pathname === '/' || reqUrl.pathname === '/index.html' || reqUrl.pathname.startsWith('/api/')) return;
   const isHtml = event.request.mode === 'navigate' || event.request.headers.get('accept')?.includes('text/html');
   if (isHtml) return;
 
@@ -41,9 +43,7 @@ self.addEventListener('fetch', (event) => {
       .catch(() =>
         caches.match(event.request).then((cachedResponse) => {
           if (cachedResponse) return cachedResponse;
-          if (event.request.headers.get('accept')?.includes('text/html')) {
-            return caches.match('/index.html');
-          }
+          return new Response('', { status: 503, statusText: 'Service Unavailable' });
         })
       )
   );
