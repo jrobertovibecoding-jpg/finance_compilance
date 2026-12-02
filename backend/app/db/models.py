@@ -494,6 +494,57 @@ class IdempotencyRecord(UUIDPrimaryKeyMixin, TenantMixin, Base):
     )
 
 
+class CertificadoDigital(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
+    __tablename__ = "certificados_digitais"
+
+    empresa_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("empresas.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    cnpj: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    razao_social: Mapped[str] = mapped_column(String(200), nullable=False)
+    emissor: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    serial_number: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    valido_de: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    valido_ate: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    uf_autor: Mapped[str] = mapped_column(String(2), default="BA", nullable=False)
+    ambiente: Mapped[str] = mapped_column(String(16), default="PRODUCAO", nullable=False)
+    pfx_criptografado: Mapped[str] = mapped_column(Text, nullable=False)
+    senha_criptografada: Mapped[str] = mapped_column(Text, nullable=False)
+    ult_nsu_nfe: Mapped[str] = mapped_column(String(15), default="000000000000000", nullable=False)
+    max_nsu_nfe: Mapped[str] = mapped_column(String(15), default="000000000000000", nullable=False)
+    ult_nsu_cte: Mapped[str] = mapped_column(String(15), default="000000000000000", nullable=False)
+    max_nsu_cte: Mapped[str] = mapped_column(String(15), default="000000000000000", nullable=False)
+    ultima_sync_nfe: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    ultima_sync_cte: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    ultimo_status_nfe: Mapped[Optional[str]] = mapped_column(String(240), nullable=True)
+    ultimo_status_cte: Mapped[Optional[str]] = mapped_column(String(240), nullable=True)
+    ativo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
+class SefazDocumentoDFe(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
+    __tablename__ = "sefaz_documentos_dfe"
+
+    certificado_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("certificados_digitais.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    tipo_doc: Mapped[str] = mapped_column(String(12), nullable=False)
+    schema_dfe: Mapped[str] = mapped_column(String(60), nullable=False)
+    nsu: Mapped[str] = mapped_column(String(15), nullable=False, index=True)
+    chave_acesso: Mapped[str] = mapped_column(String(44), nullable=False, index=True)
+    numero_doc: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    cnpj_emitente: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    nome_emitente: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    data_emissao: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    valor_total: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0.00"), nullable=False)
+    xml_completo: Mapped[str] = mapped_column(Text, nullable=False)
+    manifestado: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    importado_erp: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "tipo_doc", "chave_acesso", name="uq_sefaz_dfe_tenant_tipo_chave"),
+    )
+
+
 TENANT_SCOPED_TABLES = [
     "empresas",
     "centros_custo",
@@ -516,4 +567,6 @@ TENANT_SCOPED_TABLES = [
     "documentos_anexos",
     "audit_logs",
     "idempotency_keys",
+    "certificados_digitais",
+    "sefaz_documentos_dfe",
 ]

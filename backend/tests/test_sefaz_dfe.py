@@ -1,0 +1,245 @@
+import base64
+from datetime import datetime, timedelta, timezone
+import gzip
+from unittest.mock import MagicMock, patch
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.serialization import pkcs12
+from cryptography.x509.oid import NameOID
+
+from app.db.models import CertificadoDigital
+from app.db.session import get_sessionmaker, set_rls_context
+
+
+def _criar_tenant_sefaz(tc, nome: str, cnpj: str, email: str):
+    resp = tc.post(
+        "/api/v2/auth/register-tenant",
+        json={
+            "nome_empresa": nome,
+            "cnpj": cnpj,
+            "is_bpo_partner": False,
+            "admin_nome": f"Admin {nome}",
+            "admin_email": email,
+            "admin_senha": "SenhaEnterprise@2026",
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()
+
+
+def _gerar_pfx_sintetico(razao: str, cnpj_digits: str, senha: str, expirado: bool = False) -> bytes:
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = issuer = x509.Name([
+        x509.NameAttribute(NameOID.COUNTRY_NAME, "BR"),
+        x509.NameAttribute(NameOID.COMMON_NAME, f"{razao}:{cnpj_digits}"),
+    ])
+    agora = datetime.now(timezone.utc)
+    if expirado:
+        inicio = agora - timedelta(days=400)
+        fim = agora - timedelta(days=10)
+    else:
+        inicio = agora - timedelta(days=10)
+        fim = agora + timedelta(days=355)
+
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(inicio)
+        .not_valid_after(fim)
+        .sign(key, hashes.SHA256())
+    )
+    return pkcs12.serialize_key_and_certificates(
+        name=b"cert-teste",
+        key=key,
+        cert=cert,
+        cas=None,
+        encryption_algorithm=serialization.BestAvailableEncryption(senha.encode("utf-8")),
+    )
+
+
+def _gz_b64(xml_str: str) -> str:
+    return base64.b64encode(gzip.compress(xml_str.encode("utf-8"))).decode("ascii")
+
+
+def _soap_distdfe(c_stat: str, x_motivo: str, ult_nsu: str, max_nsu: str, docs: list[tuple[str, str, str]]) -> str:
+    zips = "".join(
+        f'<docZip NSU="{nsu}" schema="{schema}">{_gz_b64(xml_str)}</docZip>'
+        for nsu, schema, xml_str in docs
+    )
+    return (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope">'
+        "<soap:Body><nfeDistDFeInteresseResponse><nfeDistDFeInteresseResult>"
+        '<retDistDFeInt xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.01">'
+        "<tpAmb>1</tpAmb><verAplic>1.0</verAplic>"
+        f"<cStat>{c_stat}</cStat><xMotivo>{x_motivo}</xMotivo>"
+        f"<ultNSU>{ult_nsu}</ultNSU><maxNSU>{max_nsu}</maxNSU>"
+        f"<loteDistDFeInt>{zips}</loteDistDFeInt>"
+        "</retDistDFeInt>"
+        "</nfeDistDFeInteresseResult></nfeDistDFeInteresseResponse></soap:Body>"
+        "</soap:Envelope>"
+    )
+
+
+def test_certificado_a1_upload_criptografia_validade_e_isolamento(client):
+    reg_a = _criar_tenant_sefaz(client, "Lalua Teste SEFAZ", "11.222.333/0001-81", "sefaz_a@lalua.com.br")
+    reg_b = _criar_tenant_sefaz(client, "Outra Empresa SEFAZ", "45.997.418/0001-53", "sefaz_b@outra.com.br")
+    hdr_a = {"Authorization": f"Bearer {reg_a['access_token']}"}
+    hdr_b = {"Authorization": f"Bearer {reg_b['access_token']}"}
+
+    pfx_valido = _gerar_pfx_sintetico("LALUA COMERCIO DE MODAS LTDA", "10436619000105", "SenhaCert@2026", expirado=False)
+
+    # 1. Senha incorreta -> 400
+    r_bad = client.post(
+        "/api/v2/sefaz/certificado",
+        headers=hdr_a,
+        files={"arquivo": ("lalua.pfx", pfx_valido, "application/x-pkcs12")},
+        data={"senha": "senha-errada", "uf_autor": "BA", "ambiente": "PRODUCAO"},
+    )
+    assert r_bad.status_code == 400
+
+    # 2. Upload válido -> 200 e sem vazar segredo
+    r_ok = client.post(
+        "/api/v2/sefaz/certificado",
+        headers=hdr_a,
+        files={"arquivo": ("lalua.pfx", pfx_valido, "application/x-pkcs12")},
+        data={"senha": "SenhaCert@2026", "uf_autor": "BA", "ambiente": "PRODUCAO"},
+    )
+    assert r_ok.status_code == 200, r_ok.text
+    body_ok = r_ok.json()
+    assert body_ok["configurado"] is True
+    assert body_ok["cnpj"] == "10436619000105"
+    assert body_ok["razao_social"] == "LALUA COMERCIO DE MODAS LTDA"
+    assert body_ok["vencido"] is False
+    assert "pfx_criptografado" not in body_ok
+    assert "senha_criptografada" not in body_ok
+
+    # Verifica criptografia em repouso no banco
+    SessionLocal = get_sessionmaker()
+    with SessionLocal() as db:
+        set_rls_context(db, reg_a["tenant"]["id"])
+        cert_row = db.query(CertificadoDigital).filter(CertificadoDigital.tenant_id == reg_a["tenant"]["id"]).first()
+        assert cert_row is not None
+        assert "SenhaCert@2026" not in cert_row.senha_criptografada
+        assert cert_row.pfx_criptografado.startswith("gAAAAA")
+
+    # Tenant B não enxerga o certificado do Tenant A
+    r_b_get = client.get("/api/v2/sefaz/certificado", headers=hdr_b)
+    assert r_b_get.status_code == 200
+    assert r_b_get.json()["configurado"] is False
+
+    # 3. Certificado vencido -> salva com vencido=True, mas sincronização bloqueia com 422
+    pfx_vencido = _gerar_pfx_sintetico("LALUA COMERCIO DE MODAS LTDA", "10436619000105", "SenhaAntiga@2025", expirado=True)
+    r_exp = client.post(
+        "/api/v2/sefaz/certificado",
+        headers=hdr_a,
+        files={"arquivo": ("antigo.pfx", pfx_vencido, "application/x-pkcs12")},
+        data={"senha": "SenhaAntiga@2025", "uf_autor": "BA", "ambiente": "PRODUCAO"},
+    )
+    assert r_exp.status_code == 200, r_exp.text
+    assert r_exp.json()["vencido"] is True
+
+    r_sync_exp = client.post("/api/v2/sefaz/sincronizar", headers=hdr_a, json={"tipos": ["NFE"], "max_lotes": 1})
+    assert r_sync_exp.status_code == 422
+    assert "vencido" in r_sync_exp.json()["detail"].lower()
+
+
+def test_sefaz_sincronizar_nfe_cte_e_exportar_lote(client):
+    reg_a = _criar_tenant_sefaz(client, "Lalua Sync DFe", "11.222.333/0001-81", "sync_a@lalua.com.br")
+    reg_b = _criar_tenant_sefaz(client, "Tenant Isolado", "45.997.418/0001-53", "sync_b@lalua.com.br")
+    hdr_a = {"Authorization": f"Bearer {reg_a['access_token']}"}
+    hdr_b = {"Authorization": f"Bearer {reg_b['access_token']}"}
+
+    pfx_valido = _gerar_pfx_sintetico("LALUA COMERCIO DE MODAS LTDA", "10436619000105", "SenhaSync@2026", expirado=False)
+    r_up = client.post(
+        "/api/v2/sefaz/certificado",
+        headers=hdr_a,
+        files={"arquivo": ("lalua_2027.pfx", pfx_valido, "application/x-pkcs12")},
+        data={"senha": "SenhaSync@2026", "uf_autor": "BA", "ambiente": "PRODUCAO"},
+    )
+    assert r_up.status_code == 200
+
+    chave_nfe = "35261211222333000181550010001402351234567890"
+    xml_nfe = f"""<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
+      <NFe><infNFe Id="NFe{chave_nfe}" versao="4.00">
+        <ide><nNF>140235</nNF><dhEmi>2026-12-01T10:00:00-03:00</dhEmi></ide>
+        <emit><CNPJ>12345678000195</CNPJ><xNome>FIACAO ALPINA LTDA</xNome></emit>
+        <total><ICMSTot><vNF>1500.00</vNF></ICMSTot></total>
+      </infNFe></NFe>
+    </nfeProc>"""
+
+    chave_cte = "29261173939449001165570010057145001215380254"
+    xml_cte = f"""<cteProc xmlns="http://www.portalfiscal.inf.br/cte" versao="4.00">
+      <CTe><infCte Id="CTe{chave_cte}" versao="4.00">
+        <ide><nCT>5714500</nCT><dhEmi>2026-11-28T09:00:00-03:00</dhEmi></ide>
+        <emit><CNPJ>73939449001165</CNPJ><xNome>TEX COURIER S.A</xNome></emit>
+        <vPrest><vTPrest>23.06</vTPrest><vRec>20.85</vRec></vPrest>
+      </infCte></CTe>
+    </cteProc>"""
+
+    soap_nfe = _soap_distdfe("138", "Documento localizado", "000000000000010", "000000000000010", [
+        ("000000000000010", "procNFe_v4.00.xsd", xml_nfe),
+    ])
+    soap_cte = _soap_distdfe("138", "Documento localizado", "000000000000005", "000000000000005", [
+        ("000000000000005", "procCTe_v4.00.xsd", xml_cte),
+    ])
+
+    def _fake_sefaz_post(url, data=None, headers=None, cert=None, timeout=30, verify=True):
+        # Valida que _pem_temp_files entregou arquivos PEM reais
+        assert cert and len(cert) == 2
+        resp = MagicMock()
+        resp.raise_for_status.return_value = None
+        resp.text = soap_cte if "CTeDistribuicaoDFe" in url else soap_nfe
+        return resp
+
+    with patch("app.core.sefaz_dfe.requests.post", side_effect=_fake_sefaz_post):
+        r_sync = client.post("/api/v2/sefaz/sincronizar", headers=hdr_a, json={"tipos": ["NFE", "CTE"], "max_lotes": 2})
+        assert r_sync.status_code == 200, r_sync.text
+        sync_data = r_sync.json()
+        assert sync_data["novos"] == 2
+        assert sync_data["resultados"]["NFE"]["ult_nsu"] == "000000000000010"
+        assert sync_data["resultados"]["CTE"]["ult_nsu"] == "000000000000005"
+
+        # 2ª sincronização idempotente (não duplica)
+        r_sync2 = client.post("/api/v2/sefaz/sincronizar", headers=hdr_a, json={"tipos": ["NFE", "CTE"], "max_lotes": 1})
+        assert r_sync2.status_code == 200
+        assert r_sync2.json()["novos"] == 0
+
+    r_docs = client.get("/api/v2/sefaz/documentos", headers=hdr_a)
+    assert r_docs.status_code == 200
+    docs = r_docs.json()["documentos"]
+    assert len(docs) == 2
+
+    doc_nfe = next(d for d in docs if d["tipo_doc"] == "NFE")
+    doc_cte = next(d for d in docs if d["tipo_doc"] == "CTE")
+    assert doc_nfe["numero_doc"] == "140235"
+    assert doc_nfe["valor_total"] == 1500.0
+    assert doc_nfe["xml_completo_disponivel"] is True
+    assert doc_cte["numero_doc"] == "5714500"
+    assert doc_cte["valor_total"] == 20.85  # Prioriza vRec sobre vTPrest
+
+    # Tenant B não acessa documentos do Tenant A
+    r_docs_b = client.get("/api/v2/sefaz/documentos", headers=hdr_b)
+    assert r_docs_b.status_code == 200
+    assert r_docs_b.json()["total"] == 0
+
+    # Exportar lote devolve XMLs reais e marcar-importados limpa fila pendente
+    ids = [doc_nfe["id"], doc_cte["id"]]
+    r_exp = client.post("/api/v2/sefaz/documentos/exportar-lote", headers=hdr_a, json={"ids": ids})
+    assert r_exp.status_code == 200
+    arqs = r_exp.json()["arquivos"]
+    assert len(arqs) == 2
+    assert any("FIACAO ALPINA LTDA" in a["xml"] for a in arqs)
+    assert any("TEX COURIER S.A" in a["xml"] for a in arqs)
+
+    r_mark = client.post("/api/v2/sefaz/documentos/marcar-importados", headers=hdr_a, json={"ids": ids})
+    assert r_mark.status_code == 200
+    assert r_mark.json()["atualizados"] == 2
+
+    r_pend = client.get("/api/v2/sefaz/documentos?apenas_nao_importados=true", headers=hdr_a)
+    assert r_pend.json()["total"] == 0

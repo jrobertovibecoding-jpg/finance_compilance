@@ -20,7 +20,7 @@ from .core.config import (
 from .core.database import get_connection, init_db
 from .core.idempotency import idempotency_http_middleware
 from .core.security import obter_usuario_logado
-from .db.models import TituloItem
+from .db.models import CertificadoDigital, SefazDocumentoDFe, TituloItem
 from .db.session import get_engine
 from .api import titulos, previsoes, adiantamentos, auth, fornecedores
 from .api.auth import garantir_admin_inicial
@@ -54,8 +54,10 @@ async def lifespan(app: FastAPI):
     init_db()
     try:
         TituloItem.__table__.create(bind=get_engine(), checkfirst=True)
+        CertificadoDigital.__table__.create(bind=get_engine(), checkfirst=True)
+        SefazDocumentoDFe.__table__.create(bind=get_engine(), checkfirst=True)
     except Exception as exc:
-        logger.warning("Aviso ao garantir tabela titulo_itens: %s", exc)
+        logger.warning("Aviso ao garantir tabelas auxiliares: %s", exc)
     garantir_admin_inicial()
     yield
 

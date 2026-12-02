@@ -1,0 +1,411 @@
+from contextlib import contextmanager
+import base64
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+import gzip
+import hashlib
+import os
+import re
+import tempfile
+from typing import Any, Iterator, Optional
+import xml.etree.ElementTree as ET
+
+from cryptography import x509
+from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.serialization import pkcs12
+from cryptography.x509.oid import ExtensionOID, NameOID
+import requests
+
+from .security import SECRET_KEY
+
+UF_TO_CUF = {
+    "RO": "11", "AC": "12", "AM": "13", "RR": "14", "PA": "15", "AP": "16", "TO": "17",
+    "MA": "21", "PI": "22", "CE": "23", "RN": "24", "PB": "25", "PE": "26", "AL": "27",
+    "SE": "28", "BA": "29", "MG": "31", "ES": "32", "RJ": "33", "SP": "35", "PR": "41",
+    "SC": "42", "RS": "43", "MS": "50", "MT": "51", "GO": "52", "DF": "53",
+}
+
+NFE_DISTDFE_URLS = {
+    "PRODUCAO": "https://www1.nfe.fazenda.gov.br/NFeDistribuicaoDFe/NFeDistribuicaoDFe.asmx",
+    "HOMOLOGACAO": "https://hom1.nfe.fazenda.gov.br/NFeDistribuicaoDFe/NFeDistribuicaoDFe.asmx",
+}
+
+CTE_DISTDFE_URLS = {
+    "PRODUCAO": "https://www1.cte.fazenda.gov.br/CTeDistribuicaoDFe/CTeDistribuicaoDFe.asmx",
+    "HOMOLOGACAO": "https://hom1.cte.fazenda.gov.br/CTeDistribuicaoDFe/CTeDistribuicaoDFe.asmx",
+}
+
+
+def _get_fernet() -> Fernet:
+    seed = (
+        os.getenv("SEFAZ_CERT_SECRET", "").strip()
+        or os.getenv("JWT_SECRET_KEY", "").strip()
+        or SECRET_KEY
+    )
+    digest = hashlib.sha256(seed.encode("utf-8")).digest()
+    return Fernet(base64.urlsafe_b64encode(digest))
+
+
+def criptografar_bytes(data: bytes) -> str:
+    return _get_fernet().encrypt(data).decode("ascii")
+
+
+def descriptografar_bytes(token: str) -> bytes:
+    return _get_fernet().decrypt(token.encode("ascii"))
+
+
+def criptografar_texto(texto: str) -> str:
+    return criptografar_bytes((texto or "").encode("utf-8"))
+
+
+def descriptografar_texto(token: str) -> str:
+    return descriptografar_bytes(token).decode("utf-8")
+
+
+def _ensure_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _extrair_cnpj_certificado(cert: x509.Certificate, cn_text: str) -> str:
+    # 1. CN ICP-Brasil normalmente vem como "RAZAO SOCIAL LTDA:10436619000105"
+    m_cn = re.search(r":(\d{14})\b", cn_text or "")
+    if m_cn:
+        return m_cn.group(1)
+
+    # 2. OID ICP-Brasil Pessoa Jurídica (2.16.76.1.3.3 = CNPJ) em SubjectAlternativeName
+    try:
+        san = cert.extensions.get_extension_for_oid(ExtensionOID.SUBJECT_ALTERNATIVE_NAME).value
+        for other in san.get_values_for_type(x509.OtherName):
+            if other.type_id.dotted_string == "2.16.76.1.3.3":
+                digits = re.sub(r"\D", "", other.value.decode("latin1", errors="ignore"))
+                if len(digits) >= 14:
+                    return digits[-14:]
+    except x509.ExtensionNotFound:
+        pass
+
+    m_any = re.search(r"(\d{14})", cn_text or "")
+    return m_any.group(1) if m_any else ""
+
+
+def inspecionar_certificado_pfx(pfx_bytes: bytes, senha: str) -> dict[str, Any]:
+    if not pfx_bytes:
+        raise ValueError("Arquivo do certificado está vazio.")
+    pwd_bytes = (senha or "").encode("utf-8")
+    try:
+        private_key, cert, _ = pkcs12.load_key_and_certificates(pfx_bytes, pwd_bytes)
+    except Exception as exc:
+        raise ValueError(
+            "Não foi possível abrir o arquivo .pfx/.p12. Confira se a senha e o arquivo estão corretos."
+        ) from exc
+
+    if private_key is None or cert is None:
+        raise ValueError("O arquivo informado não contém chave privada e certificado digital A1 completos.")
+
+    cn_attrs = cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
+    cn_raw = str(cn_attrs[0].value) if cn_attrs else cert.subject.rfc4514_string()
+    razao_social = re.sub(r":\d{11,14}$", "", cn_raw).strip() or cn_raw.strip()
+    cnpj = _extrair_cnpj_certificado(cert, cn_raw)
+    if not cnpj:
+        raise ValueError("Não foi possível identificar o CNPJ no certificado e-CNPJ informado.")
+
+    issuer_cn = cert.issuer.get_attributes_for_oid(NameOID.COMMON_NAME)
+    emissor = str(issuer_cn[0].value) if issuer_cn else cert.issuer.rfc4514_string()
+
+    valido_de = _ensure_utc(getattr(cert, "not_valid_before_utc", None) or cert.not_valid_before)
+    valido_ate = _ensure_utc(getattr(cert, "not_valid_after_utc", None) or cert.not_valid_after)
+    agora = datetime.now(timezone.utc)
+    vencido = agora > valido_ate
+    dias_restantes = int((valido_ate - agora).total_seconds() // 86400)
+
+    return {
+        "cnpj": cnpj,
+        "razao_social": razao_social[:200],
+        "emissor": emissor[:200],
+        "serial_number": format(cert.serial_number, "x").upper()[:120],
+        "valido_de": valido_de,
+        "valido_ate": valido_ate,
+        "vencido": vencido,
+        "dias_restantes": dias_restantes,
+    }
+
+
+@contextmanager
+def _pem_temp_files(pfx_bytes: bytes, senha: str) -> Iterator[tuple[str, str]]:
+    private_key, cert, add_certs = pkcs12.load_key_and_certificates(pfx_bytes, (senha or "").encode("utf-8"))
+    if private_key is None or cert is None:
+        raise ValueError("Certificado A1 inválido ou sem chave privada.")
+
+    key_pem = private_key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    cert_pem = cert.public_bytes(serialization.Encoding.PEM)
+    if add_certs:
+        for extra in add_certs:
+            cert_pem += extra.public_bytes(serialization.Encoding.PEM)
+
+    cert_fd, cert_path = tempfile.mkstemp(prefix="jr_cert_", suffix=".pem")
+    key_fd, key_path = tempfile.mkstemp(prefix="jr_key_", suffix=".pem")
+    try:
+        try:
+            os.chmod(cert_path, 0o600)
+            os.chmod(key_path, 0o600)
+        except OSError:
+            pass
+        os.write(cert_fd, cert_pem)
+        os.close(cert_fd)
+        os.write(key_fd, key_pem)
+        os.close(key_fd)
+        yield cert_path, key_path
+    finally:
+        for p in (cert_path, key_path):
+            try:
+                if os.path.exists(p):
+                    os.unlink(p)
+            except OSError:
+                pass
+
+
+def _local_name(tag: str) -> str:
+    return tag.split("}", 1)[-1] if "}" in tag else tag
+
+
+def _find_first_text(root: ET.Element, tag_names: list[str]) -> str:
+    alvos = {t.lower() for t in tag_names}
+    for t in tag_names:
+        alvo = t.lower()
+        for el in root.iter():
+            if _local_name(el.tag).lower() == alvo and (el.text or "").strip():
+                return (el.text or "").strip()
+    _ = alvos
+    return ""
+
+
+def _parse_dec(raw: str) -> Decimal:
+    txt = (raw or "").strip().replace(",", ".")
+    if not txt:
+        return Decimal("0.00")
+    try:
+        return Decimal(txt).quantize(Decimal("0.01"))
+    except (InvalidOperation, ValueError):
+        return Decimal("0.00")
+
+
+def extrair_resumo_xml_dfe(xml_str: str, tipo_doc: str, schema_dfe: str, nsu: str) -> Optional[dict[str, Any]]:
+    schema_low = (schema_dfe or "").lower()
+    if "evento" in schema_low or "proceventonfe" in schema_low or "proceventocte" in schema_low:
+        return None
+
+    try:
+        root = ET.fromstring(xml_str)
+    except ET.ParseError:
+        return None
+
+    tipo = tipo_doc.upper()
+    chave = ""
+    for el in root.iter():
+        lname = _local_name(el.tag).lower()
+        if lname in ("chnfe", "chcte"):
+            digits = re.sub(r"\D", "", el.text or "")
+            if len(digits) == 44:
+                chave = digits
+                break
+        if not chave and lname in ("infnfe", "infcte"):
+            raw_id = re.sub(r"\D", "", el.attrib.get("Id", ""))
+            if len(raw_id) == 44:
+                chave = raw_id
+                break
+
+    if not chave:
+        return None
+
+    numero_doc = _find_first_text(root, ["nNF"] if tipo == "NFE" else ["nCT"])
+    if not numero_doc:
+        numero_doc = str(int(chave[25:34]))
+
+    cnpj_emit = re.sub(r"\D", "", _find_first_text(root, ["CNPJ", "CPF"]))[:20]
+    nome_emit = _find_first_text(root, ["xNome", "xFant"])[:200]
+    dh_emi = _find_first_text(root, ["dhEmi", "dEmi"])
+    data_emissao = dh_emi[:10] if len(dh_emi) >= 10 else ""
+
+    if tipo == "CTE":
+        v_rec = _parse_dec(_find_first_text(root, ["vRec"]))
+        v_tprest = _parse_dec(_find_first_text(root, ["vTPrest"]))
+        valor_total = v_rec if v_rec > Decimal("0.00") else v_tprest
+    else:
+        valor_total = _parse_dec(_find_first_text(root, ["vNF", "vProd"]))
+
+    xml_low = xml_str.lower()
+    xml_completo_disp = (
+        "procnfe" in schema_low
+        or "proccte" in schema_low
+        or "<infnfe" in xml_low
+        or "<infcte" in xml_low
+    )
+
+    return {
+        "tipo_doc": tipo,
+        "schema_dfe": schema_dfe[:60],
+        "nsu": str(nsu or "0").zfill(15)[-15:],
+        "chave_acesso": chave,
+        "numero_doc": str(numero_doc)[:30],
+        "cnpj_emitente": cnpj_emit,
+        "nome_emitente": nome_emit,
+        "data_emissao": data_emissao,
+        "valor_total": valor_total,
+        "xml_completo": xml_str,
+        "xml_completo_disponivel": xml_completo_disp,
+    }
+
+
+def parse_ret_distdfe(soap_xml: str, tipo_doc: str) -> dict[str, Any]:
+    root = ET.fromstring(soap_xml)
+    c_stat = _find_first_text(root, ["cStat"])
+    x_motivo = _find_first_text(root, ["xMotivo"])
+    ult_nsu = _find_first_text(root, ["ultNSU"]).zfill(15)[-15:] if _find_first_text(root, ["ultNSU"]) else ""
+    max_nsu = _find_first_text(root, ["maxNSU"]).zfill(15)[-15:] if _find_first_text(root, ["maxNSU"]) else ""
+
+    docs: list[dict[str, Any]] = []
+    for el in root.iter():
+        if _local_name(el.tag).lower() == "doczip" and (el.text or "").strip():
+            nsu_doc = el.attrib.get("NSU", ult_nsu or "0").zfill(15)[-15:]
+            schema_doc = el.attrib.get("schema", "")
+            raw_gz = base64.b64decode((el.text or "").strip())
+            xml_str = gzip.decompress(raw_gz).decode("utf-8", errors="replace")
+            resumo = extrair_resumo_xml_dfe(xml_str, tipo_doc=tipo_doc, schema_dfe=schema_doc, nsu=nsu_doc)
+            if resumo:
+                docs.append(resumo)
+
+    return {
+        "cStat": c_stat,
+        "xMotivo": x_motivo,
+        "ultNSU": ult_nsu,
+        "maxNSU": max_nsu,
+        "docs": docs,
+    }
+
+
+def _build_distdfe_soap(tipo_doc: str, c_uf: str, cnpj: str, ult_nsu: str, tp_amb: str) -> tuple[str, str]:
+    cnpj_num = re.sub(r"\D", "", cnpj).zfill(14)[:14]
+    nsu_fmt = str(ult_nsu or "0").strip().zfill(15)[-15:]
+    if tipo_doc == "CTE":
+        soap_action = "http://www.portalfiscal.inf.br/cte/wsdl/CTeDistribuicaoDFe/cteDistDFeInteresse"
+        envelope = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
+            'xmlns:xsd="http://www.w3.org/2001/XMLSchema" '
+            'xmlns:soap12="http://www.w3.org/2003/05/soap-envelope">'
+            "<soap12:Body>"
+            '<cteDistDFeInteresse xmlns="http://www.portalfiscal.inf.br/cte/wsdl/CTeDistribuicaoDFe">'
+            "<cteDadosMsg>"
+            '<distDFeInt xmlns="http://www.portalfiscal.inf.br/cte" versao="1.00">'
+            f"<tpAmb>{tp_amb}</tpAmb>"
+            f"<cUFAutor>{c_uf}</cUFAutor>"
+            f"<CNPJ>{cnpj_num}</CNPJ>"
+            f"<distNSU><ultNSU>{nsu_fmt}</ultNSU></distNSU>"
+            "</distDFeInt>"
+            "</cteDadosMsg>"
+            "</cteDistDFeInteresse>"
+            "</soap12:Body>"
+            "</soap12:Envelope>"
+        )
+    else:
+        soap_action = "http://www.portalfiscal.inf.br/nfe/wsdl/NFeDistribuicaoDFe/nfeDistDFeInteresse"
+        envelope = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
+            'xmlns:xsd="http://www.w3.org/2001/XMLSchema" '
+            'xmlns:soap12="http://www.w3.org/2003/05/soap-envelope">'
+            "<soap12:Body>"
+            '<nfeDistDFeInteresse xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeDistribuicaoDFe">'
+            "<nfeDadosMsg>"
+            '<distDFeInt xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.01">'
+            f"<tpAmb>{tp_amb}</tpAmb>"
+            f"<cUFAutor>{c_uf}</cUFAutor>"
+            f"<CNPJ>{cnpj_num}</CNPJ>"
+            f"<distNSU><ultNSU>{nsu_fmt}</ultNSU></distNSU>"
+            "</distDFeInt>"
+            "</nfeDadosMsg>"
+            "</nfeDistDFeInteresse>"
+            "</soap12:Body>"
+            "</soap12:Envelope>"
+        )
+    return envelope, soap_action
+
+
+def _consultar_distdfe_generico(
+    *,
+    tipo_doc: str,
+    pfx_bytes: bytes,
+    senha: str,
+    cnpj: str,
+    uf_autor: str,
+    ult_nsu: str,
+    ambiente: str = "PRODUCAO",
+) -> dict[str, Any]:
+    uf_norm = (uf_autor or "BA").strip().upper()
+    c_uf = UF_TO_CUF.get(uf_norm, "29")
+    amb_norm = (ambiente or "PRODUCAO").strip().upper()
+    tp_amb = "2" if amb_norm == "HOMOLOGACAO" else "1"
+    url_map = CTE_DISTDFE_URLS if tipo_doc == "CTE" else NFE_DISTDFE_URLS
+    url = url_map["HOMOLOGACAO"] if tp_amb == "2" else url_map["PRODUCAO"]
+    verify_ssl = os.getenv("SEFAZ_VERIFY_SSL", "true").strip().lower() not in ("0", "false", "no")
+
+    envelope, soap_action = _build_distdfe_soap(tipo_doc, c_uf, cnpj, ult_nsu, tp_amb)
+    headers = {
+        "Content-Type": f'application/soap+xml; charset=utf-8; action="{soap_action}"',
+    }
+
+    with _pem_temp_files(pfx_bytes, senha) as (cert_path, key_path):
+        resp = requests.post(
+            url,
+            data=envelope.encode("utf-8"),
+            headers=headers,
+            cert=(cert_path, key_path),
+            timeout=30,
+            verify=verify_ssl,
+        )
+    resp.raise_for_status()
+    return parse_ret_distdfe(resp.text, tipo_doc=tipo_doc)
+
+
+def consultar_distdfe_nfe(
+    pfx_bytes: bytes,
+    senha: str,
+    cnpj: str,
+    uf_autor: str = "BA",
+    ult_nsu: str = "000000000000000",
+    ambiente: str = "PRODUCAO",
+) -> dict[str, Any]:
+    return _consultar_distdfe_generico(
+        tipo_doc="NFE",
+        pfx_bytes=pfx_bytes,
+        senha=senha,
+        cnpj=cnpj,
+        uf_autor=uf_autor,
+        ult_nsu=ult_nsu,
+        ambiente=ambiente,
+    )
+
+
+def consultar_distdfe_cte(
+    pfx_bytes: bytes,
+    senha: str,
+    cnpj: str,
+    uf_autor: str = "BA",
+    ult_nsu: str = "000000000000000",
+    ambiente: str = "PRODUCAO",
+) -> dict[str, Any]:
+    return _consultar_distdfe_generico(
+        tipo_doc="CTE",
+        pfx_bytes=pfx_bytes,
+        senha=senha,
+        cnpj=cnpj,
+        uf_autor=uf_autor,
+        ult_nsu=ult_nsu,
+        ambiente=ambiente,
+    )

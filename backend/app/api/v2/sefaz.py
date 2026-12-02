@@ -1,0 +1,478 @@
+from datetime import datetime, timezone
+import re
+from typing import Any, List, Optional
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from ...core.auth_v2 import TenantContext, get_tenant_context, require_v2_roles
+from ...core.sefaz_dfe import (
+    UF_TO_CUF,
+    consultar_distdfe_cte,
+    consultar_distdfe_nfe,
+    criptografar_bytes,
+    criptografar_texto,
+    descriptografar_bytes,
+    descriptografar_texto,
+    inspecionar_certificado_pfx,
+)
+from ...db.models import CertificadoDigital, Empresa, SefazDocumentoDFe
+from ...db.session import get_db
+from .deps import extrair_ip, registrar_audit_v2, to_dec
+
+router = APIRouter(prefix="/sefaz", tags=["SEFAZ DFe (Certificado A1)"])
+
+MAX_PFX_BYTES = 5 * 1024 * 1024  # 5 MB
+
+
+def _ensure_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _serializar_certificado(cert: CertificadoDigital) -> dict[str, Any]:
+    valido_de = _ensure_utc(cert.valido_de)
+    valido_ate = _ensure_utc(cert.valido_ate)
+    agora = datetime.now(timezone.utc)
+    vencido = bool(valido_ate and agora > valido_ate)
+    dias_restantes = int((valido_ate - agora).total_seconds() // 86400) if valido_ate else 0
+    return {
+        "configurado": True,
+        "id": cert.id,
+        "empresa_id": cert.empresa_id,
+        "cnpj": cert.cnpj,
+        "razao_social": cert.razao_social,
+        "emissor": cert.emissor or "",
+        "serial_number": cert.serial_number or "",
+        "valido_de": valido_de.isoformat() if valido_de else None,
+        "valido_ate": valido_ate.isoformat() if valido_ate else None,
+        "vencido": vencido,
+        "dias_restantes": dias_restantes,
+        "uf_autor": cert.uf_autor,
+        "ambiente": cert.ambiente,
+        "ult_nsu_nfe": cert.ult_nsu_nfe,
+        "max_nsu_nfe": cert.max_nsu_nfe,
+        "ult_nsu_cte": cert.ult_nsu_cte,
+        "max_nsu_cte": cert.max_nsu_cte,
+        "ultima_sync_nfe": cert.ultima_sync_nfe.isoformat() if cert.ultima_sync_nfe else None,
+        "ultima_sync_cte": cert.ultima_sync_cte.isoformat() if cert.ultima_sync_cte else None,
+        "ultimo_status_nfe": cert.ultimo_status_nfe or "",
+        "ultimo_status_cte": cert.ultimo_status_cte or "",
+    }
+
+
+class SefazSyncRequest(BaseModel):
+    tipos: List[str] = Field(default_factory=lambda: ["NFE", "CTE"])
+    max_lotes: int = Field(default=3, ge=1, le=10)
+
+
+class SefazIdsRequest(BaseModel):
+    ids: List[str] = Field(default_factory=list)
+
+
+@router.get("/certificado")
+def obter_certificado_a1(
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    cert = (
+        db.query(CertificadoDigital)
+        .filter(CertificadoDigital.tenant_id == ctx.tenant_id, CertificadoDigital.ativo.is_(True))
+        .order_by(CertificadoDigital.criado_em.desc())
+        .first()
+    )
+    if not cert:
+        return {"success": True, "configurado": False}
+    return {"success": True, **_serializar_certificado(cert)}
+
+
+@router.post("/certificado")
+async def salvar_certificado_a1(
+    request: Request,
+    arquivo: UploadFile = File(...),
+    senha: str = Form(...),
+    uf_autor: str = Form("BA"),
+    ambiente: str = Form("PRODUCAO"),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    nome_arq = (arquivo.filename or "").lower()
+    if nome_arq and not (nome_arq.endswith(".pfx") or nome_arq.endswith(".p12")):
+        raise HTTPException(status_code=400, detail="Envie um arquivo de Certificado A1 válido (.pfx ou .p12).")
+
+    pfx_bytes = await arquivo.read()
+    if not pfx_bytes:
+        raise HTTPException(status_code=400, detail="O arquivo do certificado está vazio.")
+    if len(pfx_bytes) > MAX_PFX_BYTES:
+        raise HTTPException(status_code=400, detail="Arquivo excede o limite de 5 MB.")
+
+    try:
+        meta = inspecionar_certificado_pfx(pfx_bytes, senha)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    uf_norm = (uf_autor or "BA").strip().upper()
+    if uf_norm not in UF_TO_CUF:
+        raise HTTPException(status_code=400, detail=f"UF inválida: {uf_norm}")
+
+    amb_norm = "HOMOLOGACAO" if (ambiente or "").strip().upper() == "HOMOLOGACAO" else "PRODUCAO"
+
+    emp = (
+        db.query(Empresa)
+        .filter(Empresa.tenant_id == ctx.tenant_id, Empresa.cnpj == meta["cnpj"])
+        .first()
+    )
+    if not emp:
+        emp = (
+            db.query(Empresa)
+            .filter(Empresa.tenant_id == ctx.tenant_id, Empresa.ativo.is_(True))
+            .order_by(Empresa.criado_em.asc())
+            .first()
+        )
+
+    # Desativa certificados anteriores do tenant
+    (
+        db.query(CertificadoDigital)
+        .filter(CertificadoDigital.tenant_id == ctx.tenant_id, CertificadoDigital.ativo.is_(True))
+        .update({"ativo": False}, synchronize_session=False)
+    )
+
+    cert = CertificadoDigital(
+        tenant_id=ctx.tenant_id,
+        empresa_id=emp.id if emp else None,
+        cnpj=meta["cnpj"],
+        razao_social=meta["razao_social"],
+        emissor=meta["emissor"],
+        serial_number=meta["serial_number"],
+        valido_de=meta["valido_de"],
+        valido_ate=meta["valido_ate"],
+        uf_autor=uf_norm,
+        ambiente=amb_norm,
+        pfx_criptografado=criptografar_bytes(pfx_bytes),
+        senha_criptografada=criptografar_texto(senha),
+        ativo=True,
+    )
+    db.add(cert)
+    db.flush()
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "CADASTRAR_CERTIFICADO_A1",
+        "certificados_digitais",
+        cert.id,
+        dados_depois={
+            "cnpj": cert.cnpj,
+            "razao_social": cert.razao_social,
+            "valido_ate": meta["valido_ate"].isoformat(),
+            "vencido": meta["vencido"],
+            "uf_autor": cert.uf_autor,
+            "ambiente": cert.ambiente,
+        },
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    db.refresh(cert)
+
+    aviso = (
+        f"ATENÇÃO: Este certificado venceu em {meta['valido_ate'].strftime('%d/%m/%Y')}. "
+        "Para sincronizar na SEFAZ será necessário enviar o .pfx vigente."
+        if meta["vencido"]
+        else f"Certificado A1 válido até {meta['valido_ate'].strftime('%d/%m/%Y')}!"
+    )
+    return {"success": True, "message": aviso, **_serializar_certificado(cert)}
+
+
+@router.delete("/certificado")
+def remover_certificado_a1(
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    certs = (
+        db.query(CertificadoDigital)
+        .filter(CertificadoDigital.tenant_id == ctx.tenant_id)
+        .all()
+    )
+    for c in certs:
+        registrar_audit_v2(
+            db,
+            ctx.tenant_id,
+            ctx.usuario,
+            "REMOVER_CERTIFICADO_A1",
+            "certificados_digitais",
+            c.id,
+            dados_antes={"cnpj": c.cnpj},
+            ip=extrair_ip(request),
+        )
+        db.delete(c)
+    db.commit()
+    return {"success": True, "message": "Certificado digital removido com sucesso."}
+
+
+@router.post("/sincronizar")
+def sincronizar_sefaz_dfe(
+    req: SefazSyncRequest,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    cert = (
+        db.query(CertificadoDigital)
+        .filter(CertificadoDigital.tenant_id == ctx.tenant_id, CertificadoDigital.ativo.is_(True))
+        .order_by(CertificadoDigital.criado_em.desc())
+        .first()
+    )
+    if not cert:
+        raise HTTPException(
+            status_code=404,
+            detail="Nenhum Certificado Digital A1 configurado. Envie o arquivo .pfx antes de sincronizar.",
+        )
+
+    valido_ate = _ensure_utc(cert.valido_ate)
+    if valido_ate and datetime.now(timezone.utc) > valido_ate:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Certificado A1 vencido em {valido_ate.strftime('%d/%m/%Y')}. "
+                "A SEFAZ recusa certificados vencidos — envie o arquivo .pfx renovado."
+            ),
+        )
+
+    try:
+        pfx_bytes = descriptografar_bytes(cert.pfx_criptografado)
+        senha = descriptografar_texto(cert.senha_criptografada)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Não foi possível descriptografar o certificado armazenado. Reenvie o arquivo .pfx.",
+        ) from exc
+
+    tipos_validos = [t.strip().upper() for t in (req.tipos or ["NFE", "CTE"]) if t.strip().upper() in ("NFE", "CTE")]
+    if not tipos_validos:
+        tipos_validos = ["NFE", "CTE"]
+
+    resultados: dict[str, Any] = {}
+    total_novos = 0
+    total_atualizados = 0
+
+    for tipo in tipos_validos:
+        is_cte = tipo == "CTE"
+        nsu_atual = cert.ult_nsu_cte if is_cte else cert.ult_nsu_nfe
+        max_nsu_atual = cert.max_nsu_cte if is_cte else cert.max_nsu_nfe
+        fn_consulta = consultar_distdfe_cte if is_cte else consultar_distdfe_nfe
+
+        novos_tipo = 0
+        atualizados_tipo = 0
+        c_stat = ""
+        x_motivo = ""
+
+        for _ in range(req.max_lotes):
+            try:
+                ret = fn_consulta(
+                    pfx_bytes=pfx_bytes,
+                    senha=senha,
+                    cnpj=cert.cnpj,
+                    uf_autor=cert.uf_autor,
+                    ult_nsu=nsu_atual,
+                    ambiente=cert.ambiente,
+                )
+            except Exception as exc:
+                c_stat = "ERR"
+                x_motivo = f"Falha na comunicação SEFAZ ({tipo}): {str(exc)[:180]}"
+                break
+
+            c_stat = ret.get("cStat", "")
+            x_motivo = ret.get("xMotivo", "")
+            if ret.get("ultNSU"):
+                nsu_atual = ret["ultNSU"]
+            if ret.get("maxNSU"):
+                max_nsu_atual = ret["maxNSU"]
+
+            for doc_item in ret.get("docs", []):
+                existente = (
+                    db.query(SefazDocumentoDFe)
+                    .filter(
+                        SefazDocumentoDFe.tenant_id == ctx.tenant_id,
+                        SefazDocumentoDFe.tipo_doc == doc_item["tipo_doc"],
+                        SefazDocumentoDFe.chave_acesso == doc_item["chave_acesso"],
+                    )
+                    .first()
+                )
+                if existente:
+                    # Atualiza se chegou o XML completo (procNFe/procCTe) sobre um resumo (resNFe)
+                    if doc_item["xml_completo_disponivel"] or len(doc_item["xml_completo"]) > len(existente.xml_completo):
+                        existente.schema_dfe = doc_item["schema_dfe"]
+                        existente.nsu = doc_item["nsu"]
+                        existente.numero_doc = doc_item["numero_doc"] or existente.numero_doc
+                        existente.cnpj_emitente = doc_item["cnpj_emitente"] or existente.cnpj_emitente
+                        existente.nome_emitente = doc_item["nome_emitente"] or existente.nome_emitente
+                        existente.data_emissao = doc_item["data_emissao"] or existente.data_emissao
+                        existente.valor_total = doc_item["valor_total"] or existente.valor_total
+                        existente.xml_completo = doc_item["xml_completo"]
+                        atualizados_tipo += 1
+                else:
+                    db.add(
+                        SefazDocumentoDFe(
+                            tenant_id=ctx.tenant_id,
+                            certificado_id=cert.id,
+                            tipo_doc=doc_item["tipo_doc"],
+                            schema_dfe=doc_item["schema_dfe"],
+                            nsu=doc_item["nsu"],
+                            chave_acesso=doc_item["chave_acesso"],
+                            numero_doc=doc_item["numero_doc"],
+                            cnpj_emitente=doc_item["cnpj_emitente"],
+                            nome_emitente=doc_item["nome_emitente"],
+                            data_emissao=doc_item["data_emissao"],
+                            valor_total=doc_item["valor_total"],
+                            xml_completo=doc_item["xml_completo"],
+                        )
+                    )
+                    db.flush()
+                    novos_tipo += 1
+
+            # 138 = Documento localizado; 137 = Nenhum documento localizado; 656 = Consumo Indevido
+            if c_stat != "138" or (max_nsu_atual and nsu_atual >= max_nsu_atual):
+                break
+
+        agora_sync = datetime.now(timezone.utc)
+        status_str = f"[{c_stat}] {x_motivo}"[:240]
+        if is_cte:
+            cert.ult_nsu_cte = nsu_atual or cert.ult_nsu_cte
+            cert.max_nsu_cte = max_nsu_atual or cert.max_nsu_cte
+            cert.ultima_sync_cte = agora_sync
+            cert.ultimo_status_cte = status_str
+        else:
+            cert.ult_nsu_nfe = nsu_atual or cert.ult_nsu_nfe
+            cert.max_nsu_nfe = max_nsu_atual or cert.max_nsu_nfe
+            cert.ultima_sync_nfe = agora_sync
+            cert.ultimo_status_nfe = status_str
+
+        total_novos += novos_tipo
+        total_atualizados += atualizados_tipo
+        resultados[tipo] = {
+            "cStat": c_stat,
+            "xMotivo": x_motivo,
+            "novos": novos_tipo,
+            "atualizados": atualizados_tipo,
+            "ult_nsu": nsu_atual,
+            "max_nsu": max_nsu_atual,
+        }
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "SINCRONIZAR_SEFAZ_DFE",
+        "certificados_digitais",
+        cert.id,
+        dados_depois={
+            "novos": total_novos,
+            "atualizados": total_atualizados,
+            "resultados": resultados,
+        },
+        ip=extrair_ip(request),
+    )
+    db.commit()
+
+    return {
+        "success": True,
+        "novos": total_novos,
+        "atualizados": total_atualizados,
+        "resultados": resultados,
+    }
+
+
+@router.get("/documentos")
+def listar_documentos_sefaz(
+    tipo_doc: Optional[str] = Query(None),
+    apenas_nao_importados: bool = Query(True),
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    q = db.query(SefazDocumentoDFe).filter(SefazDocumentoDFe.tenant_id == ctx.tenant_id)
+    if tipo_doc and tipo_doc.strip().upper() in ("NFE", "CTE"):
+        q = q.filter(SefazDocumentoDFe.tipo_doc == tipo_doc.strip().upper())
+    if apenas_nao_importados:
+        q = q.filter(SefazDocumentoDFe.importado_erp.is_(False))
+
+    docs = q.order_by(SefazDocumentoDFe.nsu.desc(), SefazDocumentoDFe.criado_em.desc()).limit(300).all()
+    saida = []
+    for d in docs:
+        schema_low = (d.schema_dfe or "").lower()
+        xml_low = (d.xml_completo or "")[:1500].lower()
+        completo = (
+            "procnfe" in schema_low
+            or "proccte" in schema_low
+            or "<infnfe" in xml_low
+            or "<infcte" in xml_low
+        )
+        saida.append({
+            "id": d.id,
+            "tipo_doc": d.tipo_doc,
+            "schema_dfe": d.schema_dfe,
+            "nsu": d.nsu,
+            "chave_acesso": d.chave_acesso,
+            "numero_doc": d.numero_doc or "",
+            "cnpj_emitente": d.cnpj_emitente or "",
+            "nome_emitente": d.nome_emitente or "",
+            "data_emissao": d.data_emissao or "",
+            "valor_total": float(to_dec(d.valor_total)),
+            "importado_erp": bool(d.importado_erp),
+            "xml_completo_disponivel": completo,
+        })
+    return {"success": True, "total": len(saida), "documentos": saida}
+
+
+@router.post("/documentos/exportar-lote")
+def exportar_documentos_sefaz_lote(
+    req: SefazIdsRequest,
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    ids = [str(i).strip() for i in (req.ids or []) if str(i).strip()]
+    if not ids:
+        raise HTTPException(status_code=400, detail="Selecione ao menos 1 documento da SEFAZ.")
+
+    docs = (
+        db.query(SefazDocumentoDFe)
+        .filter(SefazDocumentoDFe.tenant_id == ctx.tenant_id, SefazDocumentoDFe.id.in_(ids))
+        .all()
+    )
+    return {
+        "success": True,
+        "arquivos": [
+            {
+                "id": d.id,
+                "tipo_doc": d.tipo_doc,
+                "chave_acesso": d.chave_acesso,
+                "filename": f"{d.tipo_doc}_{d.chave_acesso}.xml",
+                "xml": d.xml_completo,
+            }
+            for d in docs
+        ],
+    }
+
+
+@router.post("/documentos/marcar-importados")
+def marcar_documentos_sefaz_importados(
+    req: SefazIdsRequest,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    ids = [str(i).strip() for i in (req.ids or []) if str(i).strip()]
+    if not ids:
+        return {"success": True, "atualizados": 0}
+
+    atualizados = (
+        db.query(SefazDocumentoDFe)
+        .filter(SefazDocumentoDFe.tenant_id == ctx.tenant_id, SefazDocumentoDFe.id.in_(ids))
+        .update({"importado_erp": True}, synchronize_session=False)
+    )
+    db.commit()
+    return {"success": True, "atualizados": atualizados}
