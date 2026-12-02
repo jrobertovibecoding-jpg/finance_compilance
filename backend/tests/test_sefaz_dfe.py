@@ -298,6 +298,30 @@ def test_sefaz_filtro_emissao_na_sincronizacao_e_listagem(client):
         assert d_sync["novos"] == 1
         assert d_sync["ignorados_antigos"] == 1
         assert d_sync["resultados"]["NFE"]["ult_nsu"] == "000000000000025"
+        assert d_sync["resultados"]["NFE"]["ultima_data_vista"] == "2026-12-01"
+        assert d_sync["resultados"]["NFE"]["tem_mais"] is False
+        assert d_sync["tem_mais"] is False
+
+    # Verifica tem_mais=True quando max_nsu > ult_nsu
+    soap_parcial = _soap_distdfe("138", "Documento localizado", "000000000000026", "000000000000100", [
+        ("000000000000026", "procNFe_v4.00.xsd", xml_antiga),
+    ])
+
+    def _fake_post_parcial(url, data=None, headers=None, cert=None, timeout=30, verify=True):
+        resp = MagicMock()
+        resp.raise_for_status.return_value = None
+        resp.text = soap_parcial
+        return resp
+
+    with patch("app.core.sefaz_dfe.requests.post", side_effect=_fake_post_parcial):
+        r_sync_parc = client.post(
+            "/api/v2/sefaz/sincronizar",
+            headers=hdr,
+            json={"tipos": ["NFE"], "max_lotes": 1, "data_emissao_min": "2026-12-01"},
+        )
+        assert r_sync_parc.status_code == 200
+        assert r_sync_parc.json()["resultados"]["NFE"]["tem_mais"] is True
+        assert r_sync_parc.json()["tem_mais"] is True
 
     r_ok = client.get(
         "/api/v2/sefaz/documentos?data_ini=2026-12-01&data_fim=2026-12-31&busca=ALPINA",

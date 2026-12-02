@@ -282,9 +282,12 @@ def sincronizar_sefaz_dfe(
             nsu_atual = cert.ult_nsu_nfe
             max_nsu_atual = cert.max_nsu_nfe
 
+        nsu_inicial_tipo = nsu_atual
         novos_tipo = 0
         atualizados_tipo = 0
         ignorados_antigos_tipo = 0
+        ultimo_total_lote = 0
+        ultima_data_vista = ""
         c_stat = ""
         x_motivo = ""
 
@@ -324,6 +327,7 @@ def sincronizar_sefaz_dfe(
 
             c_stat = ret.get("cStat", "")
             x_motivo = ret.get("xMotivo", "")
+            ultimo_total_lote = ret.get("total_lote", len(ret.get("docs", [])))
             if ret.get("ultNSU"):
                 nsu_atual = ret["ultNSU"]
             if ret.get("maxNSU"):
@@ -331,6 +335,8 @@ def sincronizar_sefaz_dfe(
 
             for doc_item in ret.get("docs", []):
                 dt_doc = (doc_item.get("data_emissao") or "").strip()[:10]
+                if dt_doc and dt_doc > ultima_data_vista:
+                    ultima_data_vista = dt_doc
                 if dt_min and dt_doc and dt_doc < dt_min:
                     ignorados_antigos_tipo += 1
                     continue
@@ -402,6 +408,21 @@ def sincronizar_sefaz_dfe(
             cert.ultima_sync_nfe = agora_sync
             cert.ultimo_status_nfe = status_str
 
+        if tipo == "NFSE":
+            tem_mais_tipo = (
+                c_stat == "138"
+                and ultimo_total_lote >= 50
+                and bool(nsu_atual)
+                and nsu_atual != nsu_inicial_tipo
+            )
+        else:
+            tem_mais_tipo = (
+                c_stat == "138"
+                and bool(max_nsu_atual)
+                and nsu_atual < max_nsu_atual
+                and nsu_atual != nsu_inicial_tipo
+            )
+
         total_novos += novos_tipo
         total_atualizados += atualizados_tipo
         total_ignorados_antigos += ignorados_antigos_tipo
@@ -413,6 +434,8 @@ def sincronizar_sefaz_dfe(
             "ignorados_antigos": ignorados_antigos_tipo,
             "ult_nsu": nsu_atual,
             "max_nsu": max_nsu_atual,
+            "tem_mais": tem_mais_tipo,
+            "ultima_data_vista": ultima_data_vista,
         }
 
     registrar_audit_v2(
@@ -438,6 +461,7 @@ def sincronizar_sefaz_dfe(
         "novos": total_novos,
         "atualizados": total_atualizados,
         "ignorados_antigos": total_ignorados_antigos,
+        "tem_mais": any(v.get("tem_mais") for v in resultados.values()),
         "resultados": resultados,
     }
 

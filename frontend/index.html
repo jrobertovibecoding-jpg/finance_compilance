@@ -4112,6 +4112,9 @@
           <button type="button" id="btn-sefaz-sincronizar" class="tool-btn primary" onclick="sincronizarSefazAgora()" style="background: #047857; border-color: #065f46; color: #fff; font-weight: 800; padding: 5px 14px; font-size: 11.5px;">
             🔄 Buscar Notas na SEFAZ
           </button>
+          <button type="button" id="btn-sefaz-parar" class="tool-btn" onclick="pararSincronizacaoSefaz()" style="display: none; color: #b91c1c; border-color: #fca5a5; font-weight: 700; padding: 5px 10px; font-size: 11px;">
+            ⏹ Parar
+          </button>
         </div>
         <div id="sefaz-sync-resumo" style="width: 100%; font-size: 10.5px; color: #064e3b; display: none;"></div>
       </div>
@@ -21045,7 +21048,17 @@
     }
   }
 
+  let _sefazSyncCancelado = false;
+  let _sefazSyncRodando = false;
+
+  function pararSincronizacaoSefaz() {
+    _sefazSyncCancelado = true;
+    const btnParar = document.getElementById('btn-sefaz-parar');
+    if (btnParar) btnParar.innerText = 'Parando...';
+  }
+
   async function sincronizarSefazAgora() {
+    if (_sefazSyncRodando) return;
     const tipos = [];
     if (document.getElementById('sefaz-chk-nfe')?.checked) tipos.push('NFE');
     if (document.getElementById('sefaz-chk-cte')?.checked) tipos.push('CTE');
@@ -21056,44 +21069,87 @@
     }
 
     const btn = document.getElementById('btn-sefaz-sincronizar');
+    const btnParar = document.getElementById('btn-sefaz-parar');
     const resumo = document.getElementById('sefaz-sync-resumo');
+    const dataMin = document.getElementById('sefaz-sync-data-min')?.value || '';
+
+    _sefazSyncCancelado = false;
+    _sefazSyncRodando = true;
     if (btn) {
       btn.disabled = true;
       btn.innerText = 'Consultando SEFAZ...';
     }
-    const dataMin = document.getElementById('sefaz-sync-data-min')?.value || '';
+    if (btnParar) {
+      btnParar.style.display = 'inline-block';
+      btnParar.innerText = '⏹ Parar';
+    }
+
+    let tiposPendentes = [...tipos];
+    let totNovos = 0;
+    let totAtualizados = 0;
+    let totIgnorados = 0;
+    const resultadosAcum = {};
+
     try {
-      const resp = await apiFetch(`${getApiV2Base()}/sefaz/sincronizar`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tipos, max_lotes: 5, data_emissao_min: dataMin || null })
-      });
-      const d = await resp.json().catch(() => ({}));
-      if (!resp.ok) {
+      for (let rodada = 1; rodada <= 35 && tiposPendentes.length > 0 && !_sefazSyncCancelado; rodada++) {
+        if (btn) btn.innerText = `Avançando fila (lote ${rodada})...`;
+        const resp = await apiFetch(`${getApiV2Base()}/sefaz/sincronizar`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tipos: tiposPendentes, max_lotes: 5, data_emissao_min: dataMin || null })
+        });
+        const d = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          if (resumo) {
+            resumo.style.display = 'block';
+            resumo.style.color = '#991b1b';
+            resumo.innerText = d.detail || 'Não foi possível consultar a SEFAZ.';
+          }
+          alert(d.detail || 'Erro ao sincronizar com a SEFAZ.');
+          return;
+        }
+
+        totNovos += Number(d.novos || 0);
+        totAtualizados += Number(d.atualizados || 0);
+        totIgnorados += Number(d.ignorados_antigos || 0);
+        Object.entries(d.resultados || {}).forEach(([t, info]) => {
+          resultadosAcum[t] = info;
+        });
+
+        tiposPendentes = Object.entries(resultadosAcum)
+          .filter(([t, info]) => tiposPendentes.includes(t) && info && info.tem_mais)
+          .map(([t]) => t);
+
+        const partes = Object.entries(resultadosAcum).map(([t, info]) => {
+          const dtVista = info.ultima_data_vista ? ` (emissão ~${info.ultima_data_vista.split('-').reverse().join('/')})` : '';
+          const nsuTxt = info.max_nsu && t !== 'NFSE'
+            ? `${Number(info.ult_nsu || 0)}/${Number(info.max_nsu || 0)}`
+            : `${Number(info.ult_nsu || 0)}`;
+          return `${t}: NSU ${nsuTxt}${dtVista} [${info.cStat}]`;
+        });
+        const ignTxt = totIgnorados > 0 ? ` • ${totIgnorados} anteriores ignoradas` : '';
+        const statusRodada = tiposPendentes.length > 0 && !_sefazSyncCancelado
+          ? `Avançando histórico (${partes.join(' • ')}) | Novas no período: ${totNovos}${ignTxt}...`
+          : `${_sefazSyncCancelado ? 'Sincronização pausada' : 'Sincronização concluída'} (${totNovos} nova(s), ${totAtualizados} atualizada(s)${ignTxt}): ${partes.join(' • ')}`;
+
         if (resumo) {
           resumo.style.display = 'block';
-          resumo.style.color = '#991b1b';
-          resumo.innerText = d.detail || 'Não foi possível consultar a SEFAZ.';
+          resumo.style.color = '#064e3b';
+          resumo.innerHTML = `<strong>${escapeHtml(statusRodada)}</strong>`;
         }
-        alert(d.detail || 'Erro ao sincronizar com a SEFAZ.');
-        return;
+
+        if (Number(d.novos || 0) > 0 || Number(d.atualizados || 0) > 0) {
+          await carregarDocumentosSefaz();
+        }
       }
-      const partes = Object.entries(d.resultados || {}).map(([t, info]) =>
-        `${t}: [${info.cStat}] ${info.xMotivo} (${info.novos} novo(s), NSU ${info.ult_nsu})`
-      );
-      const ignTxt = (d.ignorados_antigos || 0) > 0
-        ? ` • ${d.ignorados_antigos} antiga(s) filtrada(s) fora do período`
-        : '';
-      if (resumo) {
-        resumo.style.display = 'block';
-        resumo.style.color = '#064e3b';
-        resumo.innerHTML = `<strong>Sincronização concluída (${d.novos || 0} novo(s), ${d.atualizados || 0} atualizado(s)${ignTxt}):</strong> ${escapeHtml(partes.join(' • '))}`;
-      }
+
       await carregarStatusSefazA1();
       await carregarDocumentosSefaz();
     } catch (e) {
       alert(`Falha de comunicação ao consultar SEFAZ: ${e.message}`);
     } finally {
+      _sefazSyncRodando = false;
+      if (btnParar) btnParar.style.display = 'none';
       if (btn) {
         btn.disabled = false;
         btn.innerText = '🔄 Buscar Notas na SEFAZ';
