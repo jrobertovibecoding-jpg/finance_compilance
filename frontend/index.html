@@ -9199,7 +9199,7 @@
       out.cnpj = _xmlFormatarCNPJCPF(_xmlPrimeiroTexto(prest, ['Cnpj', 'CNPJ', 'Cpf', 'CPF', 'cpfcnpj'], excl) || _xmlPrimeiroTexto(infNfse, ['Cnpj', 'CNPJ', 'Cpf', 'CPF', 'cpfcnpj'], excl));
       out.favorecido = _xmlPrimeiroTexto(prest, ['RazaoSocialPrestador', 'RazaoSocial', 'xNome', 'nome_razao_social', 'razao_social', 'NomePrestador', 'NomeFantasia', 'xFant', 'nome'], excl)
         || _xmlPrimeiroTexto(infNfse, ['RazaoSocialPrestador', 'RazaoSocial', 'xNome', 'nome_razao_social', 'razao_social', 'NomePrestador', 'NomeFantasia', 'xFant'], excl);
-      out.valor_bruto = _xmlParseValor(_xmlPrimeiroTexto(valEl, ['ValorServicos', 'vServ', 'vServPrest', 'ValorTotalServicos', 'vLiq', 'ValorLiquidoNfse', 'ValorLiquido', 'valor_total', 'valor']) || _xmlPrimeiroTexto(infNfse, ['ValorServicos', 'vServ', 'vServPrest', 'ValorTotalServicos', 'vLiq', 'ValorLiquidoNfse', 'ValorLiquido']));
+      out.valor_bruto = _xmlParseValor(_xmlPrimeiroTexto(infNfse, ['ValorServicos', 'vServ', 'ValorTotalServicos']) || _xmlPrimeiroTexto(doc, ['ValorServicos', 'vServ', 'ValorTotalServicos']) || _xmlPrimeiroTexto(valEl, ['ValorServicos', 'vServ', 'vServPrest', 'ValorTotalServicos', 'vLiq', 'ValorLiquidoNfse', 'ValorLiquido', 'valor_total', 'valor']) || _xmlPrimeiroTexto(infNfse, ['vLiq', 'ValorLiquidoNfse', 'ValorLiquido']));
       out.descricao = _xmlPrimeiroTexto(infNfse, ['Discriminacao', 'xDescServ', 'DiscriminacaoServicos']).replace(/\s+/g, ' ').trim().slice(0, 260) || `Serviço NFS-e ${out.numero_doc}`;
       out.cod_operacao = '1.933 - Aquisição de serviço tributado pelo ISSQN';
       out.cnae = _xmlPrimeiroTexto(infNfse, ['CodigoCnae', 'CNAE', 'cnae', 'cCNAE', 'CodigoAtividade'], excl) || '';
@@ -21516,10 +21516,9 @@
       return;
     }
 
-    const parser = new DOMParser();
     const itens = [];
     for (const arq of data.arquivos) {
-      const item = _xmlExtrairItemLote(arq.xml, arq.filename, parser);
+      const item = _extrairDadosXMLParaLote(arq.xml, arq.filename);
       if (item) {
         item._sefazDocId = arq.id;
         itens.push(item);
