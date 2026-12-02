@@ -4101,7 +4101,11 @@
             <input type="checkbox" id="sefaz-chk-cte" checked> CT-e / DACTE (Transportadoras)
           </label>
         </div>
-        <div style="display: flex; align-items: center; gap: 8px;">
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+          <label style="font-size: 10.5px; font-weight: 700; color: #065f46;" title="Ignora notas emitidas antes desta data durante a busca na SEFAZ">
+            A partir da emissão:
+            <input type="date" id="sefaz-sync-data-min" style="padding: 3px 6px; border: 1px solid #6ee7b7; border-radius: 3px; font-size: 11px; background: #fff; margin-left: 3px;">
+          </label>
           <button type="button" id="btn-sefaz-sincronizar" class="tool-btn primary" onclick="sincronizarSefazAgora()" style="background: #047857; border-color: #065f46; color: #fff; font-weight: 800; padding: 5px 14px; font-size: 11.5px;">
             🔄 Buscar Notas na SEFAZ
           </button>
@@ -4120,8 +4124,27 @@
             <label style="font-size: 10.5px; color: #334155; cursor: pointer;">
               <input type="checkbox" id="sefaz-filtro-ocultar-importados" checked onchange="carregarDocumentosSefaz()"> Ocultar já lançadas
             </label>
+            <button type="button" class="tool-btn" onclick="ocultarSefazSelecionados()" style="font-size: 10.5px; color: #b45309; border-color: #fcd34d;" title="Remove notas selecionadas (ex: meses antigos ou já lançadas) desta fila">Ocultar Selecionadas</button>
             <button type="button" class="tool-btn" onclick="carregarDocumentosSefaz()" style="font-size: 10.5px;">Atualizar Lista</button>
           </div>
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 8px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; margin-bottom: 6px;">
+          <label style="font-size: 10.5px; font-weight: 700; color: #334155;">
+            Emissão de: <input type="date" id="sefaz-filtro-dt-ini" onchange="carregarDocumentosSefaz()" style="padding: 2px 5px; border: 1px solid #cbd5e1; border-radius: 3px; font-size: 10.5px;">
+          </label>
+          <label style="font-size: 10.5px; font-weight: 700; color: #334155;">
+            até: <input type="date" id="sefaz-filtro-dt-fim" onchange="carregarDocumentosSefaz()" style="padding: 2px 5px; border: 1px solid #cbd5e1; border-radius: 3px; font-size: 10.5px;">
+          </label>
+          <button type="button" class="tool-btn" onclick="aplicarPeriodoSefaz('MES')" style="padding: 2px 7px; font-size: 10px;">Mês Atual</button>
+          <button type="button" class="tool-btn" onclick="aplicarPeriodoSefaz('7D')" style="padding: 2px 7px; font-size: 10px;">7 dias</button>
+          <button type="button" class="tool-btn" onclick="aplicarPeriodoSefaz('30D')" style="padding: 2px 7px; font-size: 10px;">30 dias</button>
+          <button type="button" class="tool-btn" onclick="aplicarPeriodoSefaz('TUDO')" style="padding: 2px 7px; font-size: 10px;">Tudo</button>
+          <select id="sefaz-filtro-tipo" onchange="carregarDocumentosSefaz()" style="padding: 2px 6px; border: 1px solid #cbd5e1; border-radius: 3px; font-size: 10.5px;">
+            <option value="TODOS">Tipo: Todos</option>
+            <option value="NFE">Somente NF-e</option>
+            <option value="CTE">Somente CT-e</option>
+          </select>
+          <input type="text" id="sefaz-filtro-busca" placeholder="Emitente, CNPJ ou Nº..." oninput="carregarDocumentosSefaz()" style="flex: 1; min-width: 140px; padding: 3px 7px; border: 1px solid #cbd5e1; border-radius: 3px; font-size: 10.5px;">
         </div>
         <div style="max-height: 270px; overflow-y: auto; border: 1px solid #e2e8f0; border-radius: 4px;">
           <table class="alterdata-grid" style="width: 100%; font-size: 10.5px; margin: 0;">
@@ -20857,9 +20880,26 @@
   // ==================== INTEGRAÇÃO DIRETA SEFAZ A1 (NF-e & CT-e) ====================
   let _sefazDocsCache = [];
 
+  function _sefazDatasMesAtual() {
+    const hoje = new Date();
+    const y = hoje.getFullYear();
+    const m = hoje.getMonth();
+    const ini = new Date(y, m, 1).toISOString().slice(0, 10);
+    const fim = new Date(y, m + 1, 0).toISOString().slice(0, 10);
+    return { ini, fim, hojeStr: hoje.toISOString().slice(0, 10) };
+  }
+
   async function abrirModalSefazA1() {
     const modal = document.getElementById('modal-sefaz-a1');
     if (modal) modal.style.display = 'flex';
+    const { ini, fim } = _sefazDatasMesAtual();
+    const elSyncMin = document.getElementById('sefaz-sync-data-min');
+    const elIni = document.getElementById('sefaz-filtro-dt-ini');
+    const elFim = document.getElementById('sefaz-filtro-dt-fim');
+    if (elSyncMin && !elSyncMin.value) elSyncMin.value = ini;
+    if (elIni && !elIni.value) elIni.value = ini;
+    if (elFim && !elFim.value) elFim.value = fim;
+
     const res = document.getElementById('sefaz-sync-resumo');
     if (res) {
       res.style.display = 'none';
@@ -20867,6 +20907,30 @@
     }
     await carregarStatusSefazA1();
     await carregarDocumentosSefaz();
+  }
+
+  function aplicarPeriodoSefaz(modo) {
+    const elIni = document.getElementById('sefaz-filtro-dt-ini');
+    const elFim = document.getElementById('sefaz-filtro-dt-fim');
+    const { ini, fim, hojeStr } = _sefazDatasMesAtual();
+    if (modo === 'MES') {
+      if (elIni) elIni.value = ini;
+      if (elFim) elFim.value = fim;
+    } else if (modo === '7D') {
+      const d = new Date();
+      d.setDate(d.getDate() - 7);
+      if (elIni) elIni.value = d.toISOString().slice(0, 10);
+      if (elFim) elFim.value = hojeStr;
+    } else if (modo === '30D') {
+      const d = new Date();
+      d.setDate(d.getDate() - 30);
+      if (elIni) elIni.value = d.toISOString().slice(0, 10);
+      if (elFim) elFim.value = hojeStr;
+    } else {
+      if (elIni) elIni.value = '';
+      if (elFim) elFim.value = '';
+    }
+    carregarDocumentosSefaz();
   }
 
   function fecharModalSefazA1() {
@@ -20990,11 +21054,12 @@
       btn.disabled = true;
       btn.innerText = 'Consultando SEFAZ...';
     }
+    const dataMin = document.getElementById('sefaz-sync-data-min')?.value || '';
     try {
       const resp = await apiFetch(`${getApiV2Base()}/sefaz/sincronizar`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tipos, max_lotes: 3 })
+        body: JSON.stringify({ tipos, max_lotes: 5, data_emissao_min: dataMin || null })
       });
       const d = await resp.json().catch(() => ({}));
       if (!resp.ok) {
@@ -21009,10 +21074,13 @@
       const partes = Object.entries(d.resultados || {}).map(([t, info]) =>
         `${t}: [${info.cStat}] ${info.xMotivo} (${info.novos} novo(s), NSU ${info.ult_nsu})`
       );
+      const ignTxt = (d.ignorados_antigos || 0) > 0
+        ? ` • ${d.ignorados_antigos} antiga(s) filtrada(s) fora do período`
+        : '';
       if (resumo) {
         resumo.style.display = 'block';
         resumo.style.color = '#064e3b';
-        resumo.innerHTML = `<strong>Sincronização concluída (${d.novos || 0} novo(s), ${d.atualizados || 0} atualizado(s)):</strong> ${escapeHtml(partes.join(' • '))}`;
+        resumo.innerHTML = `<strong>Sincronização concluída (${d.novos || 0} novo(s), ${d.atualizados || 0} atualizado(s)${ignTxt}):</strong> ${escapeHtml(partes.join(' • '))}`;
       }
       await carregarStatusSefazA1();
       await carregarDocumentosSefaz();
@@ -21029,14 +21097,46 @@
   async function carregarDocumentosSefaz() {
     const tbody = document.getElementById('sefaz-docs-tbody');
     if (!tbody || !isBackendOnline) return;
+    const params = new URLSearchParams();
     const ocultarImp = document.getElementById('sefaz-filtro-ocultar-importados')?.checked ? 'true' : 'false';
+    params.set('apenas_nao_importados', ocultarImp);
+    const dtIni = document.getElementById('sefaz-filtro-dt-ini')?.value || '';
+    const dtFim = document.getElementById('sefaz-filtro-dt-fim')?.value || '';
+    const tipoF = document.getElementById('sefaz-filtro-tipo')?.value || 'TODOS';
+    const buscaF = document.getElementById('sefaz-filtro-busca')?.value.trim() || '';
+    if (dtIni) params.set('data_ini', dtIni);
+    if (dtFim) params.set('data_fim', dtFim);
+    if (tipoF && tipoF !== 'TODOS') params.set('tipo_doc', tipoF);
+    if (buscaF) params.set('busca', buscaF);
     try {
-      const resp = await apiFetch(`${getApiV2Base()}/sefaz/documentos?apenas_nao_importados=${ocultarImp}`, { cache: 'no-store' });
+      const resp = await apiFetch(`${getApiV2Base()}/sefaz/documentos?${params.toString()}`, { cache: 'no-store' });
       const d = await resp.json().catch(() => ({}));
       _sefazDocsCache = Array.isArray(d.documentos) ? d.documentos.map(it => ({ ...it, _sel: !it.importado_erp })) : [];
       renderizarTabelaSefazDocs();
     } catch (e) {
       console.warn('Erro ao listar docs SEFAZ:', e);
+    }
+  }
+
+  async function ocultarSefazSelecionados() {
+    const selecionados = _sefazDocsCache.filter(d => d._sel);
+    if (selecionados.length === 0) {
+      alert('Selecione ao menos 1 nota na tabela para ocultar da fila.');
+      return;
+    }
+    if (!confirm(`Ocultar ${selecionados.length} nota(s) selecionada(s) da fila pendente (sem lançar no Contas a Pagar)?`)) {
+      return;
+    }
+    const resp = await apiFetch(`${getApiV2Base()}/sefaz/documentos/marcar-importados`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: selecionados.map(d => d.id) })
+    });
+    if (resp.ok) {
+      await carregarDocumentosSefaz();
+      if (typeof mostrarToastSucesso === 'function') {
+        mostrarToastSucesso(`${selecionados.length} nota(s) removida(s) da fila pendente.`);
+      }
     }
   }
 

@@ -4,6 +4,7 @@ from typing import Any, List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, Field
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from ...core.auth_v2 import TenantContext, get_tenant_context, require_v2_roles
@@ -67,7 +68,8 @@ def _serializar_certificado(cert: CertificadoDigital) -> dict[str, Any]:
 
 class SefazSyncRequest(BaseModel):
     tipos: List[str] = Field(default_factory=lambda: ["NFE", "CTE"])
-    max_lotes: int = Field(default=3, ge=1, le=10)
+    max_lotes: int = Field(default=5, ge=1, le=20)
+    data_emissao_min: Optional[str] = None
 
 
 class SefazIdsRequest(BaseModel):
@@ -256,9 +258,13 @@ def sincronizar_sefaz_dfe(
     if not tipos_validos:
         tipos_validos = ["NFE", "CTE"]
 
+    raw_dt_min = (req.data_emissao_min or "").strip()[:10]
+    dt_min = raw_dt_min if re.match(r"^\d{4}-\d{2}-\d{2}$", raw_dt_min) else ""
+
     resultados: dict[str, Any] = {}
     total_novos = 0
     total_atualizados = 0
+    total_ignorados_antigos = 0
 
     for tipo in tipos_validos:
         is_cte = tipo == "CTE"
@@ -268,6 +274,7 @@ def sincronizar_sefaz_dfe(
 
         novos_tipo = 0
         atualizados_tipo = 0
+        ignorados_antigos_tipo = 0
         c_stat = ""
         x_motivo = ""
 
@@ -294,6 +301,11 @@ def sincronizar_sefaz_dfe(
                 max_nsu_atual = ret["maxNSU"]
 
             for doc_item in ret.get("docs", []):
+                dt_doc = (doc_item.get("data_emissao") or "").strip()[:10]
+                if dt_min and dt_doc and dt_doc < dt_min:
+                    ignorados_antigos_tipo += 1
+                    continue
+
                 existente = (
                     db.query(SefazDocumentoDFe)
                     .filter(
@@ -354,11 +366,13 @@ def sincronizar_sefaz_dfe(
 
         total_novos += novos_tipo
         total_atualizados += atualizados_tipo
+        total_ignorados_antigos += ignorados_antigos_tipo
         resultados[tipo] = {
             "cStat": c_stat,
             "xMotivo": x_motivo,
             "novos": novos_tipo,
             "atualizados": atualizados_tipo,
+            "ignorados_antigos": ignorados_antigos_tipo,
             "ult_nsu": nsu_atual,
             "max_nsu": max_nsu_atual,
         }
@@ -373,6 +387,8 @@ def sincronizar_sefaz_dfe(
         dados_depois={
             "novos": total_novos,
             "atualizados": total_atualizados,
+            "ignorados_antigos": total_ignorados_antigos,
+            "data_emissao_min": dt_min or None,
             "resultados": resultados,
         },
         ip=extrair_ip(request),
@@ -383,6 +399,7 @@ def sincronizar_sefaz_dfe(
         "success": True,
         "novos": total_novos,
         "atualizados": total_atualizados,
+        "ignorados_antigos": total_ignorados_antigos,
         "resultados": resultados,
     }
 
@@ -391,6 +408,9 @@ def sincronizar_sefaz_dfe(
 def listar_documentos_sefaz(
     tipo_doc: Optional[str] = Query(None),
     apenas_nao_importados: bool = Query(True),
+    data_ini: Optional[str] = Query(None),
+    data_fim: Optional[str] = Query(None),
+    busca: Optional[str] = Query(None),
     ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ):
@@ -400,7 +420,34 @@ def listar_documentos_sefaz(
     if apenas_nao_importados:
         q = q.filter(SefazDocumentoDFe.importado_erp.is_(False))
 
-    docs = q.order_by(SefazDocumentoDFe.nsu.desc(), SefazDocumentoDFe.criado_em.desc()).limit(300).all()
+    di = (data_ini or "").strip()[:10]
+    df = (data_fim or "").strip()[:10]
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", di):
+        q = q.filter(SefazDocumentoDFe.data_emissao.isnot(None), SefazDocumentoDFe.data_emissao != "", SefazDocumentoDFe.data_emissao >= di)
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", df):
+        q = q.filter(SefazDocumentoDFe.data_emissao.isnot(None), SefazDocumentoDFe.data_emissao != "", SefazDocumentoDFe.data_emissao <= df)
+
+    termo = (busca or "").strip()
+    if termo:
+        like_pat = f"%{termo}%"
+        q = q.filter(
+            or_(
+                SefazDocumentoDFe.nome_emitente.ilike(like_pat),
+                SefazDocumentoDFe.cnpj_emitente.ilike(like_pat),
+                SefazDocumentoDFe.numero_doc.ilike(like_pat),
+                SefazDocumentoDFe.chave_acesso.ilike(like_pat),
+            )
+        )
+
+    docs = (
+        q.order_by(
+            SefazDocumentoDFe.data_emissao.desc(),
+            SefazDocumentoDFe.nsu.desc(),
+            SefazDocumentoDFe.criado_em.desc(),
+        )
+        .limit(300)
+        .all()
+    )
     saida = []
     for d in docs:
         schema_low = (d.schema_dfe or "").lower()

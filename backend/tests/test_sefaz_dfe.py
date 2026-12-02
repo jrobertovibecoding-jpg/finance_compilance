@@ -243,3 +243,73 @@ def test_sefaz_sincronizar_nfe_cte_e_exportar_lote(client):
 
     r_pend = client.get("/api/v2/sefaz/documentos?apenas_nao_importados=true", headers=hdr_a)
     assert r_pend.json()["total"] == 0
+
+
+def test_sefaz_filtro_emissao_na_sincronizacao_e_listagem(client):
+    reg = _criar_tenant_sefaz(client, "Lalua Filtro Data", "11.222.333/0001-81", "filtro_dt@lalua.com.br")
+    hdr = {"Authorization": f"Bearer {reg['access_token']}"}
+
+    pfx_valido = _gerar_pfx_sintetico("LALUA COMERCIO DE MODAS LTDA", "10436619000105", "SenhaFiltro@2026", expirado=False)
+    r_up = client.post(
+        "/api/v2/sefaz/certificado",
+        headers=hdr,
+        files={"arquivo": ("lalua_2027.pfx", pfx_valido, "application/x-pkcs12")},
+        data={"senha": "SenhaFiltro@2026", "uf_autor": "BA", "ambiente": "PRODUCAO"},
+    )
+    assert r_up.status_code == 200
+
+    chave_antiga = "35261011222333000181550010001001001234567890"
+    xml_antiga = f"""<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
+      <NFe><infNFe Id="NFe{chave_antiga}" versao="4.00">
+        <ide><nNF>100100</nNF><dhEmi>2026-10-15T10:00:00-03:00</dhEmi></ide>
+        <emit><CNPJ>12345678000195</CNPJ><xNome>FORNECEDOR OUTUBRO LTDA</xNome></emit>
+        <total><ICMSTot><vNF>500.00</vNF></ICMSTot></total>
+      </infNFe></NFe>
+    </nfeProc>"""
+
+    chave_dez = "35261211222333000181550010002002001234567890"
+    xml_dez = f"""<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
+      <NFe><infNFe Id="NFe{chave_dez}" versao="4.00">
+        <ide><nNF>200200</nNF><dhEmi>2026-12-01T14:00:00-03:00</dhEmi></ide>
+        <emit><CNPJ>12345678000195</CNPJ><xNome>FIACAO ALPINA LTDA</xNome></emit>
+        <total><ICMSTot><vNF>1800.00</vNF></ICMSTot></total>
+      </infNFe></NFe>
+    </nfeProc>"""
+
+    soap_nfe = _soap_distdfe("138", "Documento localizado", "000000000000025", "000000000000025", [
+        ("000000000000024", "procNFe_v4.00.xsd", xml_antiga),
+        ("000000000000025", "procNFe_v4.00.xsd", xml_dez),
+    ])
+
+    def _fake_post(url, data=None, headers=None, cert=None, timeout=30, verify=True):
+        resp = MagicMock()
+        resp.raise_for_status.return_value = None
+        resp.text = soap_nfe
+        return resp
+
+    with patch("app.core.sefaz_dfe.requests.post", side_effect=_fake_post):
+        r_sync = client.post(
+            "/api/v2/sefaz/sincronizar",
+            headers=hdr,
+            json={"tipos": ["NFE"], "max_lotes": 1, "data_emissao_min": "2026-12-01"},
+        )
+        assert r_sync.status_code == 200, r_sync.text
+        d_sync = r_sync.json()
+        assert d_sync["novos"] == 1
+        assert d_sync["ignorados_antigos"] == 1
+        assert d_sync["resultados"]["NFE"]["ult_nsu"] == "000000000000025"
+
+    r_ok = client.get(
+        "/api/v2/sefaz/documentos?data_ini=2026-12-01&data_fim=2026-12-31&busca=ALPINA",
+        headers=hdr,
+    )
+    assert r_ok.status_code == 200
+    assert r_ok.json()["total"] == 1
+    assert r_ok.json()["documentos"][0]["numero_doc"] == "200200"
+
+    r_vazio = client.get(
+        "/api/v2/sefaz/documentos?data_ini=2026-11-01&data_fim=2026-11-30",
+        headers=hdr,
+    )
+    assert r_vazio.status_code == 200
+    assert r_vazio.json()["total"] == 0
