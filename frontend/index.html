@@ -1471,6 +1471,9 @@
             <button type="button" class="tool-btn primary" onclick="baixarTitulosSelecionados()" style="background: #16a34a; border-color: #15803d; color: #ffffff; font-weight: 700; padding: 4px 12px; font-size: 11px;">
               ✓ Baixar Selecionados
             </button>
+            <button type="button" id="btn-excluir-lote-selecionados" class="tool-btn" onclick="excluirTitulosSelecionados()" style="background: #dc2626; border-color: #b91c1c; color: #ffffff; font-weight: 700; padding: 4px 12px; font-size: 11px;">
+              🗑 Excluir Selecionados
+            </button>
             <button type="button" class="tool-btn" onclick="limparSelecaoTitulos()" style="padding: 4px 10px; font-size: 11px;">
               Desmarcar Seleção
             </button>
@@ -6286,9 +6289,13 @@
 
   function aplicarSugestaoRetencoesCNAE(cnaeObj) {
     if (!cnaeObj) return;
+    if (window._xmlRetencoesAtivasLock) return;
+    const tipoDocAtual = document.getElementById('tipo_documento')?.value || 'NFSE';
+    if (tipoDocAtual !== 'NFSE') return;
+    const isSimplesIva = (document.getElementById('regime_prestador_iva')?.value || 'NORMAL') === 'SIMPLES_MEI';
     const bruto = parseFloat(document.getElementById('valor_bruto')?.value) || 0;
     
-    if (cnaeObj.retFederal) {
+    if (cnaeObj.retFederal && !isSimplesIva) {
       alternarVisibilidadeRetencoes(true);
       const chkIrrf = document.getElementById('chk_irrf');
       const chkPis = document.getElementById('chk_pis');
@@ -7679,6 +7686,86 @@
     mostrarToastSucesso(`${baixadosOk} título(s) baixado(s) com sucesso!`);
   }
 
+  async function excluirTitulosSelecionados() {
+    const selecionados = (titulos || []).filter(t => window._titulosSelecionadosIds.has(String(t.id)));
+    if (selecionados.length === 0) {
+      alert('Selecione ao menos 1 título para excluir em lote.');
+      return;
+    }
+
+    const total = selecionados.reduce((acc, t) => acc + (Number(t.valor) || 0), 0);
+    const baixadosQtd = selecionados.filter(t => isTituloBaixadoOuConciliado(t)).length;
+    let msg = `Deseja EXCLUIR permanentemente ${selecionados.length} título(s) selecionado(s) no total de ${formatarMoeda(total)}?`;
+    if (baixadosQtd > 0) {
+      msg += `\n\nATENÇÃO: ${baixadosQtd} título(s) já estão BAIXADOS/CONCILIADOS.`;
+    }
+    msg += '\n\nEsta ação não pode ser desfeita.';
+    if (!confirm(msg)) return;
+
+    const btn = document.getElementById('btn-excluir-lote-selecionados');
+    const txtOriginal = btn ? btn.innerHTML : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.innerText = 'Excluindo...';
+    }
+
+    let excluidosOk = 0;
+    try {
+      if (isBackendOnline) {
+        const ids = selecionados.map(t => String(t.id));
+        const resp = await apiFetch(`${API_BASE}/titulos/excluir-lote`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids })
+        });
+        if (resp.ok) {
+          const data = await resp.json().catch(() => ({}));
+          excluidosOk = Number(data.excluidos ?? selecionados.length);
+        } else if (resp.status === 404 || resp.status === 405) {
+          for (const id of ids) {
+            try {
+              const rDel = await apiFetch(`${API_BASE}/titulos/${encodeURIComponent(id)}`, { method: 'DELETE' });
+              if (rDel.ok) excluidosOk++;
+            } catch (e) {
+              console.warn('Erro ao excluir título em lote:', id, e);
+            }
+          }
+        } else {
+          const err = await resp.json().catch(() => ({}));
+          alert(err.detail || `Erro ao excluir títulos em lote (${resp.status}).`);
+          return;
+        }
+      } else {
+        const idsSet = new Set(selecionados.map(t => String(t.id)));
+        titulos = (titulos || []).filter(t => !idsSet.has(String(t.id)));
+        excluidosOk = selecionados.length;
+      }
+
+      window._titulosSelecionadosIds.clear();
+      const chkMaster = document.getElementById('chk-master-titulos');
+      if (chkMaster) chkMaster.checked = false;
+
+      if (isBackendOnline) {
+        await carregarDadosIniciais();
+      } else {
+        renderizarGridTitulos();
+        atualizarTotaisGerais();
+        atualizarAgendaFinanceira();
+      }
+
+      atualizarBarraLoteSelecionados();
+      mostrarToastSucesso(`${excluidosOk} título(s) excluído(s) com sucesso!`);
+    } catch (e) {
+      console.error('Erro na exclusão em lote:', e);
+      alert('Falha de comunicação ao excluir os títulos selecionados.');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = txtOriginal;
+      }
+    }
+  }
+
   function repetirLancamentoTitulo(id) {
     const t = (titulos || []).find(x => String(x.id) === String(id));
     if (!t) return;
@@ -8425,10 +8512,12 @@
 
   window.xmlItensNFeAtual = [];
   window.xmlParcelasNFeAtual = [];
+  window._xmlRetencoesAtivasLock = false;
 
   function limparBannerXMLNF() {
     window.xmlItensNFeAtual = [];
     window.xmlParcelasNFeAtual = [];
+    window._xmlRetencoesAtivasLock = false;
     const badge = document.getElementById('badge-xml-importado');
     if (badge) {
       badge.style.display = 'none';
@@ -8629,6 +8718,120 @@
     };
   }
 
+  function _xmlExtrairRetencoesNFSe(doc, infNfse, valEl, vServ) {
+    const firstTxt = (tags) => (
+      _xmlPrimeiroTexto(valEl, tags)
+      || _xmlPrimeiroTexto(infNfse, tags)
+      || _xmlPrimeiroTexto(doc, tags)
+      || ''
+    ).trim();
+
+    const issRetidoRaw = firstTxt(['IssRetido']).toLowerCase();
+    const tpRetIssqn = firstTxt(['tpRetISSQN']);
+    const tpRetPisCofins = firstTxt(['tpRetPisCofins']);
+    const opSimpNac = firstTxt(['opSimpNac']);
+    const optSimplesAbrasf = firstTxt(['OptanteSimplesNacional']).toLowerCase();
+    const isSimplesOuMei = (
+      opSimpNac === '2'
+      || opSimpNac === '3'
+      || optSimplesAbrasf === '1'
+      || optSimplesAbrasf === 'true'
+    );
+
+    const vLiq = _xmlParseValor(firstTxt(['ValorLiquidoNfse', 'vLiq', 'ValorLiquido', 'ValorLiquidoNFe']));
+    const vTotalRetTxt = firstTxt(['vTotalRet', 'ValorRetencoes', 'TotalRetencoes']);
+    const vTotalRetXml = vTotalRetTxt !== '' ? _xmlParseValor(vTotalRetTxt) : null;
+    const vDescIncond = _xmlParseValor(
+      _xmlPrimeiroTexto(valEl, ['DescontoIncondicionado', 'vDescIncond'])
+      || _xmlPrimeiroTexto(infNfse, ['DescontoIncondicionado', 'vDescIncond'])
+    );
+    const vDescCond = _xmlParseValor(
+      _xmlPrimeiroTexto(valEl, ['DescontoCondicionado', 'vDescCond'])
+      || _xmlPrimeiroTexto(infNfse, ['DescontoCondicionado', 'vDescCond'])
+    );
+    const vDescTotal = vDescIncond + vDescCond;
+
+    const issExplicitoNao = (['2', '0', 'false', 'n', 'nao', 'não'].includes(issRetidoRaw) || tpRetIssqn === '1');
+    const issExplicitoSim = (['1', 'true', 's', 'sim'].includes(issRetidoRaw) || tpRetIssqn === '2' || tpRetIssqn === '3');
+
+    let vIssRet = 0;
+    if (!issExplicitoNao) {
+      vIssRet = _xmlParseValor(
+        _xmlPrimeiroTexto(valEl, ['ValorIssRetido', 'vISSQNRet'])
+        || _xmlPrimeiroTexto(infNfse, ['ValorIssRetido', 'vISSQNRet'])
+      );
+      if (!vIssRet && issExplicitoSim) {
+        vIssRet = _xmlParseValor(
+          _xmlPrimeiroTexto(valEl, ['ValorIss', 'vISSQN'])
+          || _xmlPrimeiroTexto(infNfse, ['ValorIss', 'vISSQN'])
+        );
+      }
+    }
+
+    let vIr = _xmlParseValor(
+      _xmlPrimeiroTexto(valEl, ['ValorIr', 'vRetIRRF', 'ValorIR'])
+      || _xmlPrimeiroTexto(infNfse, ['ValorIr', 'vRetIRRF', 'ValorIR'])
+    );
+    let vPis = _xmlParseValor(
+      _xmlPrimeiroTexto(valEl, ['ValorPis', 'vRetPIS', 'ValorPIS'])
+      || _xmlPrimeiroTexto(infNfse, ['ValorPis', 'vRetPIS', 'ValorPIS'])
+    );
+    let vCofins = _xmlParseValor(
+      _xmlPrimeiroTexto(valEl, ['ValorCofins', 'vRetCOFINS', 'ValorCOFINS'])
+      || _xmlPrimeiroTexto(infNfse, ['ValorCofins', 'vRetCOFINS', 'ValorCOFINS'])
+    );
+    let vCsll = _xmlParseValor(
+      _xmlPrimeiroTexto(valEl, ['ValorCsll', 'vRetCSLL', 'ValorCSLL'])
+      || _xmlPrimeiroTexto(infNfse, ['ValorCsll', 'vRetCSLL', 'ValorCSLL'])
+    );
+
+    if (tpRetPisCofins === '2' || tpRetPisCofins === '0') {
+      vPis = 0;
+      vCofins = 0;
+    }
+
+    if (vTotalRetXml !== null && vTotalRetXml <= 0.009) {
+      return { vIssRet: 0, vIr: 0, vPis: 0, vCofins: 0, vCsll: 0, opSimpNac, isSimplesOuMei };
+    }
+
+    let retReal = null;
+    if (vTotalRetXml !== null && vTotalRetXml > 0.009) {
+      retReal = vTotalRetXml;
+    } else if (vServ > 0 && vLiq > 0) {
+      retReal = Math.max(0, Number(((vServ - vDescTotal) - vLiq).toFixed(2)));
+    }
+
+    if (retReal !== null) {
+      if (retReal <= 0.01) {
+        return { vIssRet: 0, vIr: 0, vPis: 0, vCofins: 0, vCsll: 0, opSimpNac, isSimplesOuMei };
+      }
+      const somaCand = vIssRet + vIr + vPis + vCofins + vCsll;
+      if (somaCand > retReal + 0.05) {
+        const fedTotal = vIr + vPis + vCofins + vCsll;
+        const pccTotal = vPis + vCofins + vCsll;
+        if (Math.abs(vIssRet - retReal) <= 0.05) {
+          vIr = 0; vPis = 0; vCofins = 0; vCsll = 0;
+        } else if (Math.abs(fedTotal - retReal) <= 0.05) {
+          vIssRet = 0;
+        } else if (Math.abs(vIr - retReal) <= 0.05) {
+          vIssRet = 0; vPis = 0; vCofins = 0; vCsll = 0;
+        } else if (Math.abs(pccTotal - retReal) <= 0.05) {
+          vIssRet = 0; vIr = 0;
+        } else if (Math.abs((vIssRet + vIr) - retReal) <= 0.05) {
+          vPis = 0; vCofins = 0; vCsll = 0;
+        } else if (Math.abs((vIssRet + pccTotal) - retReal) <= 0.05) {
+          vIr = 0;
+        } else if (isSimplesOuMei) {
+          vIr = 0; vPis = 0; vCofins = 0; vCsll = 0;
+        }
+      }
+    } else if (isSimplesOuMei) {
+      vIr = 0; vPis = 0; vCofins = 0; vCsll = 0;
+    }
+
+    return { vIssRet, vIr, vPis, vCofins, vCsll, opSimpNac, isSimplesOuMei };
+  }
+
   let _xmlLoteItens = [];
 
   async function processarListaArquivosXML(fileList) {
@@ -8815,16 +9018,8 @@
       out.cnae = _xmlPrimeiroTexto(infNfse, ['CodigoCnae', 'CNAE', 'cnae', 'cCNAE', 'CodigoAtividade'], excl) || '';
       out.item_lc116 = _xmlPrimeiroTexto(infNfse, ['ItemListaServico', 'CodigoTributacaoMunicipio', 'cTribNac'], excl) || '';
 
-      const issRetAbrasf = _xmlPrimeiroTexto(valEl, ['IssRetido']);
-      const tpRetIssqn = _xmlPrimeiroTexto(valEl, ['tpRetISSQN']) || _xmlPrimeiroTexto(infNfse, ['tpRetISSQN']);
-      let vIss = _xmlParseValor(_xmlPrimeiroTexto(valEl, ['ValorIssRetido', 'vISSQNRet']));
-      if (!vIss && (issRetAbrasf === '1' || issRetAbrasf.toLowerCase() === 'true' || tpRetIssqn === '2' || tpRetIssqn === '3')) {
-        vIss = _xmlParseValor(_xmlPrimeiroTexto(valEl, ['ValorIss', 'vISSQN']));
-      }
-      const vIr = _xmlParseValor(_xmlPrimeiroTexto(valEl, ['ValorIr', 'vRetIRRF', 'ValorIR']));
-      const vPis = _xmlParseValor(_xmlPrimeiroTexto(valEl, ['ValorPis', 'vRetPIS', 'ValorPIS']));
-      const vCofins = _xmlParseValor(_xmlPrimeiroTexto(valEl, ['ValorCofins', 'vRetCOFINS', 'ValorCOFINS']));
-      const vCsll = _xmlParseValor(_xmlPrimeiroTexto(valEl, ['ValorCsll', 'vRetCSLL', 'ValorCSLL']));
+      const retXml = _xmlExtrairRetencoesNFSe(doc, infNfse, valEl, out.valor_bruto);
+      const { vIssRet: vIss, vIr, vPis, vCofins, vCsll } = retXml;
 
       const vencIssLote = _calcularVencimentoFiscal(out.data_emissao, 5);
       const vencFedLote = _calcularVencimentoFiscal(out.data_emissao, 20);
@@ -9170,6 +9365,7 @@
     let chaveOuCod = '';
     let infoExtra = '';
     let temRetencao = false;
+    window._xmlRetencoesAtivasLock = true;
 
     if (infCte) {
       // ── CT-e / DACTE (TRANSPORTE / FRETE - MODELO 57) ──
@@ -9365,17 +9561,10 @@
         _xmlPrimeiroTexto(valores, ['ValorServicos', 'vServ', 'vServPrest', 'ValorTotalServicos', 'vLiq', 'ValorLiquidoNfse', 'ValorLiquido', 'valor_total', 'valor'])
         || _xmlPrimeiroTexto(infNfse, ['ValorServicos', 'vServ', 'vServPrest', 'ValorTotalServicos', 'vLiq', 'ValorLiquidoNfse', 'ValorLiquido', 'valor_total'])
       );
-      const issRetidoAbrasf = _xmlPrimeiroTexto(valores, ['IssRetido']);
-      const tpRetIssqn = _xmlPrimeiroTexto(valores, ['tpRetISSQN']) || _xmlPrimeiroTexto(infNfse, ['tpRetISSQN']);
-      const opSimpNac = _xmlPrimeiroTexto(infNfse, ['opSimpNac']) || _xmlPrimeiroTexto(doc, ['opSimpNac']);
-      let vIssRet = _xmlParseValor(_xmlPrimeiroTexto(valores, ['ValorIssRetido', 'vISSQNRet']));
-      if (!vIssRet && (issRetidoAbrasf === '1' || issRetidoAbrasf.toLowerCase() === 'true' || tpRetIssqn === '2' || tpRetIssqn === '3')) {
-        vIssRet = _xmlParseValor(_xmlPrimeiroTexto(valores, ['ValorIss', 'vISSQN']));
-      }
-      const vIr = _xmlParseValor(_xmlPrimeiroTexto(valores, ['ValorIr', 'vRetIRRF', 'ValorIR']));
-      const vPis = _xmlParseValor(_xmlPrimeiroTexto(valores, ['ValorPis', 'vRetPIS', 'ValorPIS']));
-      const vCofins = _xmlParseValor(_xmlPrimeiroTexto(valores, ['ValorCofins', 'vRetCOFINS', 'ValorCOFINS']));
-      const vCsll = _xmlParseValor(_xmlPrimeiroTexto(valores, ['ValorCsll', 'vRetCSLL', 'ValorCSLL']));
+      const retXml = _xmlExtrairRetencoesNFSe(doc, infNfse, valores, vServ);
+      const { vIssRet, vIr, vPis, vCofins, vCsll, opSimpNac, isSimplesOuMei } = retXml;
+      const selRegimeIva = document.getElementById('regime_prestador_iva');
+      if (selRegimeIva) selRegimeIva.value = isSimplesOuMei ? 'SIMPLES_MEI' : 'NORMAL';
 
       const cnaeTags = ['CodigoCnae', 'CNAE', 'cnae', 'cCNAE', 'CodigoAtividade', 'codCNAE', 'codigo_cnae', 'Atividade'];
       const cnaeXml = _xmlPrimeiroTexto(infNfse, cnaeTags, excluirTomador)
@@ -9457,7 +9646,9 @@
         alternarVisibilidadeRetencoes(temRetencao);
       }
 
-      const labelSimples = opSimpNac === '2' ? ' (Prestador MEI — isento de retenções federais)' : (opSimpNac === '3' ? ' (Prestador Simples Nacional — isento de PCC/IRRF)' : '');
+      const labelSimples = opSimpNac === '2'
+        ? ' (Prestador MEI — isento de retenções federais)'
+        : (isSimplesOuMei ? ' (Prestador Simples Nacional — isento de PCC/IRRF)' : '');
       infoExtra = (temRetencao ? 'Retenções destacadas automaticamente do XML' : `Sem retenções no XML${labelSimples}`) + (vencXml ? '' : ' • Confira o vencimento');
     }
 
@@ -9476,17 +9667,15 @@
     }
     if (elItemLc && lcAntesForn) elItemLc.value = lcAntesForn;
     if (elCtn && ctnAntesForn) elCtn.value = ctnAntesForn;
-    if (resumoTipo === 'NFS-e Serviço') {
-      const mapChkIds = { ret_iss: 'chk_iss', ret_irrf: 'chk_irrf', ret_pis: 'chk_pis', ret_cofins: 'chk_cofins', ret_csll: 'chk_csll' };
-      retAntesForn.forEach(([id, v]) => {
-        const el = document.getElementById(id);
-        const chkEl = document.getElementById(mapChkIds[id]);
-        if (el) el.value = v;
-        if (chkEl) chkEl.checked = (parseFloat(v) || 0) > 0;
-      });
-      if (typeof alternarVisibilidadeRetencoes === 'function') {
-        alternarVisibilidadeRetencoes(temRetAntesForn);
-      }
+    const mapChkIds = { ret_iss: 'chk_iss', ret_irrf: 'chk_irrf', ret_pis: 'chk_pis', ret_cofins: 'chk_cofins', ret_csll: 'chk_csll' };
+    retAntesForn.forEach(([id, v]) => {
+      const el = document.getElementById(id);
+      const chkEl = document.getElementById(mapChkIds[id]);
+      if (el) el.value = v;
+      if (chkEl) chkEl.checked = (parseFloat(v) || 0) > 0;
+    });
+    if (typeof alternarVisibilidadeRetencoes === 'function') {
+      alternarVisibilidadeRetencoes(temRetAntesForn);
     }
     if (typeof sugerirVencimentosFiscais === 'function') sugerirVencimentosFiscais();
     if (typeof recalcularValores === 'function') recalcularValores();
@@ -10740,6 +10929,7 @@
   }
 
   function prepararProximoLancamentoRepetido(docAnterior = '', tipoDocAnterior = '') {
+    window._xmlRetencoesAtivasLock = false;
     const camposLimpar = ['numero_doc', 'valor_bruto', 'linha_digitavel', 'num_contrato_pedido', 'ret_iss', 'ret_irrf', 'ret_pis', 'ret_cofins', 'ret_csll'];
     camposLimpar.forEach(id => {
       const el = document.getElementById(id);
@@ -10899,6 +11089,7 @@
         window.xmlParcelasNFeAtual = [];
         window.rateioLancamentoAtual = [];
         window.dadosFaccaoAtual = null;
+        window._xmlRetencoesAtivasLock = false;
         atualizarBadgeParcelasBtn();
         atualizarBadgeRateioBtn();
         atualizarBadgeFaccaoBtn();
@@ -10957,6 +11148,7 @@
     });
     window.xmlItensNFeAtual = [];
     window.xmlParcelasNFeAtual = [];
+    window._xmlRetencoesAtivasLock = false;
 
     impostos.forEach(imp => {
       titulos.push({
@@ -11017,11 +11209,14 @@
   async function excluirTitulo(id) {
     if (!confirm('Deseja excluir este lançamento do Contas a Pagar?')) return;
 
+    window._titulosSelecionadosIds.delete(String(id));
+
     if (isBackendOnline) {
       try {
         const resp = await apiFetch(`${API_BASE}/titulos/${id}`, { method: 'DELETE' });
         if (resp.ok) {
           await carregarDadosIniciais();
+          atualizarBarraLoteSelecionados();
           return;
         }
       } catch (e) {
@@ -11029,10 +11224,11 @@
       }
     }
 
-    titulos = titulos.filter(t => t.id !== id);
+    titulos = titulos.filter(t => String(t.id) !== String(id));
     renderizarGridTitulos();
     atualizarTotaisGerais();
     atualizarAgendaFinanceira();
+    atualizarBarraLoteSelecionados();
   }
 
   let subabaStatusAtual = 'pendente'; // 'pendente', 'conciliado', 'todos'
