@@ -4560,6 +4560,21 @@
     return headers;
   }
 
+  function _tokenExpirandoEmBreve(token, margemSeg = 60) {
+    if (!token || typeof token !== 'string') return false;
+    try {
+      const partes = token.split('.');
+      if (partes.length < 2) return false;
+      const b64 = partes[1].replace(/-/g, '+').replace(/_/g, '/');
+      const pad = b64.length % 4 ? '='.repeat(4 - (b64.length % 4)) : '';
+      const payload = JSON.parse(atob(b64 + pad));
+      if (!payload || typeof payload.exp !== 'number') return false;
+      return payload.exp <= (Date.now() / 1000) + margemSeg;
+    } catch (_) {
+      return false;
+    }
+  }
+
   async function apiFetch(url, options = {}) {
     const method = String(options.method || 'GET').toUpperCase();
     const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
@@ -4568,6 +4583,11 @@
       Object.entries(options.headers).forEach(([k, v]) => {
         if (k.toLowerCase() !== 'content-type') baseHeaders[k] = v;
       });
+    }
+
+    const tokenAtual = obterToken();
+    if (tokenAtual && _tokenExpirandoEmBreve(tokenAtual, 60) && !options._retriedAfterRefresh) {
+      await renovarSessaoSilenciosa();
     }
 
     const isMutatingV2 =
@@ -21494,6 +21514,10 @@
     const btnParar = document.getElementById('btn-sefaz-parar');
     const resumo = document.getElementById('sefaz-sync-resumo');
     const dataMin = document.getElementById('sefaz-sync-data-min')?.value || '';
+    const filtroIniEl = document.getElementById('sefaz-filtro-dt-ini');
+    if (dataMin && filtroIniEl && (!filtroIniEl.value || filtroIniEl.value > dataMin)) {
+      filtroIniEl.value = dataMin;
+    }
 
     _sefazSyncCancelado = false;
     _sefazSyncRodando = true;
