@@ -36,6 +36,11 @@ CTE_DISTDFE_URLS = {
     "HOMOLOGACAO": "https://hom1.cte.fazenda.gov.br/CTeDistribuicaoDFe/CTeDistribuicaoDFe.asmx",
 }
 
+NFSE_ADN_URLS = {
+    "PRODUCAO": "https://adn.nfse.gov.br/contribuintes/DFe",
+    "HOMOLOGACAO": "https://adn.producaorestrita.nfse.gov.br/contribuintes/DFe",
+}
+
 
 def _get_fernet() -> Fernet:
     seed = (
@@ -408,4 +413,191 @@ def consultar_distdfe_cte(
         uf_autor=uf_autor,
         ult_nsu=ult_nsu,
         ambiente=ambiente,
+    )
+
+
+def _find_subtree(root: ET.Element, tag_names: list[str]) -> Optional[ET.Element]:
+    for t in tag_names:
+        alvo = t.lower()
+        for el in root.iter():
+            if _local_name(el.tag).lower() == alvo:
+                return el
+    return None
+
+
+def _decode_arquivo_xml(raw_b64: str) -> str:
+    txt = (raw_b64 or "").strip()
+    if not txt:
+        return ""
+    if txt.lstrip().startswith("<"):
+        return txt
+    raw_bytes = base64.b64decode(txt)
+    try:
+        return gzip.decompress(raw_bytes).decode("utf-8", errors="replace")
+    except OSError:
+        return raw_bytes.decode("utf-8", errors="replace")
+
+
+def extrair_resumo_xml_nfse_nacional(
+    xml_str: str,
+    chave_acesso: str = "",
+    nsu: str = "0",
+    cnpj_proprio: str = "",
+) -> Optional[dict[str, Any]]:
+    try:
+        root = ET.fromstring(xml_str)
+    except ET.ParseError:
+        return None
+
+    prest_el = _find_subtree(root, ["emit", "prest", "PrestadorServico", "Prestador"])
+    alvo_prest = prest_el if prest_el is not None else root
+    cnpj_emit = re.sub(r"\D", "", _find_first_text(alvo_prest, ["CNPJ", "Cnpj", "CPF", "Cpf"]))[:20]
+    nome_emit = _find_first_text(
+        alvo_prest,
+        ["xNome", "RazaoSocial", "RazaoSocialPrestador", "xFant", "NomeFantasia"],
+    )[:200]
+
+    cnpj_self = re.sub(r"\D", "", cnpj_proprio or "")
+    if cnpj_self and cnpj_emit == cnpj_self:
+        # Nota emitida PELA própria empresa (faturamento), não é conta a pagar
+        return None
+
+    chave = re.sub(r"^NFS", "", (chave_acesso or "").strip(), flags=re.IGNORECASE)[:64]
+    if not chave:
+        inf_el = _find_subtree(root, ["infNFSe", "InfNfse"])
+        if inf_el is not None and inf_el.attrib.get("Id"):
+            chave = re.sub(r"^NFS", "", inf_el.attrib.get("Id", ""), flags=re.IGNORECASE).strip()[:64]
+    if not chave:
+        return None
+
+    numero_doc = _find_first_text(root, ["nNFSe", "NumeroNfse", "Numero", "nDF"])[:30]
+    dh_emi = _find_first_text(root, ["dhEmi", "dCompet", "dhProc", "DataEmissao"])
+    data_emissao = dh_emi[:10] if len(dh_emi) >= 10 else ""
+
+    v_liq = _parse_dec(_find_first_text(root, ["vLiq", "ValorLiquidoNfse", "ValorLiquido"]))
+    v_serv = _parse_dec(_find_first_text(root, ["vServ", "ValorServicos", "vServPrest"]))
+    valor_total = v_liq if v_liq > Decimal("0.00") else v_serv
+
+    return {
+        "tipo_doc": "NFSE",
+        "schema_dfe": "NFSe_Nacional",
+        "nsu": str(nsu or "0").zfill(15)[-15:],
+        "chave_acesso": chave,
+        "numero_doc": numero_doc,
+        "cnpj_emitente": cnpj_emit,
+        "nome_emitente": nome_emit,
+        "data_emissao": data_emissao,
+        "valor_total": valor_total,
+        "xml_completo": xml_str,
+        "xml_completo_disponivel": True,
+    }
+
+
+def parse_ret_adn_nfse(
+    payload: dict[str, Any],
+    cnpj_proprio: str = "",
+    ult_nsu_anterior: str = "0",
+) -> dict[str, Any]:
+    data = payload or {}
+    status_proc = str(
+        data.get("StatusProcessamento") or data.get("statusProcessamento") or ""
+    ).strip()
+    lote = data.get("LoteDFe")
+    if lote is None:
+        lote = data.get("loteDFe") or []
+    if not isinstance(lote, list):
+        lote = []
+
+    try:
+        max_nsu_int = int(re.sub(r"\D", "", str(ult_nsu_anterior or "0")) or "0")
+    except ValueError:
+        max_nsu_int = 0
+
+    docs: list[dict[str, Any]] = []
+    for item in lote:
+        if not isinstance(item, dict):
+            continue
+        nsu_raw = item.get("NSU") if item.get("NSU") is not None else item.get("nsu")
+        try:
+            nsu_int = int(re.sub(r"\D", "", str(nsu_raw or "0")) or "0")
+            if nsu_int > max_nsu_int:
+                max_nsu_int = nsu_int
+        except ValueError:
+            nsu_int = 0
+
+        tipo_reg = str(item.get("TipoDocumento") or item.get("tipoDocumento") or "NFSE").strip().upper()
+        if "EVENTO" in tipo_reg:
+            continue
+
+        arq_b64 = item.get("ArquivoXml") or item.get("arquivoXml") or ""
+        if not arq_b64:
+            continue
+        try:
+            xml_str = _decode_arquivo_xml(arq_b64)
+        except Exception:
+            continue
+        if not xml_str:
+            continue
+
+        chave = str(item.get("ChaveAcesso") or item.get("chaveAcesso") or "").strip()
+        resumo = extrair_resumo_xml_nfse_nacional(
+            xml_str=xml_str,
+            chave_acesso=chave,
+            nsu=str(nsu_int or nsu_raw or "0"),
+            cnpj_proprio=cnpj_proprio,
+        )
+        if resumo:
+            docs.append(resumo)
+
+    tem_lote = len(lote) > 0
+    return {
+        "cStat": "138" if tem_lote else "137",
+        "xMotivo": status_proc or ("Documentos localizados no ADN" if tem_lote else "Nenhum documento localizado no ADN"),
+        "ultNSU": str(max_nsu_int),
+        "maxNSU": str(max_nsu_int),
+        "total_lote": len(lote),
+        "docs": docs,
+    }
+
+
+def consultar_distdfe_nfse_nacional(
+    pfx_bytes: bytes,
+    senha: str,
+    cnpj: str,
+    ult_nsu: str = "0",
+    ambiente: str = "PRODUCAO",
+) -> dict[str, Any]:
+    cnpj_num = re.sub(r"\D", "", cnpj).zfill(14)[:14]
+    nsu_digits = re.sub(r"\D", "", str(ult_nsu or "0")) or "0"
+    nsu_int = int(nsu_digits)
+    amb_norm = (ambiente or "PRODUCAO").strip().upper()
+    base_url = NFSE_ADN_URLS["HOMOLOGACAO"] if amb_norm == "HOMOLOGACAO" else NFSE_ADN_URLS["PRODUCAO"]
+    url = f"{base_url}/{nsu_int}"
+    verify_ssl = os.getenv("SEFAZ_VERIFY_SSL", "true").strip().lower() not in ("0", "false", "no")
+
+    with _pem_temp_files(pfx_bytes, senha) as (cert_path, key_path):
+        resp = requests.get(
+            url,
+            params={"cnpjConsulta": cnpj_num, "lote": "true"},
+            headers={"Accept": "application/json"},
+            cert=(cert_path, key_path),
+            timeout=30,
+            verify=verify_ssl,
+        )
+
+    if resp.status_code == 404:
+        return {
+            "cStat": "137",
+            "xMotivo": "Nenhum documento localizado no ADN",
+            "ultNSU": str(nsu_int),
+            "maxNSU": str(nsu_int),
+            "total_lote": 0,
+            "docs": [],
+        }
+
+    resp.raise_for_status()
+    return parse_ret_adn_nfse(
+        resp.json(),
+        cnpj_proprio=cnpj_num,
+        ult_nsu_anterior=str(nsu_int),
     )

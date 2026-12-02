@@ -12,6 +12,7 @@ from ...core.sefaz_dfe import (
     UF_TO_CUF,
     consultar_distdfe_cte,
     consultar_distdfe_nfe,
+    consultar_distdfe_nfse_nacional,
     criptografar_bytes,
     criptografar_texto,
     descriptografar_bytes,
@@ -59,15 +60,19 @@ def _serializar_certificado(cert: CertificadoDigital) -> dict[str, Any]:
         "max_nsu_nfe": cert.max_nsu_nfe,
         "ult_nsu_cte": cert.ult_nsu_cte,
         "max_nsu_cte": cert.max_nsu_cte,
+        "ult_nsu_nfse": cert.ult_nsu_nfse,
+        "max_nsu_nfse": cert.max_nsu_nfse,
         "ultima_sync_nfe": cert.ultima_sync_nfe.isoformat() if cert.ultima_sync_nfe else None,
         "ultima_sync_cte": cert.ultima_sync_cte.isoformat() if cert.ultima_sync_cte else None,
+        "ultima_sync_nfse": cert.ultima_sync_nfse.isoformat() if cert.ultima_sync_nfse else None,
         "ultimo_status_nfe": cert.ultimo_status_nfe or "",
         "ultimo_status_cte": cert.ultimo_status_cte or "",
+        "ultimo_status_nfse": cert.ultimo_status_nfse or "",
     }
 
 
 class SefazSyncRequest(BaseModel):
-    tipos: List[str] = Field(default_factory=lambda: ["NFE", "CTE"])
+    tipos: List[str] = Field(default_factory=lambda: ["NFE", "CTE", "NFSE"])
     max_lotes: int = Field(default=5, ge=1, le=20)
     data_emissao_min: Optional[str] = None
 
@@ -254,9 +259,9 @@ def sincronizar_sefaz_dfe(
             detail="Não foi possível descriptografar o certificado armazenado. Reenvie o arquivo .pfx.",
         ) from exc
 
-    tipos_validos = [t.strip().upper() for t in (req.tipos or ["NFE", "CTE"]) if t.strip().upper() in ("NFE", "CTE")]
+    tipos_validos = [t.strip().upper() for t in (req.tipos or ["NFE", "CTE", "NFSE"]) if t.strip().upper() in ("NFE", "CTE", "NFSE")]
     if not tipos_validos:
-        tipos_validos = ["NFE", "CTE"]
+        tipos_validos = ["NFE", "CTE", "NFSE"]
 
     raw_dt_min = (req.data_emissao_min or "").strip()[:10]
     dt_min = raw_dt_min if re.match(r"^\d{4}-\d{2}-\d{2}$", raw_dt_min) else ""
@@ -267,10 +272,15 @@ def sincronizar_sefaz_dfe(
     total_ignorados_antigos = 0
 
     for tipo in tipos_validos:
-        is_cte = tipo == "CTE"
-        nsu_atual = cert.ult_nsu_cte if is_cte else cert.ult_nsu_nfe
-        max_nsu_atual = cert.max_nsu_cte if is_cte else cert.max_nsu_nfe
-        fn_consulta = consultar_distdfe_cte if is_cte else consultar_distdfe_nfe
+        if tipo == "CTE":
+            nsu_atual = cert.ult_nsu_cte
+            max_nsu_atual = cert.max_nsu_cte
+        elif tipo == "NFSE":
+            nsu_atual = cert.ult_nsu_nfse
+            max_nsu_atual = cert.max_nsu_nfse
+        else:
+            nsu_atual = cert.ult_nsu_nfe
+            max_nsu_atual = cert.max_nsu_nfe
 
         novos_tipo = 0
         atualizados_tipo = 0
@@ -279,15 +289,34 @@ def sincronizar_sefaz_dfe(
         x_motivo = ""
 
         for _ in range(req.max_lotes):
+            nsu_anterior = nsu_atual
             try:
-                ret = fn_consulta(
-                    pfx_bytes=pfx_bytes,
-                    senha=senha,
-                    cnpj=cert.cnpj,
-                    uf_autor=cert.uf_autor,
-                    ult_nsu=nsu_atual,
-                    ambiente=cert.ambiente,
-                )
+                if tipo == "NFSE":
+                    ret = consultar_distdfe_nfse_nacional(
+                        pfx_bytes=pfx_bytes,
+                        senha=senha,
+                        cnpj=cert.cnpj,
+                        ult_nsu=nsu_atual,
+                        ambiente=cert.ambiente,
+                    )
+                elif tipo == "CTE":
+                    ret = consultar_distdfe_cte(
+                        pfx_bytes=pfx_bytes,
+                        senha=senha,
+                        cnpj=cert.cnpj,
+                        uf_autor=cert.uf_autor,
+                        ult_nsu=nsu_atual,
+                        ambiente=cert.ambiente,
+                    )
+                else:
+                    ret = consultar_distdfe_nfe(
+                        pfx_bytes=pfx_bytes,
+                        senha=senha,
+                        cnpj=cert.cnpj,
+                        uf_autor=cert.uf_autor,
+                        ult_nsu=nsu_atual,
+                        ambiente=cert.ambiente,
+                    )
             except Exception as exc:
                 c_stat = "ERR"
                 x_motivo = f"Falha na comunicação SEFAZ ({tipo}): {str(exc)[:180]}"
@@ -348,16 +377,25 @@ def sincronizar_sefaz_dfe(
                     novos_tipo += 1
 
             # 138 = Documento localizado; 137 = Nenhum documento localizado; 656 = Consumo Indevido
-            if c_stat != "138" or (max_nsu_atual and nsu_atual >= max_nsu_atual):
-                break
+            if tipo == "NFSE":
+                if c_stat != "138" or ret.get("total_lote", 0) < 50 or nsu_atual == nsu_anterior:
+                    break
+            else:
+                if c_stat != "138" or (max_nsu_atual and nsu_atual >= max_nsu_atual) or nsu_atual == nsu_anterior:
+                    break
 
         agora_sync = datetime.now(timezone.utc)
         status_str = f"[{c_stat}] {x_motivo}"[:240]
-        if is_cte:
+        if tipo == "CTE":
             cert.ult_nsu_cte = nsu_atual or cert.ult_nsu_cte
             cert.max_nsu_cte = max_nsu_atual or cert.max_nsu_cte
             cert.ultima_sync_cte = agora_sync
             cert.ultimo_status_cte = status_str
+        elif tipo == "NFSE":
+            cert.ult_nsu_nfse = nsu_atual or cert.ult_nsu_nfse
+            cert.max_nsu_nfse = max_nsu_atual or cert.max_nsu_nfse
+            cert.ultima_sync_nfse = agora_sync
+            cert.ultimo_status_nfse = status_str
         else:
             cert.ult_nsu_nfe = nsu_atual or cert.ult_nsu_nfe
             cert.max_nsu_nfe = max_nsu_atual or cert.max_nsu_nfe
@@ -415,7 +453,7 @@ def listar_documentos_sefaz(
     db: Session = Depends(get_db),
 ):
     q = db.query(SefazDocumentoDFe).filter(SefazDocumentoDFe.tenant_id == ctx.tenant_id)
-    if tipo_doc and tipo_doc.strip().upper() in ("NFE", "CTE"):
+    if tipo_doc and tipo_doc.strip().upper() in ("NFE", "CTE", "NFSE"):
         q = q.filter(SefazDocumentoDFe.tipo_doc == tipo_doc.strip().upper())
     if apenas_nao_importados:
         q = q.filter(SefazDocumentoDFe.importado_erp.is_(False))
@@ -455,8 +493,11 @@ def listar_documentos_sefaz(
         completo = (
             "procnfe" in schema_low
             or "proccte" in schema_low
+            or "nfse" in schema_low
             or "<infnfe" in xml_low
             or "<infcte" in xml_low
+            or "<infnfse" in xml_low
+            or "<nfse" in xml_low
         )
         saida.append({
             "id": d.id,

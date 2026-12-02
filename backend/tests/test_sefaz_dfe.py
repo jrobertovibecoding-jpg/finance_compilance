@@ -313,3 +313,97 @@ def test_sefaz_filtro_emissao_na_sincronizacao_e_listagem(client):
     )
     assert r_vazio.status_code == 200
     assert r_vazio.json()["total"] == 0
+
+
+def test_sefaz_sincronizar_nfse_nacional_adn_e_ignorar_proprias(client):
+    reg = _criar_tenant_sefaz(client, "Lalua NFSe ADN", "11.222.333/0001-81", "nfse_adn@lalua.com.br")
+    hdr = {"Authorization": f"Bearer {reg['access_token']}"}
+
+    pfx_valido = _gerar_pfx_sintetico("LALUA COMERCIO DE MODAS LTDA", "10436619000105", "SenhaNFSe@2026", expirado=False)
+    r_up = client.post(
+        "/api/v2/sefaz/certificado",
+        headers=hdr,
+        files={"arquivo": ("lalua_2027.pfx", pfx_valido, "application/x-pkcs12")},
+        data={"senha": "SenhaNFSe@2026", "uf_autor": "BA", "ambiente": "PRODUCAO"},
+    )
+    assert r_up.status_code == 200
+
+    chave_tomada = "29274082299887766000111000000000000123261201234567"  # 50 dígitos
+    assert len(chave_tomada) == 50
+    xml_nfse_tomada = f"""<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse">
+      <infNFSe Id="NFS{chave_tomada}">
+        <nNFSe>452</nNFSe>
+        <dhProc>2026-12-01T15:30:00-03:00</dhProc>
+        <emit><CNPJ>99887766000111</CNPJ><xNome>AGENCIA CRIATIVA DIGITAL LTDA</xNome></emit>
+        <valores><vLiq>850.00</vLiq></valores>
+        <DPS><infDPS><dhEmi>2026-12-01</dhEmi><toma><CNPJ>10436619000105</CNPJ></toma></infDPS></DPS>
+      </infNFSe>
+    </NFSe>"""
+
+    chave_propria = "29274082210436619000105000000000000999261201999999"
+    xml_nfse_propria = f"""<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse">
+      <infNFSe Id="NFS{chave_propria}">
+        <nNFSe>999</nNFSe>
+        <dhProc>2026-12-01T16:00:00-03:00</dhProc>
+        <emit><CNPJ>10436619000105</CNPJ><xNome>LALUA COMERCIO DE MODAS LTDA</xNome></emit>
+        <valores><vLiq>1200.00</vLiq></valores>
+      </infNFSe>
+    </NFSe>"""
+
+    adn_json = {
+        "StatusProcessamento": "DOCUMENTOS_LOCALIZADOS",
+        "LoteDFe": [
+            {
+                "NSU": 101,
+                "ChaveAcesso": chave_tomada,
+                "TipoDocumento": "NFSE",
+                "ArquivoXml": _gz_b64(xml_nfse_tomada),
+            },
+            {
+                "NSU": 102,
+                "ChaveAcesso": chave_propria,
+                "TipoDocumento": "NFSE",
+                "ArquivoXml": _gz_b64(xml_nfse_propria),
+            },
+            {
+                "NSU": 103,
+                "ChaveAcesso": chave_tomada,
+                "TipoDocumento": "EVENTO",
+                "ArquivoXml": _gz_b64("<evento/>"),
+            },
+        ],
+    }
+
+    def _fake_adn_get(url, params=None, headers=None, cert=None, timeout=30, verify=True):
+        assert "adn.nfse.gov.br/contribuintes/DFe/0" in url
+        assert params.get("cnpjConsulta") == "10436619000105"
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.raise_for_status.return_value = None
+        resp.json.return_value = adn_json
+        return resp
+
+    with patch("app.core.sefaz_dfe.requests.get", side_effect=_fake_adn_get):
+        r_sync = client.post(
+            "/api/v2/sefaz/sincronizar",
+            headers=hdr,
+            json={"tipos": ["NFSE"], "max_lotes": 2, "data_emissao_min": "2026-12-01"},
+        )
+        assert r_sync.status_code == 200, r_sync.text
+        d_sync = r_sync.json()
+        assert d_sync["novos"] == 1
+        assert d_sync["resultados"]["NFSE"]["ult_nsu"] == "103"
+
+    r_docs = client.get("/api/v2/sefaz/documentos?tipo_doc=NFSE", headers=hdr)
+    assert r_docs.status_code == 200
+    assert r_docs.json()["total"] == 1
+    doc = r_docs.json()["documentos"][0]
+    assert len(doc["chave_acesso"]) == 50
+    assert doc["numero_doc"] == "452"
+    assert doc["nome_emitente"] == "AGENCIA CRIATIVA DIGITAL LTDA"
+    assert doc["valor_total"] == 850.0
+    assert doc["xml_completo_disponivel"] is True
+
+    r_exp = client.post("/api/v2/sefaz/documentos/exportar-lote", headers=hdr, json={"ids": [doc["id"]]})
+    assert r_exp.status_code == 200
+    assert "AGENCIA CRIATIVA DIGITAL LTDA" in r_exp.json()["arquivos"][0]["xml"]

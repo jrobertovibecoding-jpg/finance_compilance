@@ -4100,6 +4100,9 @@
           <label style="font-size: 11px; font-weight: 700; color: #0f172a; cursor: pointer;">
             <input type="checkbox" id="sefaz-chk-cte" checked> CT-e / DACTE (Transportadoras)
           </label>
+          <label style="font-size: 11px; font-weight: 700; color: #0f172a; cursor: pointer;">
+            <input type="checkbox" id="sefaz-chk-nfse" checked> NFS-e Nacional (Serviços Gov.br)
+          </label>
         </div>
         <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
           <label style="font-size: 10.5px; font-weight: 700; color: #065f46;" title="Ignora notas emitidas antes desta data durante a busca na SEFAZ">
@@ -4143,6 +4146,7 @@
             <option value="TODOS">Tipo: Todos</option>
             <option value="NFE">Somente NF-e</option>
             <option value="CTE">Somente CT-e</option>
+            <option value="NFSE">Somente NFS-e (Serviços)</option>
           </select>
           <input type="text" id="sefaz-filtro-busca" placeholder="Emitente, CNPJ ou Nº..." oninput="carregarDocumentosSefaz()" style="flex: 1; min-width: 140px; padding: 3px 7px; border: 1px solid #cbd5e1; border-radius: 3px; font-size: 10.5px;">
         </div>
@@ -20966,13 +20970,15 @@
         : `<span style="background:#dcfce7;color:#166534;padding:1px 6px;border-radius:3px;font-weight:800;">VÁLIDO ATÉ ${escapeHtml(dtVal)} (${d.dias_restantes}d)</span>`;
       const syncNfe = d.ultima_sync_nfe ? new Date(d.ultima_sync_nfe).toLocaleString('pt-BR') : 'Nunca';
       const syncCte = d.ultima_sync_cte ? new Date(d.ultima_sync_cte).toLocaleString('pt-BR') : 'Nunca';
+      const syncNfse = d.ultima_sync_nfse ? new Date(d.ultima_sync_nfse).toLocaleString('pt-BR') : 'Nunca';
       box.innerHTML = `
         <div><strong>Empresa:</strong> ${escapeHtml(d.razao_social)}</div>
         <div><strong>CNPJ:</strong> ${escapeHtml(_xmlFormatarCNPJCPF(d.cnpj))} • <strong>UF:</strong> ${escapeHtml(d.uf_autor)} (${escapeHtml(d.ambiente)})</div>
         <div style="margin:3px 0;"><strong>Situação:</strong> ${badgeVal}</div>
         <div style="font-size:10px;color:#475569;">
           <strong>NF-e NSU:</strong> ${escapeHtml(d.ult_nsu_nfe)} • Última sync: ${escapeHtml(syncNfe)}<br>
-          <strong>CT-e NSU:</strong> ${escapeHtml(d.ult_nsu_cte)} • Última sync: ${escapeHtml(syncCte)}
+          <strong>CT-e NSU:</strong> ${escapeHtml(d.ult_nsu_cte)} • Última sync: ${escapeHtml(syncCte)}<br>
+          <strong>NFS-e Nacional NSU:</strong> ${escapeHtml(d.ult_nsu_nfse || '0')} • Última sync: ${escapeHtml(syncNfse)}
         </div>
       `;
     } catch (e) {
@@ -21043,8 +21049,9 @@
     const tipos = [];
     if (document.getElementById('sefaz-chk-nfe')?.checked) tipos.push('NFE');
     if (document.getElementById('sefaz-chk-cte')?.checked) tipos.push('CTE');
+    if (document.getElementById('sefaz-chk-nfse')?.checked) tipos.push('NFSE');
     if (tipos.length === 0) {
-      alert('Marque ao menos NF-e ou CT-e para buscar.');
+      alert('Marque ao menos NF-e, CT-e ou NFS-e para buscar.');
       return;
     }
 
@@ -21154,7 +21161,9 @@
     tbody.innerHTML = _sefazDocsCache.map((d, idx) => {
       const badgeTipo = d.tipo_doc === 'CTE'
         ? '<span style="background:#ede9fe;color:#5b21b6;padding:1px 6px;border-radius:3px;font-weight:700;font-size:10px;">CT-e</span>'
-        : '<span style="background:#dbeafe;color:#1e40af;padding:1px 6px;border-radius:3px;font-weight:700;font-size:10px;">NF-e</span>';
+        : (d.tipo_doc === 'NFSE'
+          ? '<span style="background:#d1fae5;color:#065f46;padding:1px 6px;border-radius:3px;font-weight:700;font-size:10px;">NFS-e</span>'
+          : '<span style="background:#dbeafe;color:#1e40af;padding:1px 6px;border-radius:3px;font-weight:700;font-size:10px;">NF-e</span>');
       const badgeXml = d.xml_completo_disponivel
         ? '<span style="background:#dcfce7;color:#166534;padding:1px 6px;border-radius:3px;font-weight:700;font-size:9.5px;">XML Completo</span>'
         : '<span style="background:#fef3c7;color:#92400e;padding:1px 6px;border-radius:3px;font-weight:700;font-size:9.5px;">Resumo (resNFe)</span>';
