@@ -18,6 +18,13 @@ backend/.env
 !.env.example
 !backend/.env.example
 
+# Certificados Digitais A1 (NUNCA versionar no Git)
+certificados/
+*.pfx
+*.p12
+*.pem
+*.key
+
 # Bancos de dados locais & caches de teste (NUNCA versionar dados reais/PII)
 *.db
 *.db-journal
