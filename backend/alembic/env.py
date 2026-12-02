@@ -1,9 +1,12 @@
+import logging
 import sys
+import time
 from logging.config import fileConfig
 from pathlib import Path
 
 from alembic import context
 from sqlalchemy import engine_from_config, pool
+from sqlalchemy.exc import OperationalError
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
@@ -50,15 +53,30 @@ def run_migrations_online() -> None:
         poolclass=pool.NullPool,
     )
 
-    with connectable.connect() as connection:
-        context.configure(
-            connection=connection,
-            target_metadata=target_metadata,
-            render_as_batch=url.startswith("sqlite"),
-        )
+    logger = logging.getLogger("alembic.env")
+    for attempt in range(1, 6):
+        try:
+            with connectable.connect() as connection:
+                context.configure(
+                    connection=connection,
+                    target_metadata=target_metadata,
+                    render_as_batch=url.startswith("sqlite"),
+                )
 
-        with context.begin_transaction():
-            context.run_migrations()
+                with context.begin_transaction():
+                    context.run_migrations()
+            break
+        except OperationalError as exc:
+            if attempt >= 5:
+                raise
+            wait_s = 3 * attempt
+            logger.warning(
+                "Alembic falhou ao conectar ao banco (tentativa %s/5): %s — aguardando %ss...",
+                attempt,
+                exc,
+                wait_s,
+            )
+            time.sleep(wait_s)
 
 
 if context.is_offline_mode():

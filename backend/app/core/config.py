@@ -58,10 +58,10 @@ if COOKIE_SAMESITE == "none" and not COOKIE_SECURE:
     COOKIE_SAMESITE = "lax"
 
 # Pool de Conexões SQLAlchemy (PostgreSQL)
-DB_POOL_SIZE = int(os.getenv("DB_POOL_SIZE", "10"))
-DB_MAX_OVERFLOW = int(os.getenv("DB_MAX_OVERFLOW", "20"))
+DB_POOL_SIZE = int(os.getenv("DB_POOL_SIZE", "2"))
+DB_MAX_OVERFLOW = int(os.getenv("DB_MAX_OVERFLOW", "3"))
 DB_POOL_TIMEOUT = int(os.getenv("DB_POOL_TIMEOUT", "30"))
-DB_POOL_RECYCLE = int(os.getenv("DB_POOL_RECYCLE", "1800"))
+DB_POOL_RECYCLE = int(os.getenv("DB_POOL_RECYCLE", "300"))
 
 # Bootstrap seguro de administrador inicial (opcional, apenas se tabela vazia)
 ADMIN_INITIAL_EMAIL = os.getenv("ADMIN_INITIAL_EMAIL", "").strip().lower()
