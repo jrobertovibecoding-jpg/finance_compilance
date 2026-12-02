@@ -3086,9 +3086,13 @@
     <!-- BARRA DE CONTROLE E FILTROS (OCULTA NA IMPRESSÃO) -->
     <div class="no-print" style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 12px 16px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
       <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
-        <div style="display: flex; align-items: center; gap: 6px;">
+        <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
           <label style="font-size: 11px; font-weight: 700; color: #090d16;">Data do Lote:</label>
-          <input type="date" id="aut-data-lote" onchange="renderizarRelatorioAutorizacao()" style="padding: 4px 8px; font-size: 11.5px; border: 1px solid #cbd5e1; border-radius: 4px; font-weight: 600;">
+          <input type="date" id="aut-data-lote" onchange="renderizarRelatorioAutorizacao()" oninput="renderizarRelatorioAutorizacao()" style="padding: 4px 8px; font-size: 11.5px; border: 1px solid #cbd5e1; border-radius: 4px; font-weight: 600;">
+          <span style="font-size: 11px; color: #334155; font-weight: 600;">até</span>
+          <input type="date" id="aut-data-lote-fim" onchange="renderizarRelatorioAutorizacao()" oninput="renderizarRelatorioAutorizacao()" style="padding: 4px 8px; font-size: 11.5px; border: 1px solid #cbd5e1; border-radius: 4px; font-weight: 600;" title="Data final do lote (opcional para período)">
+          <button type="button" class="tool-btn" onclick="definirDataLoteAutorizacao(0)" style="padding: 3px 8px; font-size: 10.5px; font-weight: 700;">Hoje</button>
+          <button type="button" class="tool-btn" onclick="definirDataLoteAutorizacao(1)" style="padding: 3px 8px; font-size: 10.5px; font-weight: 700;">Amanhã</button>
         </div>
         <div style="display: flex; align-items: center; gap: 6px;">
           <label id="aut-lbl-saldo-principal" style="font-size: 11px; font-weight: 700; color: #1e293b;">Saldo Matriz (98775-7):</label>
@@ -13034,19 +13038,31 @@
      MÓDULO DE FOLHA DE ROSTO RESUMIDA DO MOVIMENTO DO DIA (JR SOLUTIONS)
      ========================================================================== */
 
+  function _formatarDataLocalISO(dtObj = new Date()) {
+    const y = dtObj.getFullYear();
+    const m = String(dtObj.getMonth() + 1).padStart(2, '0');
+    const d = String(dtObj.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
   // ── OBTENÇÃO INTELIGENTE DE DATA PADRÃO PARA RELATÓRIOS ──────────────────
   function obterDataPadraoParaRelatorios() {
-    const hojeStr = new Date().toISOString().split('T')[0];
-    const abertos = (titulos || []).filter(t => t.vencimento && t.situacao !== 'BAIXADO' && t.situacao !== 'CONCILIADO' && !t.conciliada && !t.data_baixa);
+    const fIni = document.getElementById('filtro-venc-ini-titulos')?.value || '';
+    const fFim = document.getElementById('filtro-venc-fim-titulos')?.value || '';
+    if (fIni || fFim) return fIni || fFim;
+
+    const hojeStr = _formatarDataLocalISO(new Date());
+    const abertos = (titulos || []).filter(t => t.vencimento && !isTituloBaixadoOuConciliado(t));
     if (abertos.length === 0) return hojeStr;
 
     // 1. Se tem títulos vencendo na data de hoje do sistema:
-    if (abertos.some(t => t.vencimento === hojeStr)) return hojeStr;
+    if (abertos.some(t => String(t.vencimento).slice(0, 10) === hojeStr)) return hojeStr;
 
     // 2. Agrupa por data de vencimento e calcula a quantidade de títulos em aberto de cada data
     const contagemPorData = {};
     abertos.forEach(t => {
-      contagemPorData[t.vencimento] = (contagemPorData[t.vencimento] || 0) + 1;
+      const vDt = String(t.vencimento).slice(0, 10);
+      contagemPorData[vDt] = (contagemPorData[vDt] || 0) + 1;
     });
 
     // 3. Prioriza a data que tem a MAIOR concentração de títulos em aberto
@@ -13314,12 +13330,33 @@
     } catch (_) {}
   }
 
+  function definirDataLoteAutorizacao(diasOffset = 0) {
+    const dt = new Date();
+    dt.setDate(dt.getDate() + Number(diasOffset || 0));
+    const alvo = _formatarDataLocalISO(dt);
+    const inputIni = document.getElementById('aut-data-lote');
+    const inputFim = document.getElementById('aut-data-lote-fim');
+    const chkTodos = document.getElementById('aut-check-todos');
+    if (inputIni) inputIni.value = alvo;
+    if (inputFim) inputFim.value = alvo;
+    if (chkTodos) chkTodos.checked = false;
+    renderizarRelatorioAutorizacao();
+  }
+
   function abrirModalAutorizacao() {
     atualizarLabelsWorkspaceAutorizacao();
+    const fIni = document.getElementById('filtro-venc-ini-titulos')?.value || '';
+    const fFim = document.getElementById('filtro-venc-fim-titulos')?.value || '';
+    const dataIniPadrao = fIni || fFim || obterDataPadraoParaRelatorios();
+    const dataFimPadrao = (fFim && fFim >= dataIniPadrao) ? fFim : dataIniPadrao;
+
     const inputData = document.getElementById('aut-data-lote');
-    if (inputData) {
-      inputData.value = obterDataPadraoParaRelatorios();
-    }
+    const inputFim = document.getElementById('aut-data-lote-fim');
+    const chkTodos = document.getElementById('aut-check-todos');
+    if (inputData) inputData.value = dataIniPadrao;
+    if (inputFim) inputFim.value = dataFimPadrao;
+    if (chkTodos) chkTodos.checked = false;
+
     const elSaldo = document.getElementById('aut-saldo-inicial');
     if (elSaldo && elSaldo.value === '3425.97') elSaldo.value = '0.00';
     const elEnt = document.getElementById('aut-entradas-lojas');
@@ -13555,12 +13592,23 @@
   function renderizarRelatorioAutorizacao() {
     atualizarLabelsWorkspaceAutorizacao();
     const inputData = document.getElementById('aut-data-lote');
-    const dataFiltro = inputData ? inputData.value : '';
+    const inputFim = document.getElementById('aut-data-lote-fim');
+    const dataIni = inputData ? inputData.value : '';
+    const dataFimRaw = inputFim ? inputFim.value : '';
+    const dataFim = (dataIni && dataFimRaw && dataFimRaw >= dataIni) ? dataFimRaw : dataIni;
     const incluirTodos = document.getElementById('aut-check-todos')?.checked || false;
+
+    const rotuloPeriodo = incluirTodos
+      ? 'Todos os títulos em aberto'
+      : (dataIni && dataFim && dataFim !== dataIni
+        ? `${formatarData(dataIni)} a ${formatarData(dataFim)}`
+        : (dataIni ? formatarData(dataIni) : 'Sem data'));
 
     // Atualiza cabeçalho
     const badgeLote = document.getElementById('aut-badge-lote');
-    if (badgeLote) badgeLote.innerText = `LOTE: ${formatarData(dataFiltro)}`;
+    if (badgeLote) {
+      badgeLote.innerText = incluirTodos ? 'LOTE: TODOS EM ABERTO' : `LOTE: ${rotuloPeriodo}`;
+    }
 
     const emissaoEl = document.getElementById('aut-data-emissao');
     const agora = new Date();
@@ -13569,17 +13617,22 @@
     if (emissaoEl) emissaoEl.innerHTML = `<strong>Emissão:</strong> ${dataFmt} às ${horaFmt}`;
 
     const dataAnalise = document.getElementById('aut-data-analise');
-    if (dataAnalise) dataAnalise.innerText = `Data da Análise: ${dataFmt}`;
-
-    // Filtra títulos
-    let lista = (titulos || []).filter(t => t.situacao !== 'BAIXADO' && t.situacao !== 'CONCILIADO');
-    if (!incluirTodos && dataFiltro) {
-      lista = lista.filter(t => t.vencimento === dataFiltro);
+    if (dataAnalise) {
+      dataAnalise.innerText = incluirTodos ? `Data da Análise: ${dataFmt}` : `Data do Lote: ${rotuloPeriodo}`;
     }
 
-    // Se a lista estiver vazia (nenhum título lançado no dia), usa dados ilustrativos reais do PDF analisado (08/09/2026)
+    // Filtra títulos em aberto
+    let lista = (titulos || []).filter(t => !isTituloBaixadoOuConciliado(t));
+    if (!incluirTodos && dataIni) {
+      lista = lista.filter(t => {
+        const vStr = String(t.vencimento || '').slice(0, 10);
+        return vStr && vStr >= dataIni && vStr <= dataFim;
+      });
+    }
+
+    // Somente usa exemplos ilustrativos quando não há nenhum título cadastrado no workspace
     let usandoExemplosReais = false;
-    if (lista.length === 0) {
+    if (lista.length === 0 && (!Array.isArray(titulos) || titulos.length === 0)) {
       usandoExemplosReais = true;
       if (!window._relatorioExemplosAtivos) {
         window._relatorioExemplosAtivos = [
@@ -13879,7 +13932,7 @@
 
     const container = document.getElementById('aut-tabelas-container');
     if (container) {
-      container.innerHTML = htmlTabelas || '<div style="text-align: center; padding: 25px; color: #334155;">Nenhum título encontrado para o filtro selecionado.</div>';
+      container.innerHTML = htmlTabelas || `<div style="text-align: center; padding: 25px; color: #334155;">Nenhum título em aberto encontrado para <strong>${escapeHtml(rotuloPeriodo)}</strong>.</div>`;
     }
 
     totalSaidasAtualAutorizacao = totalGeral;
@@ -13889,7 +13942,11 @@
     const elExtenso = document.getElementById('aut-total-por-extenso');
 
     if (elTotVal) elTotVal.innerText = formatarMoeda(totalGeral);
-    if (elSubInfo) elSubInfo.innerText = `${totalItensCont} Lançamento(s) autorizados para a data ${formatarData(dataFiltro)}`;
+    if (elSubInfo) {
+      elSubInfo.innerText = incluirTodos
+        ? `${totalItensCont} Lançamento(s) em aberto no total`
+        : `${totalItensCont} Lançamento(s) autorizados para ${rotuloPeriodo}`;
+    }
     if (elExtenso) elExtenso.innerText = numeroPorExtenso(totalGeral);
 
     recalcularFluxoAutorizacao();
@@ -19973,7 +20030,7 @@
     if (!modal) return;
     modal.style.display = 'flex';
     const dtInput = document.getElementById('rem-data-pgto');
-    const dtPadrao = dataFiltro || document.getElementById('aut-data-lote')?.value || new Date().toISOString().slice(0, 10);
+    const dtPadrao = dataFiltro || document.getElementById('filtro-venc-ini-titulos')?.value || document.getElementById('aut-data-lote')?.value || obterDataPadraoParaRelatorios();
     if (dtInput) dtInput.value = dtPadrao;
     const chkTodos = document.getElementById('rem-todos-pendentes');
     if (chkTodos && !dataFiltro) chkTodos.checked = false;
@@ -20822,7 +20879,7 @@
 
   async function enviarWhatsAppDiretoria(dataFiltro, numeroDestino = '') {
     try {
-      const dt = dataFiltro || document.getElementById('aut-data-lote')?.value || new Date().toISOString().slice(0, 10);
+      const dt = dataFiltro || document.getElementById('filtro-venc-ini-titulos')?.value || document.getElementById('aut-data-lote')?.value || obterDataPadraoParaRelatorios();
       const destino = (numeroDestino || localStorage.getItem('jrfincloud_whatsapp_diretoria') || '').trim();
       const queryParams = new URLSearchParams();
       if (dt) queryParams.set('data_pagamento', dt);
