@@ -10091,16 +10091,31 @@
     checarDuplicidadeLive();
   }
 
+  function sugerirProximoNumeroGFD(mod = 'RESCISORIO') {
+    const mesRef = new Date().toISOString().slice(0, 7);
+    const base = (mod === 'RESCISORIO' ? 'GFD-RES-' : 'GFD-') + mesRef;
+    const existentes = new Set(
+      (titulos || [])
+        .map(t => String(t.numero_doc || '').trim().toUpperCase())
+        .filter(Boolean)
+    );
+    if (!existentes.has(base.toUpperCase())) return base;
+    for (let i = 2; i < 200; i++) {
+      const cand = `${base}-${String(i).padStart(2, '0')}`;
+      if (!existentes.has(cand.toUpperCase())) return cand;
+    }
+    return `${base}-${Date.now().toString().slice(-4)}`;
+  }
+
   function aoAlterarModalidadeGFD() {
     const mod = document.getElementById('gfd_modalidade')?.value || 'RESCISORIO';
     const inputNum = document.getElementById('numero_doc');
     const inputCat = document.getElementById('categoria_rapida_aba1');
     const lblColab = document.getElementById('lbl-gfd-colaborador-ref');
     const btnRat = document.getElementById('btn-gfd-abrir-rateio');
-    const mesRef = new Date().toISOString().slice(0, 7);
 
     if (inputNum && (!inputNum.value || /^(ROM-|DOM-|FOL-|REC-|LOC-|SOL-|FER-|RES-|DP-|GFD-)/i.test(inputNum.value))) {
-      inputNum.value = (mod === 'RESCISORIO' ? 'GFD-RES-' : 'GFD-') + mesRef;
+      inputNum.value = sugerirProximoNumeroGFD(mod);
     }
     if (inputCat) {
       inputCat.value = mod === 'RESCISORIO' ? '21411 - Multa de FGTS' : '21406 - FGTS';
@@ -11346,6 +11361,9 @@
         docEl.value = sugerirProximoNumeroRomaneio(docAnterior);
       } else if (tipoAtual === 'DOMINGO_FERIADO') {
         docEl.value = docAnterior || ('DOM-' + String(new Date().getDate()).padStart(2, '0') + new Date().toLocaleString('pt-BR', { month: 'short' }).replace('.', '').toUpperCase());
+      } else if (tipoAtual === 'GFD') {
+        const modAtual = document.getElementById('gfd_modalidade')?.value || 'RESCISORIO';
+        docEl.value = sugerirProximoNumeroGFD(modAtual);
       } else if (docAnterior && /\d+$/.test(docAnterior) && !/^ROM-/i.test(docAnterior)) {
         const prox = incrementarSequenciaDoc(docAnterior);
         if (prox) docEl.value = prox;
@@ -11561,6 +11579,7 @@
         if (manterParaRepetir) {
           prepararProximoLancamentoRepetido(numero_doc, tipo_doc);
         } else {
+          novoDocumento();
           trocarAba('aba-financeiro');
         }
         return;
@@ -11652,7 +11671,12 @@
     atualizarAgendaFinanceira();
 
     alert('[SUCESSO] GRAVAÇÃO REALIZADA!\nTítulos desmembrados e disponíveis no Contas a Pagar.');
-    trocarAba('aba-financeiro');
+    if (manterParaRepetir) {
+      prepararProximoLancamentoRepetido(numero_doc, tipo_doc);
+    } else {
+      novoDocumento();
+      trocarAba('aba-financeiro');
+    }
   }
 
   async function alternarBaixa(id) {
@@ -19095,29 +19119,57 @@
   }
 
   function novoDocumento() {
-    document.getElementById('numero_doc').value = '';
-    document.getElementById('razao_favorecido').value = '';
-    document.getElementById('cnpj_favorecido').value = '';
-    const respAba1 = document.getElementById('solicitante_despesa_aba1');
-    if (respAba1) respAba1.value = '';
-    document.getElementById('solicitante_despesa').value = '';
+    const hojeIso = new Date().toISOString().slice(0, 10);
+    const elTipo = document.getElementById('tipo_documento');
+    if (elTipo) elTipo.value = 'NFSE';
+    const elGfdMod = document.getElementById('gfd_modalidade');
+    if (elGfdMod) elGfdMod.value = 'RESCISORIO';
+    const elForma = document.getElementById('forma_pagamento');
+    if (elForma) elForma.value = 'Boleto Itaú';
+
+    [
+      'numero_doc', 'razao_favorecido', 'cnpj_favorecido', 'solicitante_despesa_aba1',
+      'solicitante_despesa', 'num_contrato_pedido', 'descricao_detalhada', 'dados_bancarios',
+      'linha_digitavel', 'valor_bruto', 'ret_iss', 'ret_irrf', 'ret_pis', 'ret_cofins', 'ret_csll',
+      'gfd_colaborador_ref', 'gfd_colaborador_cpf', 'gfd_pix_copia_cola', 'categoria_rapida_aba1'
+    ].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    });
+
     const elUnid = document.getElementById('unidade_loja_lancamento');
     if (elUnid) elUnid.value = '';
     const elRegIva = document.getElementById('regime_prestador_iva');
     if (elRegIva) elRegIva.value = 'NORMAL';
-    document.getElementById('num_contrato_pedido').value = '';
-    document.getElementById('descricao_detalhada').value = '';
-    document.getElementById('dados_bancarios').value = '';
-    document.getElementById('linha_digitavel').value = '';
-    document.getElementById('valor_bruto').value = '';
-    document.getElementById('ret_iss').value = '';
-    document.getElementById('ret_irrf').value = '';
-    document.getElementById('ret_pis').value = '';
-    document.getElementById('ret_cofins').value = '';
-    document.getElementById('ret_csll').value = '';
-    window._historicoEditadoManual = false;
+    ['data_emissao', 'data_entrada', 'vencimento_principal'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.value = hojeIso;
+    });
+
+    const gfdInfo = document.getElementById('gfd_colaborador_cpf_info');
+    if (gfdInfo) gfdInfo.textContent = 'Será agrupado automaticamente sob este nome no Relatório de Pessoal.';
+    ['badge-gfd-pix-info', 'badge-boleto-decodificado', 'duplicity-modal', 'box-gfd-fgts-digital'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.style.display = 'none';
+    });
     const elHist = document.getElementById('historico_contabil_completo');
     if (elHist) elHist.value = '';
+
+    window._historicoEditadoManual = false;
+    window.xmlItensNFeAtual = [];
+    window.xmlParcelasNFeAtual = [];
+    window.rateioLancamentoAtual = [];
+    window.dadosFaccaoAtual = null;
+    window._xmlRetencoesAtivasLock = false;
+    if (typeof atualizarBadgeParcelasBtn === 'function') atualizarBadgeParcelasBtn();
+    if (typeof atualizarBadgeRateioBtn === 'function') atualizarBadgeRateioBtn();
+    if (typeof atualizarBadgeFaccaoBtn === 'function') atualizarBadgeFaccaoBtn();
+    if (typeof autocompletarCategoriaLive === 'function') {
+      const elCat = document.getElementById('categoria_rapida_aba1');
+      if (elCat) autocompletarCategoriaLive(elCat);
+    }
+
+    ajustarTipoDocumento();
     recalcularValores();
     atualizarHistoricoDinamico(true);
     trocarAba('aba-geral', document.querySelectorAll('.tab-btn')[0]);
@@ -20589,6 +20641,10 @@
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(data.detail || 'Erro ao gravar lote');
       _dpManualColabs = [];
+      ['dp-man-doc', 'dp-man-linha-dig', 'dp-man-colab-input', 'dp-man-colab-valor'].forEach(id => {
+        const elMan = document.getElementById(id);
+        if (elMan) elMan.value = '';
+      });
       renderizarTabelaManualPessoal();
       alert(`✅ Lote único "${doc}" gravado no Contas a Pagar!`);
       fecharModalDespesasPessoal();
