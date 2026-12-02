@@ -1117,6 +1117,11 @@
               </select>
             </div>
           </div>
+          <div style="margin-top: 8px; padding-top: 8px; border-top: 1px dashed #86efac;">
+            <label style="display: block; font-size: 11px; font-weight: 700; color: #166534;">PIX Copia e Cola / QR Code da Guia GFD (EMV 000201...)</label>
+            <input type="text" id="gfd_pix_copia_cola" oninput="processarPixCopiaColaGFD()" placeholder="Cole aqui o código PIX Copia e Cola da guia GFD (000201...) — extrai o valor automaticamente se presente" style="width: 100%; font-family: monospace; font-size: 11px; font-weight: 600; color: #065f46; background: #ffffff; padding: 5px 8px;" autocomplete="off">
+            <div id="badge-gfd-pix-info" style="display: none; margin-top: 4px; padding: 3px 8px; border-radius: 4px; font-size: 10.5px; font-weight: 600;"></div>
+          </div>
         </div>
 
         <!-- CATEGORIA / PLANO DE CONTAS OFICIAL (DO ARQUIVO GRUPOS E CATEGORIAS) -->
@@ -1221,6 +1226,7 @@
               <option value="Guia Municipal">Guia Municipal</option>
               <option value="DARF Federal">DARF Federal</option>
               <option value="Guia / Arrecadação">Guia / Arrecadação (FGTS / GFD / GPS)</option>
+              <option value="PIX QR Code / Copia e Cola">PIX QR Code / Copia e Cola (GFD / FGTS Digital)</option>
             </select>
           </div>
           <div class="form-field">
@@ -2234,6 +2240,7 @@
               <option value="Guia Municipal">Guia Municipal</option>
               <option value="DARF Federal">DARF Federal</option>
               <option value="Guia / Arrecadação">Guia / Arrecadação (FGTS / GFD / GPS)</option>
+              <option value="PIX QR Code / Copia e Cola">PIX QR Code / Copia e Cola (GFD / FGTS Digital)</option>
             </select>
             <button type="button" class="tool-btn" onclick="aplicarPgtoMassaXMLLote()" style="font-size: 11px; padding: 4px 8px;">Aplicar Pgto</button>
           </div>
@@ -3433,6 +3440,7 @@
               <option value="Guia Municipal">Guia Municipal</option>
               <option value="DARF Federal">DARF Federal</option>
               <option value="Guia / Arrecadação">Guia / Arrecadação (FGTS / GFD / GPS)</option>
+              <option value="PIX QR Code / Copia e Cola">PIX QR Code / Copia e Cola (GFD / FGTS Digital)</option>
             </select>
           </div>
         </div>
@@ -3764,6 +3772,7 @@
             <option value="Boleto Outros Bancos">Boleto (Ticket / Salvadorcard)</option>
             <option value="Boleto Itaú">Boleto Itaú</option>
             <option value="Guia / Arrecadação">Guia / Arrecadação (FGTS/GPS)</option>
+            <option value="PIX QR Code / Copia e Cola">PIX QR Code / Copia e Cola (GFD / FGTS Digital)</option>
             <option value="PIX">PIX</option>
           </select>
         </div>
@@ -3796,8 +3805,8 @@
           </select>
         </div>
         <div>
-          <label style="display: block; font-size: 10px; font-weight: 700; color: #334155;">Linha Digitável do Boleto / Guia (opcional)</label>
-          <input type="text" id="dp-man-linha-dig" placeholder="47 ou 48 dígitos (se for Ticket, Salvadorcard, FGTS...)" style="width: 100%; padding: 5px 7px; font-size: 11px; font-family: monospace; border: 1px solid #cbd5e1; border-radius: 4px;">
+          <label style="display: block; font-size: 10px; font-weight: 700; color: #334155;">PIX Copia e Cola (GFD) ou Linha Digitável (opcional)</label>
+          <input type="text" id="dp-man-linha-dig" placeholder="Cole o PIX Copia e Cola da GFD (000201...) ou linha digitável" style="width: 100%; padding: 5px 7px; font-size: 11px; font-family: monospace; border: 1px solid #cbd5e1; border-radius: 4px;">
         </div>
       </div>
 
@@ -7760,8 +7769,12 @@
       copiarTextoAreaTransferencia(item.linha_dig, 'Código de barras / linha digitável copiado!');
     } else {
       const dados = obterDadosBancoTitulo(item);
-      const isPix = String(item.forma_pgto || '').toUpperCase().includes('PIX');
-      copiarTextoAreaTransferencia(dados, isPix ? `Chave PIX copiada: ${escapeHtml(dados)}` : 'Dados bancários copiados!');
+      const isEmv = dados.startsWith('000201') || dados.length > 60;
+      const isPix = String(item.forma_pgto || '').toUpperCase().includes('PIX') || isEmv;
+      const msg = isEmv
+        ? 'PIX Copia e Cola copiado para a área de transferência!'
+        : (isPix ? `Chave PIX copiada: ${escapeHtml(dados)}` : 'Dados bancários copiados!');
+      copiarTextoAreaTransferencia(dados, msg);
     }
   }
 
@@ -9979,7 +9992,7 @@
     } else if (tipo === 'GFD') {
       lblNum.innerText = 'Nº da Guia GFD (FGTS Digital) *';
       sugerirCFOPPorDocumento('Sem Documento Fiscal - Encargos Trabalhistas (GFD)');
-      if (selForma) selForma.value = 'Guia / Arrecadação';
+      if (selForma) selForma.value = 'PIX QR Code / Copia e Cola';
       const elRaz = document.getElementById('razao_favorecido');
       const elCnpj = document.getElementById('cnpj_favorecido');
       if (elRaz && !elRaz.value.trim()) elRaz.value = 'CAIXA ECONOMICA FEDERAL - FGTS DIGITAL';
@@ -10135,13 +10148,86 @@
     if (typeof atualizarHistoricoDinamico === 'function') atualizarHistoricoDinamico();
   }
 
+  function decodificarPixCopiaColaEMV(payload) {
+    const str = String(payload || '').trim();
+    if (!str.startsWith('000201')) return null;
+    const tags = {};
+    let idx = 0;
+    while (idx + 4 <= str.length) {
+      const tag = str.slice(idx, idx + 2);
+      const lenStr = str.slice(idx + 2, idx + 4);
+      if (!/^\d{2}$/.test(tag) || !/^\d{2}$/.test(lenStr)) break;
+      const len = parseInt(lenStr, 10);
+      const valStart = idx + 4;
+      const valEnd = valStart + len;
+      if (valEnd > str.length) break;
+      tags[tag] = str.slice(valStart, valEnd);
+      idx = valEnd;
+    }
+    const valorNum = tags['54'] ? parseFloat(tags['54']) : 0;
+    return {
+      valido: Object.keys(tags).length >= 2,
+      valor: Number.isFinite(valorNum) && valorNum > 0 ? valorNum : 0,
+      recebedor: (tags['59'] || '').trim(),
+      cidade: (tags['60'] || '').trim(),
+    };
+  }
+
+  function processarPixCopiaColaGFD() {
+    const inp = document.getElementById('gfd_pix_copia_cola');
+    const badge = document.getElementById('badge-gfd-pix-info');
+    const elDados = document.getElementById('dados_bancarios');
+    const elForma = document.getElementById('forma_pagamento');
+    const elVal = document.getElementById('valor_bruto');
+    const raw = (inp?.value || '').trim();
+
+    if (elDados && document.getElementById('tipo_documento')?.value === 'GFD') {
+      elDados.value = raw;
+    }
+    if (raw && elForma) elForma.value = 'PIX QR Code / Copia e Cola';
+
+    if (!badge) return;
+    if (!raw) {
+      badge.style.display = 'none';
+      badge.textContent = '';
+      if (typeof atualizarHistoricoDinamico === 'function') atualizarHistoricoDinamico();
+      return;
+    }
+
+    const parsed = decodificarPixCopiaColaEMV(raw);
+    badge.style.display = 'block';
+    if (parsed && parsed.valido) {
+      if (parsed.valor > 0 && elVal && (!elVal.value || parseFloat(elVal.value) <= 0)) {
+        elVal.value = parsed.valor.toFixed(2);
+        if (typeof recalcularValores === 'function') recalcularValores();
+      }
+      const partes = [];
+      if (parsed.recebedor) partes.push(`Recebedor: ${parsed.recebedor}`);
+      if (parsed.cidade) partes.push(parsed.cidade);
+      if (parsed.valor > 0) partes.push(`Valor no QR: ${formatarMoeda(parsed.valor)}`);
+      else partes.push(`QR Dinâmico (${raw.length} chars)`);
+      badge.style.background = '#dcfce7';
+      badge.style.color = '#166534';
+      badge.style.border = '1px solid #86efac';
+      badge.textContent = `✓ PIX Copia e Cola GFD identificado • ${partes.join(' • ')}`;
+    } else {
+      badge.style.background = '#fef3c7';
+      badge.style.color = '#92400e';
+      badge.style.border = '1px solid #fde68a';
+      badge.textContent = `Código PIX informado (${raw.length} caracteres). Verifique se copiou o payload completo (000201...).`;
+    }
+    if (typeof atualizarHistoricoDinamico === 'function') atualizarHistoricoDinamico();
+  }
+
   async function abrirRateioColaboradoresGFD() {
     const mod = document.getElementById('gfd_modalidade')?.value || 'A_RECOLHER';
     const mesRef = new Date().toISOString().slice(0, 7);
     const numDoc = (document.getElementById('numero_doc')?.value || '').trim() || `GFD-${mesRef}`;
     const fav = (document.getElementById('razao_favorecido')?.value || '').trim() || 'CAIXA ECONOMICA FEDERAL - FGTS DIGITAL';
     const venc = document.getElementById('vencimento_principal')?.value || new Date().toISOString().slice(0, 10);
-    const linhaDig = (document.getElementById('linha_digitavel')?.value || '').trim();
+    const pixGfd = (document.getElementById('gfd_pix_copia_cola')?.value || '').trim()
+      || (document.getElementById('dados_bancarios')?.value || '').trim()
+      || (document.getElementById('linha_digitavel')?.value || '').trim();
 
     await abrirModalDespesasPessoal('manual');
 
@@ -10152,11 +10238,11 @@
     const elVenc = document.getElementById('dp-man-venc');
     const elLin = document.getElementById('dp-man-linha-dig');
     if (elCat) elCat.value = mod === 'RESCISORIO' ? '21411 - Multa de FGTS' : '21406 - FGTS';
-    if (elForma) elForma.value = 'Guia / Arrecadação';
+    if (elForma) elForma.value = 'PIX QR Code / Copia e Cola';
     if (elFav) elFav.value = fav;
     if (elDoc) elDoc.value = numDoc;
     if (elVenc && venc) elVenc.value = venc;
-    if (elLin && linhaDig) elLin.value = linhaDig;
+    if (elLin && pixGfd) elLin.value = pixGfd;
   }
 
   function verificarRecolhimentoRetencoes() {
@@ -11241,13 +11327,15 @@
 
   function prepararProximoLancamentoRepetido(docAnterior = '', tipoDocAnterior = '') {
     window._xmlRetencoesAtivasLock = false;
-    const camposLimpar = ['numero_doc', 'valor_bruto', 'linha_digitavel', 'num_contrato_pedido', 'ret_iss', 'ret_irrf', 'ret_pis', 'ret_cofins', 'ret_csll', 'gfd_colaborador_ref', 'gfd_colaborador_cpf'];
+    const camposLimpar = ['numero_doc', 'valor_bruto', 'linha_digitavel', 'num_contrato_pedido', 'ret_iss', 'ret_irrf', 'ret_pis', 'ret_cofins', 'ret_csll', 'gfd_colaborador_ref', 'gfd_colaborador_cpf', 'gfd_pix_copia_cola'];
     camposLimpar.forEach(id => {
       const el = document.getElementById(id);
       if (el) el.value = '';
     });
     const gfdInfo = document.getElementById('gfd_colaborador_cpf_info');
     if (gfdInfo) gfdInfo.textContent = 'Será agrupado automaticamente sob este nome no Relatório de Pessoal.';
+    const gfdPixBadge = document.getElementById('badge-gfd-pix-info');
+    if (gfdPixBadge) { gfdPixBadge.style.display = 'none'; gfdPixBadge.textContent = ''; }
     const dupEl = document.getElementById('duplicity-modal');
     if (dupEl) dupEl.style.display = 'none';
 
@@ -11381,6 +11469,12 @@
       impostos.push({ tipo: 'CSLL', aliquota: 1.0, valor: csll, dt_venc_imp: document.getElementById('venc_csll').value || vencimento_principal });
     }
 
+    const gfdPixCopiaCola = tipo_doc === 'GFD' ? (document.getElementById('gfd_pix_copia_cola')?.value || '').trim() : '';
+    const dadosBancoFinal = gfdPixCopiaCola || dados_banco;
+    const pixChavePayload = gfdPixCopiaCola
+      || (dados_banco.startsWith('000201') || forma_pgto.toUpperCase().includes('PIX') ? dados_banco : '');
+    const linhaDigFinal = linha_dig.startsWith('000201') ? '' : linha_dig;
+
     const tagFaccao = _formatarTagFaccao(window.dadosFaccaoAtual);
     const historicoComFaccao = tagFaccao ? `${historicoComExtras} ${tagFaccao}`.trim() : historicoComExtras;
     const payload = {
@@ -11398,8 +11492,9 @@
       solicitante,
       contrato,
       forma_pgto,
-      dados_banco,
-      linha_dig,
+      pix_chave: pixChavePayload || (linha_dig.startsWith('000201') ? linha_dig : ''),
+      dados_banco: dadosBancoFinal,
+      linha_dig: linhaDigFinal,
       cod_operacao: cod_operacao || (['NFSE', 'NFE', 'CTE'].includes(tipo_doc) ? '1.933 - Aquisição de serviço tributado pelo ISSQN' : ''),
       cnae: cnae || '',
       item_lc116: item_lc116 || '',
@@ -11447,12 +11542,14 @@
         window.rateioLancamentoAtual = [];
         window.dadosFaccaoAtual = null;
         window._xmlRetencoesAtivasLock = false;
-        ['gfd_colaborador_ref', 'gfd_colaborador_cpf'].forEach(id => {
+        ['gfd_colaborador_ref', 'gfd_colaborador_cpf', 'gfd_pix_copia_cola'].forEach(id => {
           const elGfd = document.getElementById(id);
           if (elGfd) elGfd.value = '';
         });
         const gfdInfoOk = document.getElementById('gfd_colaborador_cpf_info');
         if (gfdInfoOk) gfdInfoOk.textContent = 'Será agrupado automaticamente sob este nome no Relatório de Pessoal.';
+        const gfdPixBadgeOk = document.getElementById('badge-gfd-pix-info');
+        if (gfdPixBadgeOk) { gfdPixBadgeOk.style.display = 'none'; gfdPixBadgeOk.textContent = ''; }
         atualizarBadgeParcelasBtn();
         atualizarBadgeRateioBtn();
         atualizarBadgeFaccaoBtn();
@@ -11502,8 +11599,9 @@
       solicitante,
       contrato,
       forma_pgto,
-      dados_banco,
-      linha_dig,
+      pix_chave: pixChavePayload || (linha_dig.startsWith('000201') ? linha_dig : ''),
+      dados_banco: dadosBancoFinal,
+      linha_dig: linhaDigFinal,
       dataCriacao: hoje,
       data_emissao: data_emissao || hoje,
       itens: itensPayload.map(it => ({ ...it, codigo: it.codigo || it.codigo_produto || '' })),
@@ -11514,12 +11612,14 @@
     window.xmlParcelasNFeAtual = [];
     window.rateioLancamentoAtual = [];
     window._xmlRetencoesAtivasLock = false;
-    ['gfd_colaborador_ref', 'gfd_colaborador_cpf'].forEach(id => {
+    ['gfd_colaborador_ref', 'gfd_colaborador_cpf', 'gfd_pix_copia_cola'].forEach(id => {
       const elGfd = document.getElementById(id);
       if (elGfd) elGfd.value = '';
     });
     const gfdInfoOff = document.getElementById('gfd_colaborador_cpf_info');
     if (gfdInfoOff) gfdInfoOff.textContent = 'Será agrupado automaticamente sob este nome no Relatório de Pessoal.';
+    const gfdPixBadgeOff = document.getElementById('badge-gfd-pix-info');
+    if (gfdPixBadgeOff) { gfdPixBadgeOff.style.display = 'none'; gfdPixBadgeOff.textContent = ''; }
 
     impostos.forEach(imp => {
       titulos.push({
@@ -12186,14 +12286,14 @@
         <div style="background: #f0fdf4; border: 1px solid #86efac; border-radius: 4px; padding: 10px;">
           <div style="font-size: 10px; font-weight: 800; color: #166534; text-transform: uppercase; margin-bottom: 6px;">Dados para Pagamento (${escapeHtml(formaUp)})</div>
           <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;">
-            <div><strong>Chave PIX / Dados Bancários:</strong> <span style="font-family: monospace; color: #0f172a;">${escapeHtml(dadosBanco || 'Não informado')}</span></div>
-            ${dadosBanco ? `<button type="button" class="tool-btn primary" style="background: #16a34a; border-color: #15803d; padding: 3px 10px; font-size: 11px;" onclick="copiarPagamentoTitulo('${item.id}', 'dados')">${formaUp.includes('PIX') ? 'Copiar Chave PIX' : 'Copiar Dados Bancários'}</button>` : ''}
+            <div style="flex: 1; min-width: 220px;"><strong>${dadosBanco && dadosBanco.startsWith('000201') ? 'PIX Copia e Cola (QR Code):' : 'Chave PIX / Dados Bancários:'}</strong> <span style="font-family: monospace; color: #0f172a; word-break: break-all;">${escapeHtml(dadosBanco || 'Não informado')}</span></div>
+            ${dadosBanco ? `<button type="button" class="tool-btn primary" style="background: #16a34a; border-color: #15803d; padding: 3px 10px; font-size: 11px;" onclick="copiarPagamentoTitulo('${item.id}', 'dados')">${dadosBanco.startsWith('000201') ? 'Copiar PIX Copia e Cola' : (formaUp.includes('PIX') ? 'Copiar Chave PIX' : 'Copiar Dados Bancários')}</button>` : ''}
           </div>
           <div style="padding-top: 8px; border-top: 1px dashed #86efac;">
-            <div style="font-size: 10px; font-weight: 800; color: #166534; margin-bottom: 4px;">ASSOCIAR / ALTERAR BOLETO (CÓDIGO DE BARRAS / LINHA DIGITÁVEL)</div>
+            <div style="font-size: 10px; font-weight: 800; color: #166534; margin-bottom: 4px;">ASSOCIAR / ALTERAR BOLETO OU PIX COPIA E COLA (GFD)</div>
             <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-              <input type="text" id="modal-det-linha-dig" value="${escapeHtml(item.linha_dig || '')}" placeholder="Cole a linha digitável do boleto (47 ou 48 dígitos)..." style="flex: 1; min-width: 240px; font-family: monospace; font-size: 11.5px; padding: 4px 8px; border: 1px solid #86efac; border-radius: 4px; background: #ffffff;">
-              <button type="button" class="tool-btn primary" style="background: #1d4ed8; border-color: #1e40af; padding: 4px 10px; font-size: 11px;" onclick="associarBoletoAoTitulo('${item.id}')">Associar Boleto</button>
+              <input type="text" id="modal-det-linha-dig" value="${escapeHtml(item.linha_dig || (dadosBanco && dadosBanco.startsWith('000201') ? dadosBanco : ''))}" placeholder="Cole a linha digitável (47/48d) ou PIX Copia e Cola (000201...)" style="flex: 1; min-width: 240px; font-family: monospace; font-size: 11.5px; padding: 4px 8px; border: 1px solid #86efac; border-radius: 4px; background: #ffffff;">
+              <button type="button" class="tool-btn primary" style="background: #1d4ed8; border-color: #1e40af; padding: 4px 10px; font-size: 11px;" onclick="associarBoletoAoTitulo('${item.id}')">Associar Boleto / PIX</button>
               ${item.linha_dig ? `<button type="button" class="tool-btn" style="background: #fef3c7; border-color: #fcd34d; color: #92400e; font-weight: 700; padding: 4px 10px; font-size: 11px;" onclick="copiarPagamentoTitulo('${item.id}', 'boleto')">Copiar Boleto</button>` : ''}
             </div>
           </div>
@@ -12238,15 +12338,24 @@
       || (window._relatorioExemplosAtivos || []).find(x => String(x.id) === String(id));
     if (!item) return;
 
-    const digitos = linha.replace(/\D/g, '');
-    if (linha && digitos.length !== 47 && digitos.length !== 48 && digitos.length !== 44) {
-      alert('Linha digitável / código de barras inválido. Informe 47 dígitos (boleto), 48 (concessionária) ou 44 (código de barras).');
+    const ehPixEmv = linha.startsWith('000201');
+    if (ehPixEmv && linha.length < 30) {
+      alert('Código PIX Copia e Cola incompleto. Cole o payload completo iniciado por 000201...');
       inp?.focus();
       return;
     }
 
-    const res = linha ? decodificarLinhaDigitavel(linha) : null;
-    const novoForma = linha ? (res?.bancoId === '341' ? 'Boleto Itaú' : 'BOLETO') : (item.forma_pgto || 'BOLETO');
+    const digitos = linha.replace(/\D/g, '');
+    if (linha && !ehPixEmv && digitos.length !== 47 && digitos.length !== 48 && digitos.length !== 44) {
+      alert('Informe uma linha digitável válida (44, 47 ou 48 dígitos) ou um PIX Copia e Cola (000201...).');
+      inp?.focus();
+      return;
+    }
+
+    const res = (linha && !ehPixEmv) ? decodificarLinhaDigitavel(linha) : null;
+    const novoForma = ehPixEmv
+      ? 'PIX QR Code / Copia e Cola'
+      : (linha ? (res?.bancoId === '341' ? 'Boleto Itaú' : 'BOLETO') : (item.forma_pgto || 'BOLETO'));
     const novoVenc = (res?.vencimento && (!item.vencimento || item.vencimento === '-')) ? res.vencimento : item.vencimento;
 
     const payload = {
@@ -12263,7 +12372,9 @@
       forma_pgto: novoForma,
       descricao: item.descricao || item.historico || '',
       historico: item.historico || item.descricao || '',
-      linha_dig: linha
+      linha_dig: ehPixEmv ? (item.linha_dig || '') : linha,
+      pix_chave: ehPixEmv ? linha : (item.pix_chave || ''),
+      dados_banco: ehPixEmv ? linha : (item.dados_banco || '')
     };
 
     try {
@@ -12273,10 +12384,15 @@
         body: JSON.stringify(payload)
       });
     } catch (e) {
-      console.warn('Persistindo código de barras via contingência local:', e);
+      console.warn('Persistindo código de pagamento via contingência local:', e);
     }
 
-    item.linha_dig = linha;
+    if (ehPixEmv) {
+      item.pix_chave = linha;
+      item.dados_banco = linha;
+    } else {
+      item.linha_dig = linha;
+    }
     item.forma_pgto = novoForma;
     if (novoVenc) item.vencimento = novoVenc;
 
@@ -12284,7 +12400,7 @@
     if (typeof atualizarTabela === 'function') atualizarTabela();
     abrirModalDetalhesTitulo(id);
     if (typeof mostrarToastSucesso === 'function') {
-      mostrarToastSucesso(linha ? 'Código de barras associado ao título com sucesso!' : 'Código de barras removido do título.');
+      mostrarToastSucesso(ehPixEmv ? 'PIX Copia e Cola associado ao título com sucesso!' : (linha ? 'Código de barras associado ao título com sucesso!' : 'Código de barras removido do título.'));
     }
   }
 
@@ -20183,12 +20299,14 @@
     const formaEl = document.getElementById('dp-man-forma');
     const favEl = document.getElementById('dp-man-favorecido');
     const docEl = document.getElementById('dp-man-doc');
+    const linEl = document.getElementById('dp-man-linha-dig');
     const mesRef = new Date().toISOString().slice(0, 7);
-    if (formaEl) formaEl.value = 'Guia / Arrecadação';
+    if (formaEl) formaEl.value = 'PIX QR Code / Copia e Cola';
     if (favEl && !favEl.value.trim()) favEl.value = 'CAIXA ECONOMICA FEDERAL - FGTS DIGITAL';
     if (docEl && (!docEl.value.trim() || /^(GFD-|DP-|TICKET-)/i.test(docEl.value.trim()))) {
       docEl.value = (cat.includes('21411') ? 'GFD-RES-' : 'GFD-') + mesRef;
     }
+    if (linEl) linEl.placeholder = 'Cole o PIX Copia e Cola da GFD (000201...) ou linha digitável';
   }
 
   function fecharModalDespesasPessoal() {
@@ -20448,6 +20566,7 @@
     const btn = document.getElementById('btn-gravar-dp-manual');
     btn.disabled = true;
     try {
+      const ehPixCod = linhaDig.startsWith('000201') || forma.toUpperCase().includes('PIX');
       const resp = await apiFetch(`${API_BASE}/pessoal/gravar-lotes`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -20457,7 +20576,8 @@
             ccusto: fil,
             categoria: cat,
             favorecido: fav,
-            linha_dig: linhaDig,
+            linha_dig: ehPixCod ? '' : linhaDig,
+            pix_chave: ehPixCod ? linhaDig : '',
             numero_doc: doc,
             vencimento: venc,
             forma_pgto: forma,

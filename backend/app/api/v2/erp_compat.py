@@ -138,6 +138,7 @@ class DocumentoCompatEntrada(BaseModel):
     solicitante: Optional[str] = ""
     contrato: Optional[str] = ""
     forma_pgto: Optional[str] = "PIX"
+    pix_chave: Optional[str] = ""
     dados_banco: Optional[str] = ""
     linha_dig: Optional[str] = ""
     cod_operacao: Optional[str] = "1.933 - Aquisição de serviço tributado pelo ISSQN"
@@ -948,6 +949,19 @@ def compat_gravar_documento(
     emp = _resolver_empresa_padrao(db, ctx.tenant_id)
     ccusto_obj, plano_obj = _resolver_plano_e_ccusto(db, ctx.tenant_id, emp.id, doc.ccusto)
 
+    dados_banco_raw = (doc.dados_banco or "").strip()
+    linha_dig_raw = (doc.linha_dig or "").strip()
+    pix_titulo = (doc.pix_chave or "").strip()
+    if not pix_titulo and (
+        dados_banco_raw.startswith("000201")
+        or ("PIX" in (doc.forma_pgto or "").upper() and dados_banco_raw)
+    ):
+        pix_titulo = dados_banco_raw
+    if linha_dig_raw.startswith("000201"):
+        if not pix_titulo:
+            pix_titulo = linha_dig_raw
+        linha_dig_raw = ""
+
     forn = _upsert_fornecedor_v2(
         db=db,
         tenant_id=ctx.tenant_id,
@@ -956,7 +970,7 @@ def compat_gravar_documento(
         tipo="PRESTADOR" if doc.tipo_doc == "NFSE" else "FORNECEDOR",
         categoria=doc.ccusto,
         forma_pgto=doc.forma_pgto,
-        dados_banco=doc.dados_banco,
+        dados_banco=None if dados_banco_raw.startswith("000201") else doc.dados_banco,
         cod_operacao=doc.cod_operacao,
         cnae=doc.cnae,
         item_lc116=doc.item_lc116,
@@ -985,6 +999,7 @@ def compat_gravar_documento(
             v_parc_liq = max(Decimal("0.00"), v_parc_bruto - total_impostos) if idx == 1 else v_parc_bruto
             dt_venc_parc = _parse_date(parc.vencimento, dt_venc) or dt_venc
             num_doc_parc = f"{doc.numero_doc.strip()} ({idx}/{total_parc})"[:60]
+            parc_linha = (parc.linha_dig or (linha_dig_raw if idx == 1 else "") or "").strip()
             t_parc = Titulo(
                 tenant_id=ctx.tenant_id,
                 empresa_id=emp.id,
@@ -1003,7 +1018,8 @@ def compat_gravar_documento(
                 valor_liquido=v_parc_liq,
                 status="PENDENTE",
                 forma_pgto=(parc.forma_pgto or doc.forma_pgto or "PIX").strip().upper()[:30],
-                cod_barras=((parc.linha_dig or (doc.linha_dig if idx == 1 else "") or "").strip()[:80] or None),
+                cod_barras=(None if parc_linha.startswith("000201") else (parc_linha[:80] or None)),
+                pix_chave=(parc_linha if parc_linha.startswith("000201") else (pix_titulo if idx == 1 and pix_titulo else None)),
                 cod_operacao=doc.cod_operacao[:120] if doc.cod_operacao else None,
                 cnae=doc.cnae[:40] if doc.cnae else None,
                 item_lc116=doc.item_lc116[:20] if doc.item_lc116 else None,
@@ -1034,7 +1050,8 @@ def compat_gravar_documento(
             valor_liquido=valor_liquido,
             status="PENDENTE",
             forma_pgto=(doc.forma_pgto or "PIX").strip().upper()[:30],
-            cod_barras=doc.linha_dig.strip()[:80] if doc.linha_dig else None,
+            cod_barras=linha_dig_raw[:80] if linha_dig_raw else None,
+            pix_chave=pix_titulo or None,
             cod_operacao=doc.cod_operacao[:120] if doc.cod_operacao else None,
             cnae=doc.cnae[:40] if doc.cnae else None,
             item_lc116=doc.item_lc116[:20] if doc.item_lc116 else None,
@@ -1228,7 +1245,7 @@ def compat_editar_titulo(
     if dados.linha_dig is not None:
         titulo.cod_barras = dados.linha_dig.strip()[:80]
     if dados.pix_chave is not None:
-        titulo.pix_chave = dados.pix_chave.strip()[:140]
+        titulo.pix_chave = dados.pix_chave.strip() or None
     if dados.ccusto:
         cc_obj, pc_obj = _resolver_plano_e_ccusto(db, ctx.tenant_id, titulo.empresa_id, dados.ccusto)
         if cc_obj:
@@ -1248,6 +1265,7 @@ def compat_editar_titulo(
         titulo.valor_liquido = max(Decimal("0.00"), bruto - tot_imp)
 
     if dados.favorecido:
+        eh_emv = bool((dados.pix_chave or "").strip().startswith("000201"))
         _upsert_fornecedor_v2(
             db=db,
             tenant_id=ctx.tenant_id,
@@ -1255,7 +1273,7 @@ def compat_editar_titulo(
             cnpj_cpf=dados.cnpj,
             categoria=dados.categoria or dados.ccusto,
             forma_pgto=dados.forma_pgto,
-            pix_chave=dados.pix_chave,
+            pix_chave=None if eh_emv else dados.pix_chave,
             dados_banco=dados.dados_banco,
             cod_operacao=dados.cod_operacao,
             cnae=dados.cnae,
@@ -4039,6 +4057,7 @@ class PessoalLoteEntrada(BaseModel):
     favorecido: Optional[str] = ""
     cnpj_favorecido: Optional[str] = ""
     linha_dig: Optional[str] = ""
+    pix_chave: Optional[str] = ""
     numero_doc: str
     vencimento: str
     competencia: Optional[str] = ""
@@ -4145,6 +4164,12 @@ def compat_gravar_lotes_pessoal(
             else "FOLHA_LOTE"
         )
 
+        pix_lote = (lote.pix_chave or "").strip()
+        linha_raw = (lote.linha_dig or "").strip()
+        if not pix_lote and linha_raw.startswith("000201"):
+            pix_lote = linha_raw
+            linha_raw = ""
+
         titulo = Titulo(
             tenant_id=ctx.tenant_id,
             empresa_id=emp_alvo.id,
@@ -4162,7 +4187,8 @@ def compat_gravar_lotes_pessoal(
             valor_liquido=total_dec,
             status="PENDENTE",
             forma_pgto=(lote.forma_pgto or "FOLHA ITAÚ (C/C)").strip().upper()[:30],
-            cod_barras=(lote.linha_dig or "").strip()[:80] or None,
+            cod_barras=linha_raw[:80] or None,
+            pix_chave=pix_lote or None,
             descricao=f"{lote.categoria} | {lote.filial}" + (f" ({lote.competencia})" if lote.competencia else "") + f" — {len(colabs_validos)} beneficiário(s)",
             observacao=f"Lote Pessoal: {lote.ccusto or lote.filial} | {len(colabs_validos)} beneficiários",
             solicitante="RH",

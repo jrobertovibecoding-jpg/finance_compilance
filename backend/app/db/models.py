@@ -219,7 +219,7 @@ class Titulo(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(30), default="PENDENTE", nullable=False)
     forma_pgto: Mapped[str] = mapped_column(String(30), default="PIX", nullable=False)
     cod_barras: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
-    pix_chave: Mapped[Optional[str]] = mapped_column(String(140), nullable=True)
+    pix_chave: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     cod_operacao: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     cnae: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
     item_lc116: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)

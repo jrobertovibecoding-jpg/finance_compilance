@@ -406,6 +406,12 @@ def test_erp_titulos_retorna_rateios_categorizados(client):
 def test_gfd_rescisorio_individual_agrupado_por_colaborador(client):
     reg = _criar_tenant(client, "Empresa GFD Resc", "11.222.333/0001-81", "gfdresc@empresa.com.br")
     hdr = {"Authorization": f"Bearer {reg['access_token']}"}
+    pix_emv_rescisorio = (
+        "00020101021226890014br.gov.bcb.pix2567qrcodepix.caixa.gov.br/qr/v2/cobv/"
+        "gfd-rescisorio-9f8e7d6c5b4a321098765432152040000530398654071845.675802BR"
+        "5925CAIXA ECONOMICA FEDERAL  6008BRASILIA62070503***6304A1B2"
+    )
+    assert len(pix_emv_rescisorio) > 180
 
     r_doc = client.post(
         "/api/v2/erp/gravar-documento",
@@ -420,7 +426,9 @@ def test_gfd_rescisorio_individual_agrupado_por_colaborador(client):
             "valor_bruto": 1845.67,
             "ccusto": "21411 - Multa de FGTS",
             "solicitante": "RH",
-            "forma_pgto": "Guia / Arrecadação",
+            "forma_pgto": "PIX QR Code / Copia e Cola",
+            "pix_chave": pix_emv_rescisorio,
+            "dados_banco": pix_emv_rescisorio,
             "descricao": "GFD Rescisório [Colab: MARIA SILVA SANTOS]",
             "itens": [
                 {
@@ -444,6 +452,8 @@ def test_gfd_rescisorio_individual_agrupado_por_colaborador(client):
     assert r_list.status_code == 200, r_list.text
     t_gfd = next(x for x in r_list.json()["titulos"] if x["numero_doc"] == "GFD-RES-2026-12")
     assert t_gfd["tipo_doc"] == "GFD"
+    assert t_gfd["forma_pgto"] == "PIX QR CODE / COPIA E COLA"
+    assert t_gfd["pix_chave"] == pix_emv_rescisorio
     assert len(t_gfd["itens"]) == 1
     it = t_gfd["itens"][0]
     assert it["unidade"] == "FOLHA_COLAB"
@@ -456,6 +466,12 @@ def test_gfd_rescisorio_individual_agrupado_por_colaborador(client):
 def test_gfd_a_recolher_lote_rateio_colaboradores(client):
     reg = _criar_tenant(client, "Empresa GFD Mensal", "45.997.418/0001-53", "gfdmensal@empresa.com.br")
     hdr = {"Authorization": f"Bearer {reg['access_token']}"}
+    pix_emv_mensal = (
+        "00020101021226910014br.gov.bcb.pix2569qrcodepix.caixa.gov.br/qr/v2/cobv/"
+        "gfd-arecolher-11223344556677889900aabbccdd5204000053039865406730.755802BR"
+        "5925CAIXA ECONOMICA FEDERAL  6008BRASILIA62070503***6304C3D4"
+    )
+    assert len(pix_emv_mensal) > 180
 
     r_lote = client.post(
         "/api/v2/erp/pessoal/gravar-lotes",
@@ -467,9 +483,10 @@ def test_gfd_a_recolher_lote_rateio_colaboradores(client):
                     "ccusto": "Rateio Multi-Filial",
                     "categoria": "21406 - FGTS",
                     "favorecido": "CAIXA ECONOMICA FEDERAL - FGTS DIGITAL",
+                    "pix_chave": pix_emv_mensal,
                     "numero_doc": "GFD-2026-11",
                     "vencimento": "2026-12-20",
-                    "forma_pgto": "Guia / Arrecadação",
+                    "forma_pgto": "PIX QR Code / Copia e Cola",
                     "colaboradores": [
                         {"nome": "JOAO PEREIRA LIMA", "cpf": "111.222.333-44", "filial": "Boah - Matriz", "valor": 320.50},
                         {"nome": "ANA COSTA SOUZA", "cpf": "555.666.777-88", "filial": "Boah - Barra", "valor": 410.25},
@@ -485,6 +502,8 @@ def test_gfd_a_recolher_lote_rateio_colaboradores(client):
     assert r_list.status_code == 200, r_list.text
     t_gfd = next(x for x in r_list.json()["titulos"] if x["numero_doc"] == "GFD-2026-11")
     assert t_gfd["tipo_doc"] == "GFD"
+    assert t_gfd["forma_pgto"] == "PIX QR CODE / COPIA E COLA"
+    assert t_gfd["pix_chave"] == pix_emv_mensal
     assert len(t_gfd["itens"]) == 2
     nomes = {it["descricao"]: round(it["valor_total"], 2) for it in t_gfd["itens"]}
     assert nomes == {"JOAO PEREIRA LIMA": 320.50, "ANA COSTA SOUZA": 410.25}
