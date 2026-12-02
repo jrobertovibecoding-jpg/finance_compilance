@@ -401,3 +401,92 @@ def test_erp_titulos_retorna_rateios_categorizados(client):
     cats_t2 = [r["categoria"] for r in t2["rateios"]]
     assert "21102 - Condominio" in cats_t2
     assert "21104 - Energia Eletrica" in cats_t2
+
+
+def test_gfd_rescisorio_individual_agrupado_por_colaborador(client):
+    reg = _criar_tenant(client, "Empresa GFD Resc", "11.222.333/0001-81", "gfdresc@empresa.com.br")
+    hdr = {"Authorization": f"Bearer {reg['access_token']}"}
+
+    r_doc = client.post(
+        "/api/v2/erp/gravar-documento",
+        headers=hdr,
+        json={
+            "tipo_doc": "GFD",
+            "numero_doc": "GFD-RES-2026-12",
+            "favorecido": "CAIXA ECONOMICA FEDERAL - FGTS DIGITAL",
+            "cnpj": "00.360.305/0001-04",
+            "data_emissao": "2026-12-01",
+            "vencimento": "2026-12-10",
+            "valor_bruto": 1845.67,
+            "ccusto": "21411 - Multa de FGTS",
+            "solicitante": "RH",
+            "forma_pgto": "Guia / Arrecadação",
+            "descricao": "GFD Rescisório [Colab: MARIA SILVA SANTOS]",
+            "itens": [
+                {
+                    "numero_item": 1,
+                    "codigo_produto": "12345678909",
+                    "descricao": "MARIA SILVA SANTOS",
+                    "ncm": "Boah - Barra",
+                    "cfop": "",
+                    "unidade": "FOLHA_COLAB",
+                    "quantidade": 1,
+                    "valor_unitario": 1845.67,
+                    "valor_total": 1845.67,
+                }
+            ],
+        },
+    )
+    assert r_doc.status_code == 200, r_doc.text
+    assert r_doc.json()["itens_gravados"] == 1
+
+    r_list = client.get("/api/v2/erp/titulos", headers=hdr)
+    assert r_list.status_code == 200, r_list.text
+    t_gfd = next(x for x in r_list.json()["titulos"] if x["numero_doc"] == "GFD-RES-2026-12")
+    assert t_gfd["tipo_doc"] == "GFD"
+    assert len(t_gfd["itens"]) == 1
+    it = t_gfd["itens"][0]
+    assert it["unidade"] == "FOLHA_COLAB"
+    assert it["descricao"] == "MARIA SILVA SANTOS"
+    assert it["codigo"] == "12345678909"
+    assert it["ncm"] == "Boah - Barra"
+    assert round(it["valor_total"], 2) == 1845.67
+
+
+def test_gfd_a_recolher_lote_rateio_colaboradores(client):
+    reg = _criar_tenant(client, "Empresa GFD Mensal", "45.997.418/0001-53", "gfdmensal@empresa.com.br")
+    hdr = {"Authorization": f"Bearer {reg['access_token']}"}
+
+    r_lote = client.post(
+        "/api/v2/erp/pessoal/gravar-lotes",
+        headers=hdr,
+        json={
+            "lotes": [
+                {
+                    "filial": "Rateio Multi-Filial",
+                    "ccusto": "Rateio Multi-Filial",
+                    "categoria": "21406 - FGTS",
+                    "favorecido": "CAIXA ECONOMICA FEDERAL - FGTS DIGITAL",
+                    "numero_doc": "GFD-2026-11",
+                    "vencimento": "2026-12-20",
+                    "forma_pgto": "Guia / Arrecadação",
+                    "colaboradores": [
+                        {"nome": "JOAO PEREIRA LIMA", "cpf": "111.222.333-44", "filial": "Boah - Matriz", "valor": 320.50},
+                        {"nome": "ANA COSTA SOUZA", "cpf": "555.666.777-88", "filial": "Boah - Barra", "valor": 410.25},
+                    ],
+                }
+            ]
+        },
+    )
+    assert r_lote.status_code == 200, r_lote.text
+    assert r_lote.json()["lotes_criados"] == 1
+
+    r_list = client.get("/api/v2/erp/titulos", headers=hdr)
+    assert r_list.status_code == 200, r_list.text
+    t_gfd = next(x for x in r_list.json()["titulos"] if x["numero_doc"] == "GFD-2026-11")
+    assert t_gfd["tipo_doc"] == "GFD"
+    assert len(t_gfd["itens"]) == 2
+    nomes = {it["descricao"]: round(it["valor_total"], 2) for it in t_gfd["itens"]}
+    assert nomes == {"JOAO PEREIRA LIMA": 320.50, "ANA COSTA SOUZA": 410.25}
+    assert t_gfd["rateios_count"] == 2
+    assert round(sum(r["valor"] for r in t_gfd["rateios"]), 2) == 730.75

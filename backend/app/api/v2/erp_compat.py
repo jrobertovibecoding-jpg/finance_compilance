@@ -4137,6 +4137,13 @@ def compat_gravar_lotes_pessoal(
             or f"{lote.categoria.split(' - ')[-1].strip()} — {lote.filial}".strip()[:200]
         )
         num_tx = f"DP-{uuid.uuid4().hex[:8].upper()}"
+        cat_upper = (lote.categoria or "").upper()
+        doc_upper = (lote.numero_doc or "").strip().upper()
+        tipo_doc_lote = (
+            "GFD"
+            if ("FGTS" in cat_upper or "GFD" in cat_upper or doc_upper.startswith("GFD"))
+            else "FOLHA_LOTE"
+        )
 
         titulo = Titulo(
             tenant_id=ctx.tenant_id,
@@ -4144,7 +4151,7 @@ def compat_gravar_lotes_pessoal(
             centro_custo_id=cc_obj.id if cc_obj else None,
             plano_conta_id=pc_obj.id if pc_obj else None,
             tipo_movimento="PAGAR",
-            tipo_documento="FOLHA_LOTE",
+            tipo_documento=tipo_doc_lote,
             numero_tx=num_tx,
             numero_documento=lote.numero_doc.strip()[:60] or num_tx,
             favorecido_nome=fav_nome,
