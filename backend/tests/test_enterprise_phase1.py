@@ -272,3 +272,132 @@ def test_previsoes_lote_efetivar_permanece_na_lista_e_excluir(client):
     assert r_del.status_code == 200
     r_final = client.get("/api/v2/erp/previsoes", headers=hdr)
     assert len(r_final.json()["previsoes"]) == 2
+
+
+def test_excluir_titulos_em_lote_com_isolamento_tenant(client):
+    reg_a = _criar_tenant(client, "Lote Exclui A", "11.222.333/0001-81", "lote_a@empresa.com.br")
+    reg_b = _criar_tenant(client, "Lote Exclui B", "45.997.418/0001-53", "lote_b@empresa.com.br")
+    hdr_a = {"Authorization": f"Bearer {reg_a['access_token']}"}
+    hdr_b = {"Authorization": f"Bearer {reg_b['access_token']}"}
+
+    ids_a = []
+    for idx in range(1, 4):
+        r_tit = client.post(
+            "/api/v2/titulos",
+            headers=hdr_a,
+            json={
+                "empresa_id": reg_a["empresa_padrao_id"],
+                "numero_documento": f"CTE-LOTE-{idx}",
+                "favorecido_nome": "TEX COURIER S.A",
+                "dt_emissao": "2026-12-01",
+                "dt_vencimento": "2026-12-10",
+                "valor_bruto": "25.00",
+            },
+        )
+        assert r_tit.status_code == 201, r_tit.text
+        ids_a.append(r_tit.json()["id"])
+
+    # Tenant B tenta excluir títulos do Tenant A -> nada é excluído
+    r_b = client.post("/api/v2/erp/titulos/excluir-lote", headers=hdr_b, json={"ids": ids_a[:2]})
+    assert r_b.status_code == 200, r_b.text
+    assert r_b.json()["excluidos"] == 0
+    assert r_b.json()["nao_encontrados"] == 2
+
+    r_list_before = client.get("/api/v2/erp/titulos", headers=hdr_a)
+    assert r_list_before.status_code == 200
+    assert r_list_before.json()["total"] == 3
+
+    # Tenant A exclui 2 títulos em lote (aceita tanto UUID puro quanto prefixo NOTA_) -> resta apenas o 3º
+    r_a = client.post(
+        "/api/v2/erp/titulos/excluir-lote",
+        headers=hdr_a,
+        json={"ids": [f"NOTA_{ids_a[0]}", ids_a[1]]},
+    )
+    assert r_a.status_code == 200, r_a.text
+    assert r_a.json()["excluidos"] == 2
+    assert r_a.json()["nao_encontrados"] == 0
+
+    r_list_after = client.get("/api/v2/erp/titulos", headers=hdr_a)
+    assert r_list_after.status_code == 200
+    assert r_list_after.json()["total"] == 1
+    assert r_list_after.json()["titulos"][0]["id"] == f"NOTA_{ids_a[2]}"
+
+    # Lista vazia deve retornar 400
+    r_empty = client.post("/api/v2/erp/titulos/excluir-lote", headers=hdr_a, json={"ids": []})
+    assert r_empty.status_code == 400
+
+
+def test_erp_titulos_retorna_rateios_categorizados(client):
+    reg = _criar_tenant(client, "Empresa Rateio", "11.222.333/0001-81", "rateio@empresa.com.br")
+    hdr = {"Authorization": f"Bearer {reg['access_token']}"}
+
+    # Caso 1: Modal de Rateio via POST /api/v2/erp/gravar-documento
+    r_doc = client.post(
+        "/api/v2/erp/gravar-documento",
+        headers=hdr,
+        json={
+            "tipo_doc": "CONTRATO",
+            "numero_doc": "LOC-2026-12",
+            "favorecido": "CONSORCIO NACIGUAT SHOP BAHIA",
+            "cnpj": "11.222.333/0001-81",
+            "data_emissao": "2026-12-01",
+            "vencimento": "2026-12-01",
+            "valor_bruto": 15140.45,
+            "ccusto": "Administrativo / Diretoria",
+            "rateios": [
+                {"loja": "Matriz / Geral", "categoria": "21102 - Condominio", "rubrica": "Condominio", "valor": 8000.00},
+                {"loja": "Matriz / Geral", "categoria": "21104 - Energia Eletrica", "rubrica": "Energia", "valor": 5140.45},
+                {"loja": "Matriz / Geral", "categoria": "21106 - Fundo De Promoção/Reserva", "rubrica": "FPP", "valor": 2000.00},
+            ],
+        },
+    )
+    assert r_doc.status_code == 200, r_doc.text
+    assert r_doc.json()["rateios_gravados"] == 3
+
+    # Caso 2: Central SaaS v2 via POST /api/v2/titulos + POST /api/v2/titulos/{id}/rateios (sem plano_conta_id)
+    r_tit2 = client.post(
+        "/api/v2/titulos",
+        headers=hdr,
+        json={
+            "empresa_id": reg["empresa_padrao_id"],
+            "numero_documento": "BOL-SHOP-02",
+            "favorecido_nome": "SHOPPING BARRA",
+            "dt_emissao": "2026-12-01",
+            "dt_vencimento": "2026-12-05",
+            "valor_bruto": "1000.00",
+        },
+    )
+    assert r_tit2.status_code == 201, r_tit2.text
+    tit2_id = r_tit2.json()["id"]
+
+    r_rat2 = client.post(
+        f"/api/v2/titulos/{tit2_id}/rateios",
+        headers=hdr,
+        json={
+            "itens": [
+                {"rubrica": "CONDOMINIO", "valor": "600.00"},
+                {"rubrica": "ENERGIA", "valor": "400.00"},
+            ]
+        },
+    )
+    assert r_rat2.status_code == 200, r_rat2.text
+
+    r_list = client.get("/api/v2/erp/titulos", headers=hdr)
+    assert r_list.status_code == 200, r_list.text
+    tits = r_list.json()["titulos"]
+
+    t1 = next(x for x in tits if x["numero_doc"] == "LOC-2026-12")
+    assert t1["rateios_count"] == 3
+    assert len(t1["rateios"]) == 3
+    cats_t1 = [r["categoria"] for r in t1["rateios"]]
+    assert "21102 - Condominio" in cats_t1
+    assert "21104 - Energia Eletrica" in cats_t1
+    assert "21106 - Fundo De Promoção/Reserva" in cats_t1
+    assert round(sum(r["valor"] for r in t1["rateios"]), 2) == 15140.45
+
+    t2 = next(x for x in tits if x["numero_doc"] == "BOL-SHOP-02")
+    assert t2["rateios_count"] == 2
+    assert len(t2["rateios"]) == 2
+    cats_t2 = [r["categoria"] for r in t2["rateios"]]
+    assert "21102 - Condominio" in cats_t2
+    assert "21104 - Energia Eletrica" in cats_t2

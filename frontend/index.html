@@ -11144,10 +11144,12 @@
       dataCriacao: hoje,
       data_emissao: data_emissao || hoje,
       itens: window.xmlItensNFeAtual || [],
+      rateios: (window.rateioLancamentoAtual || []).map(r => ({ ...r })),
       status: 'PENDENTE'
     });
     window.xmlItensNFeAtual = [];
     window.xmlParcelasNFeAtual = [];
+    window.rateioLancamentoAtual = [];
     window._xmlRetencoesAtivasLock = false;
 
     impostos.forEach(imp => {
@@ -14471,13 +14473,84 @@
   }
 
   // 1. RELATÓRIO A: TÍTULOS A PAGAR POR VENCIMENTO (POSIÇÃO ANALÍTICA & DIÁRIA)
+  function _expandirTitulosPorRateio(lista) {
+    const out = [];
+    (lista || []).forEach(t => {
+      const isImp = t.tipo === 'IMPOSTO' || String(t.id || '').startsWith('IMP_') || String(t.tipo || '').startsWith('IMPOSTO_');
+      const rats = !isImp && Array.isArray(t.rateios)
+        ? t.rateios.filter(r => (Number(r.valor) || 0) > 0)
+        : [];
+      if (rats.length === 0) {
+        out.push(t);
+        return;
+      }
+
+      const valBase = Number(t.valor || 0);
+      const somaRat = rats.reduce((acc, r) => acc + (Number(r.valor) || 0), 0);
+      const precisaEscalar = somaRat > 0 && Math.abs(somaRat - valBase) > 0.05;
+      const histOrig = typeof limparHistoricoRedundante === 'function'
+        ? limparHistoricoRedundante(t.descricao || t.historico || '')
+        : (t.descricao || t.historico || '');
+
+      let acum = 0;
+      rats.forEach((r, idx) => {
+        const valR = Number(r.valor || 0);
+        let valSlice = valR;
+        if (precisaEscalar) {
+          valSlice = (idx === rats.length - 1)
+            ? Number((valBase - acum).toFixed(2))
+            : Number(((valR / somaRat) * valBase).toFixed(2));
+          acum += valSlice;
+        }
+
+        const catFinal = (r.categoria || '').trim() || (r.rubrica || '').trim() || t.ccusto || 'Geral / Não Classificado';
+        const obsRaw = (r.observacao || '').trim();
+        let obsClean = obsRaw;
+        if (obsClean && catFinal && obsClean.startsWith(catFinal)) {
+          obsClean = obsClean.slice(catFinal.length).replace(/^[\s•\-–]+/, '').trim();
+        }
+        const lojaTxt = (r.loja || '').trim();
+        const rubTxt = (r.rubrica || '').trim();
+        const rubShow = (rubTxt && rubTxt.toUpperCase() !== 'RATEIO' && rubTxt.toLowerCase() !== catFinal.toLowerCase() && rubTxt.toLowerCase() !== obsClean.toLowerCase())
+          ? rubTxt
+          : '';
+        const detalhe = [lojaTxt, obsClean || rubShow].filter(Boolean).join(' • ');
+        const pctNum = Number(r.percentual || 0);
+        const pctTxt = pctNum > 0 ? pctNum.toFixed(1) : (somaRat > 0 ? ((valR / somaRat) * 100).toFixed(1) : '0.0');
+        const descSlice = `Rateio (${pctTxt}%): ${detalhe || catFinal}${histOrig ? ' — ' + histOrig : ''}`;
+
+        out.push({
+          ...t,
+          ccusto: catFinal,
+          valor: valSlice,
+          valor_bruto: valR,
+          descricao: descSlice,
+          historico: descSlice,
+          _isRateioSlice: true
+        });
+      });
+    });
+    return out;
+  }
+
   function gerarHtmlRelatorioVencimento() {
-    // Atualiza opções reais de Categoria Contábil preservando a seleção atual
+    // Atualiza opções reais de Categoria Contábil preservando a seleção atual (incluindo categorias dos rateios)
     const selCatEl = document.getElementById('rel-filtro-ccusto');
     if (selCatEl) {
       const catAt = selCatEl.value || 'TODOS';
       const catsSet = new Set();
-      (titulos || []).forEach(t => { if (t.ccusto) catsSet.add(String(t.ccusto).trim()); });
+      (titulos || []).forEach(t => {
+        if (Array.isArray(t.rateios) && t.rateios.some(r => (Number(r.valor) || 0) > 0)) {
+          t.rateios.forEach(r => {
+            if ((Number(r.valor) || 0) > 0) {
+              const cRat = (r.categoria || '').trim() || (r.rubrica || '').trim();
+              if (cRat) catsSet.add(cRat);
+            }
+          });
+        } else if (t.ccusto) {
+          catsSet.add(String(t.ccusto).trim());
+        }
+      });
       const catsOrd = Array.from(catsSet).sort((a, b) => a.localeCompare(b, 'pt-BR'));
       const optsHtml = '<option value="TODOS">Todas as Categorias</option>' + catsOrd.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
       if (selCatEl.innerHTML !== optsHtml) {
@@ -14501,7 +14574,11 @@
       return up === pgtoFiltro.toUpperCase();
     };
 
-    const filtrados = (titulos || []).filter(t => {
+    const baseVenc = (agruparPor === 'CATEGORIA' || ccusto !== 'TODOS')
+      ? _expandirTitulosPorRateio(titulos)
+      : (titulos || []);
+
+    const filtrados = baseVenc.filter(t => {
       const dt = t.vencimento;
       if (dt && (dt < dataIni || dt > dataFim)) return false;
       const isConc = t.situacao === 'CONCILIADO' || t.status === 'CONCILIADO';
@@ -14860,7 +14937,7 @@
   function gerarHtmlRelatorioCentroCusto() {
     const { dataIni, dataFim, ccusto } = obterFiltrosRelatorio();
 
-    const filtrados = (titulos || []).filter(t => {
+    const filtrados = _expandirTitulosPorRateio(titulos).filter(t => {
       const dt = t.vencimento;
       if (dt && (dt < dataIni || dt > dataFim)) return false;
       if (ccusto !== 'TODOS' && t.ccusto !== ccusto) return false;
@@ -15867,7 +15944,7 @@
       FRETES: 'Fretes & Logística (CT-e e Transportadoras)'
     };
 
-    const filtrados = (titulos || []).filter(t => {
+    const filtrados = _expandirTitulosPorRateio(titulos).filter(t => {
       if (t.tipo === 'IMPOSTO' || String(t.id || '').startsWith('IMP_')) return false;
       const dt = (t.vencimento || t.data_emissao || '').slice(0, 10);
       if (dt && (dt < dataIni || dt > dataFim)) return false;
@@ -16338,7 +16415,7 @@
     const catPorMes = {};
     const precosItens = {};
 
-    (titulos || []).forEach(t => {
+    _expandirTitulosPorRateio(titulos).forEach(t => {
       if (t.tipo === 'IMPOSTO' || String(t.id || '').startsWith('IMP_')) return;
       const dt = (t.vencimento || t.data_emissao || '').slice(0, 10);
       if (!dt || dt.length < 7) return;
@@ -16353,8 +16430,8 @@
       if (!catPorMes[cat]) catPorMes[cat] = {};
       catPorMes[cat][ym] = (catPorMes[cat][ym] || 0) + val;
 
-      // Coleta histórico de preços unitários de itens NF-e (ignora colaboradores de folha/DP)
-      if (Array.isArray(t.itens) && !['FOLHA', 'FOLHA_LOTE', 'DOMINGO_FERIADO', 'FERIAS', 'RESCISAO', 'PESSOAL_DP'].includes(String(t.tipo_doc || '').toUpperCase())) {
+      // Coleta histórico de preços unitários de itens NF-e (ignora colaboradores de folha/DP e fatias de rateio)
+      if (!t._isRateioSlice && Array.isArray(t.itens) && !['FOLHA', 'FOLHA_LOTE', 'DOMINGO_FERIADO', 'FERIAS', 'RESCISAO', 'PESSOAL_DP'].includes(String(t.tipo_doc || '').toUpperCase())) {
         t.itens.forEach(it => {
           if (String(it.unidade || '').toUpperCase() === 'FOLHA_COLAB') return;
           const desc = String(it.descricao || '').trim().toUpperCase();
@@ -17921,7 +17998,10 @@
       });
     } else if (relatorioAtivo === 'ccusto') {
       csv = 'Centro_Custo;Documento;Favorecido;Vencimento;Valor_Liquido;Situacao\n';
-      (titulos || []).forEach(t => {
+      _expandirTitulosPorRateio(titulos).forEach(t => {
+        const dt = t.vencimento;
+        if (dt && (dt < dataIni || dt > dataFim)) return;
+        if (ccusto !== 'TODOS' && t.ccusto !== ccusto) return;
         csv += `"${t.ccusto || 'Geral'}";"${t.numero_doc || ''}";"${t.favorecido || ''}";"${t.vencimento || ''}";"${Number(t.valor || 0).toFixed(2)}";"${t.situacao || 'PENDENTE'}"\n`;
       });
     } else if (relatorioAtivo === 'itens') {

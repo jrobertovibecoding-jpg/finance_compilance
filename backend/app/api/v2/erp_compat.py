@@ -636,6 +636,66 @@ def compat_salvar_fornecedor(
 # TÍTULOS A PAGAR & IMPOSTOS RETIDOS
 # ---------------------------------------------------------------------------
 
+_RUBRICA_PLANO_FALLBACK = {
+    "ALUGUEL": ("21101", "21101 - Aluguel"),
+    "ALUGUEL_PERCENTUAL": ("22205", "22205 - Aluguel Percentual"),
+    "CONDOMINIO": ("21102", "21102 - Condominio"),
+    "AGUA": ("21103", "21103 - Agua E Esgotos"),
+    "AGUA_E_ESGOTOS": ("21103", "21103 - Agua E Esgotos"),
+    "ENERGIA": ("21104", "21104 - Energia Eletrica"),
+    "ENERGIA_ELETRICA": ("21104", "21104 - Energia Eletrica"),
+    "FPP": ("21106", "21106 - Fundo De Promoção/Reserva"),
+    "FUNDO_PROMOCAO": ("21106", "21106 - Fundo De Promoção/Reserva"),
+    "FUNDO_DE_PROMOCAO": ("21106", "21106 - Fundo De Promoção/Reserva"),
+    "PROMOCAO": ("21106", "21106 - Fundo De Promoção/Reserva"),
+    "SEGURO": ("21109", "21109 - Seguros Loja/Imóvel"),
+    "SEGUROS": ("21109", "21109 - Seguros Loja/Imóvel"),
+    "IPTU": ("21901", "21901 - IPTU"),
+}
+
+
+def _norm_rubrica_key(texto: str) -> str:
+    sem_acento = "".join(
+        ch for ch in unicodedata.normalize("NFKD", texto or "") if not unicodedata.combining(ch)
+    )
+    return re.sub(r"[^A-Z0-9]+", "_", sem_acento.upper()).strip("_")
+
+
+def _rotulo_categoria_rateio(
+    r: TituloRateio,
+    pc_map: dict[str, str],
+    pc_by_code: dict[str, str],
+    cc_map: dict[str, str],
+    cc_fallback: str,
+) -> str:
+    if r.plano_conta_id and r.plano_conta_id in pc_map:
+        return pc_map[r.plano_conta_id]
+
+    obs_first = (r.observacao or "").split(" • ", 1)[0].strip()
+    if obs_first:
+        m_obs = re.match(r"^(\d{3,6})\s*-\s*(.+)$", obs_first)
+        if m_obs:
+            cod_obs = m_obs.group(1).strip()
+            return pc_by_code.get(cod_obs) or obs_first
+
+    rub_raw = (r.rubrica or "").strip()
+    if rub_raw:
+        rub_norm = _norm_rubrica_key(rub_raw)
+        if rub_norm in _RUBRICA_PLANO_FALLBACK:
+            cod_map, label_padrao = _RUBRICA_PLANO_FALLBACK[rub_norm]
+            return pc_by_code.get(cod_map) or label_padrao
+
+        m_rub = re.match(r"^(\d{3,6})\b", rub_raw)
+        if m_rub and m_rub.group(1) in pc_by_code:
+            return pc_by_code[m_rub.group(1)]
+
+        cc_nome = (cc_map.get(r.centro_custo_id or "") or "").strip()
+        if rub_raw.upper() not in ("RATEIO", "OUTROS") and rub_raw.lower() != cc_nome.lower():
+            return rub_raw
+
+    return cc_fallback
+
+
 @router.get("/titulos")
 def compat_listar_titulos(
     status: Optional[str] = Query(None),
@@ -658,7 +718,7 @@ def compat_listar_titulos(
 
     impostos_map: dict[str, list[TituloImposto]] = {}
     itens_map: dict[str, list[TituloItem]] = {}
-    rateios_count: dict[str, int] = {}
+    rateios_map: dict[str, list[TituloRateio]] = {}
     anexos_count: dict[str, int] = {}
     if tit_ids:
         for imp in (
@@ -674,13 +734,13 @@ def compat_listar_titulos(
             .all()
         ):
             itens_map.setdefault(it.titulo_id, []).append(it)
-        for tid, cnt in (
-            db.query(TituloRateio.titulo_id, func.count(TituloRateio.id))
+        for rat in (
+            db.query(TituloRateio)
             .filter(TituloRateio.tenant_id == ctx.tenant_id, TituloRateio.titulo_id.in_(tit_ids))
-            .group_by(TituloRateio.titulo_id)
+            .order_by(TituloRateio.id.asc())
             .all()
         ):
-            rateios_count[tid] = cnt
+            rateios_map.setdefault(rat.titulo_id, []).append(rat)
         for tid, cnt in (
             db.query(DocumentoAnexo.entidade_id, func.count(DocumentoAnexo.id))
             .filter(
@@ -732,10 +792,9 @@ def compat_listar_titulos(
         c.id: c.nome
         for c in db.query(CentroCusto).filter(CentroCusto.tenant_id == ctx.tenant_id).all()
     }
-    pc_map = {
-        p.id: f"{p.codigo} - {p.nome}"
-        for p in db.query(PlanoConta).filter(PlanoConta.tenant_id == ctx.tenant_id).all()
-    }
+    planos_db = db.query(PlanoConta).filter(PlanoConta.tenant_id == ctx.tenant_id).all()
+    pc_map = {p.id: f"{p.codigo} - {p.nome}" for p in planos_db}
+    pc_by_code = {str(p.codigo).strip(): f"{p.codigo} - {p.nome}" for p in planos_db}
 
     saida = []
     for t in titulos_db:
@@ -743,6 +802,7 @@ def compat_listar_titulos(
         n_status = "CONCILIADO" if is_pago else "PENDENTE"
         n_situacao = "BAIXADO" if is_pago else "ABERTO"
         cc_label = pc_map.get(t.plano_conta_id or "") or cc_map.get(t.centro_custo_id or "") or "Geral"
+        rats_t = rateios_map.get(t.id, [])
 
         saida.append({
             "id": f"NOTA_{t.id}",
@@ -751,7 +811,21 @@ def compat_listar_titulos(
             "empresa_id": t.empresa_id,
             "centro_custo_id": t.centro_custo_id,
             "plano_conta_id": t.plano_conta_id,
-            "rateios_count": rateios_count.get(t.id, 0),
+            "rateios_count": len(rats_t),
+            "rateios": [
+                {
+                    "id": r.id,
+                    "centro_custo_id": r.centro_custo_id,
+                    "plano_conta_id": r.plano_conta_id,
+                    "loja": cc_map.get(r.centro_custo_id or "") or "",
+                    "categoria": _rotulo_categoria_rateio(r, pc_map, pc_by_code, cc_map, cc_label),
+                    "rubrica": r.rubrica or "",
+                    "valor": float(to_dec(r.valor)),
+                    "percentual": float(r.percentual or 0),
+                    "observacao": r.observacao or "",
+                }
+                for r in rats_t
+            ],
             "anexos_count": anexos_count.get(t.id, 0),
             "primeiro_anexo_id": (primeiro_anexo_map.get(t.id) or ("", ""))[0],
             "primeiro_anexo_nome": (primeiro_anexo_map.get(t.id) or ("", ""))[1],
@@ -1314,6 +1388,88 @@ def compat_excluir_titulo(
     db.delete(titulo)
     db.commit()
     return {"success": True, "message": "Título excluído com sucesso."}
+
+
+@router.post("/titulos/excluir-lote")
+def compat_excluir_titulos_lote(
+    payload: dict[str, Any],
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    raw_ids = payload.get("ids") or payload.get("id_refs") or []
+    if not isinstance(raw_ids, list):
+        raise HTTPException(status_code=400, detail="Lista de IDs inválida.")
+
+    ids_unicos: list[str] = []
+    vistos: set[str] = set()
+    for item in raw_ids:
+        val = str(item or "").strip()
+        if val and val not in vistos:
+            vistos.add(val)
+            ids_unicos.append(val)
+
+    if not ids_unicos:
+        raise HTTPException(status_code=400, detail="Informe ao menos 1 título para excluir em lote.")
+    if len(ids_unicos) > 500:
+        raise HTTPException(status_code=400, detail="Limite máximo de 500 títulos por exclusão em lote.")
+
+    excluidos_titulos: list[str] = []
+    excluidos_impostos: list[str] = []
+    amostra_docs: list[str] = []
+    nao_encontrados = 0
+
+    for id_ref in ids_unicos:
+        tipo_ref, obj_id = _strip_ref_id(id_ref)
+        if tipo_ref == "IMPOSTO":
+            imp = (
+                db.query(TituloImposto)
+                .filter(TituloImposto.id == obj_id, TituloImposto.tenant_id == ctx.tenant_id)
+                .first()
+            )
+            if not imp:
+                nao_encontrados += 1
+                continue
+            excluidos_impostos.append(imp.id)
+            if len(amostra_docs) < 20:
+                amostra_docs.append(f"IMP:{imp.tipo_imposto or imp.numero_documento or imp.id}")
+            db.delete(imp)
+        else:
+            titulo = (
+                db.query(Titulo)
+                .filter(Titulo.id == obj_id, Titulo.tenant_id == ctx.tenant_id)
+                .first()
+            )
+            if not titulo:
+                nao_encontrados += 1
+                continue
+            excluidos_titulos.append(titulo.id)
+            if len(amostra_docs) < 20:
+                amostra_docs.append(str(titulo.numero_documento or titulo.id))
+            db.delete(titulo)
+
+    total_excluidos = len(excluidos_titulos) + len(excluidos_impostos)
+    if total_excluidos > 0:
+        registrar_audit_v2(
+            db,
+            ctx.tenant_id,
+            ctx.usuario,
+            "EXCLUIR_TITULOS_LOTE_ERP",
+            "titulos",
+            f"lote:{total_excluidos}",
+            dados_antes={
+                "qtd_titulos": len(excluidos_titulos),
+                "qtd_impostos": len(excluidos_impostos),
+                "amostra_docs": amostra_docs[:20],
+            },
+            ip=extrair_ip(request),
+        )
+    db.commit()
+    return {
+        "success": True,
+        "excluidos": total_excluidos,
+        "nao_encontrados": nao_encontrados,
+    }
 
 
 # ---------------------------------------------------------------------------
