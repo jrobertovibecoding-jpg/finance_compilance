@@ -17712,7 +17712,7 @@
     const lista = Object.values(porForn).sort((a, b) => b.total - a.total);
 
     return `
-      ${gerarCabecalhoRelatorioBimer('EXTRATO CONSOLIDADO POR FORNECEDOR & FACCIONISTA', `Visão agrupada de NFs, romaneios e somatórios pagos com rastreabilidade de comprovantes • ${lista.length} favorecido(s)`)}
+      ${gerarCabecalhoRelatorio('EXTRATO CONSOLIDADO POR FORNECEDOR & FACCIONISTA', `Visão agrupada de NFs, romaneios e somatórios pagos com rastreabilidade de comprovantes • ${lista.length} favorecido(s)`)}
       <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px;">
         <div style="background:#f8fafc;border:1px solid #cbd5e1;border-left:4px solid #334155;padding:8px 10px;border-radius:4px;">
           <div style="font-size:9px;font-weight:700;color:#475569;text-transform:uppercase;">Total no Período</div>
@@ -17850,7 +17850,7 @@
     const totSemComp = semCompTitulos.reduce((s, t) => s + Number(t.valor_liquido ?? t.valor ?? 0), 0);
 
     return `
-      ${gerarCabecalhoRelatorioBimer('AUDITORIA DE DOSSIÊ — PAGOS SEM COMPROVANTE', `Conferência de rastreabilidade de títulos baixados sem comprovante anexado • ${pagos.length} pago(s) no período`)}
+      ${gerarCabecalhoRelatorio('AUDITORIA DE DOSSIÊ — PAGOS SEM COMPROVANTE', `Conferência de rastreabilidade de títulos baixados sem comprovante anexado • ${pagos.length} pago(s) no período`)}
       <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px;">
         <div style="background:#f8fafc;border:1px solid #cbd5e1;border-left:4px solid #334155;padding:8px 10px;border-radius:4px;">
           <div style="font-size:9px;font-weight:700;color:#475569;text-transform:uppercase;">Total Pago no Período</div>

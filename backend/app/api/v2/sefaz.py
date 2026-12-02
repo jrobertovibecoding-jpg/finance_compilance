@@ -177,7 +177,6 @@ async def salvar_certificado_a1(
         ip=extrair_ip(request),
     )
     db.commit()
-    db.refresh(cert)
 
     aviso = (
         f"ATENÇÃO: Este certificado venceu em {meta['valido_ate'].strftime('%d/%m/%Y')}. "
