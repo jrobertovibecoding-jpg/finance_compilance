@@ -2093,10 +2093,70 @@
             <div style="font-size: 18px; font-weight: 800; color: #dc2626; font-family: monospace;" id="modal-vinc-extrato-valor">R$ 0,00</div>
           </div>
         </div>
-        <!-- BARRA DE BUSCA -->
-        <div style="padding: 10px 18px; border-bottom: 1px solid #e2e8f0; display: flex; gap: 10px; align-items: center;">
-          <input type="text" id="modal-vinc-busca" placeholder="Buscar por fornecedor, NF ou descrição..." oninput="filtrarTitulosModal()" style="flex: 1; padding: 6px 10px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px;">
+        <!-- BARRA DE BUSCA + BOTÃO DE LANÇAMENTO RÁPIDO -->
+        <div style="padding: 10px 18px; border-bottom: 1px solid #e2e8f0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+          <input type="text" id="modal-vinc-busca" placeholder="Buscar por fornecedor, NF ou descrição..." oninput="filtrarTitulosModal()" style="flex: 1; min-width: 220px; padding: 6px 10px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px;">
           <span style="font-size: 10px; color: #334155; white-space: nowrap;" id="modal-vinc-contador">0 títulos pendentes</span>
+          <button type="button" id="modal-vinc-btn-toggle-novo" onclick="alternarPainelLancamentoRapidoExtrato()" class="tool-btn" style="background: #1d4ed8; color: #ffffff; border-color: #1e40af; font-weight: 700; padding: 5px 11px; font-size: 11px; white-space: nowrap;" title="Lançar despesa/tarifa do extrato direto no Contas a Pagar e conciliar na hora">+ Lançar Despesa / Tarifa</button>
+        </div>
+
+        <!-- PAINEL COLAPSÁVEL: LANÇAR E CONCILIAR DIRETO DO EXTRATO -->
+        <div id="modal-vinc-panel-novo" style="display: none; background: #eff6ff; border-bottom: 2px solid #93c5fd; padding: 12px 18px;">
+          <div style="font-size: 10.5px; font-weight: 800; color: #1e3a8a; text-transform: uppercase; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center;">
+            <span>Novo Lançamento Direto do Extrato (Grava no Pagar &amp; Concilia Automaticamente)</span>
+            <span id="modal-vinc-novo-valor-badge" style="font-family: monospace; color: #059669; font-weight: 800;">R$ 0,00</span>
+          </div>
+          <div style="display: grid; grid-template-columns: 1.5fr 1fr 0.9fr; gap: 8px; margin-bottom: 8px;">
+            <div>
+              <label style="display: block; font-size: 10px; font-weight: 700; color: #1e3a8a;">Favorecido / Banco *</label>
+              <input type="text" id="modal-vinc-novo-fav" placeholder="Ex: ITAU UNIBANCO S/A" style="width: 100%; padding: 5px 7px; font-size: 11px; border: 1px solid #93c5fd; border-radius: 4px; background: #ffffff; font-weight: 600;">
+            </div>
+            <div>
+              <label style="display: block; font-size: 10px; font-weight: 700; color: #1e3a8a;">CNPJ / CPF</label>
+              <input type="text" id="modal-vinc-novo-cnpj" placeholder="00.000.000/0001-00" style="width: 100%; padding: 5px 7px; font-size: 11px; font-family: monospace; border: 1px solid #93c5fd; border-radius: 4px; background: #ffffff;">
+            </div>
+            <div>
+              <label style="display: block; font-size: 10px; font-weight: 700; color: #1e3a8a;">Nº Documento *</label>
+              <input type="text" id="modal-vinc-novo-doc" placeholder="Ex: OFX-TAR-20261202" style="width: 100%; padding: 5px 7px; font-size: 11px; border: 1px solid #93c5fd; border-radius: 4px; background: #ffffff; font-weight: 600;">
+            </div>
+          </div>
+          <div style="display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 8px; margin-bottom: 8px;">
+            <div>
+              <label style="display: block; font-size: 10px; font-weight: 700; color: #1e3a8a;">Categoria / Plano de Contas *</label>
+              <input type="text" id="modal-vinc-novo-cat" list="lista-categorias-oficiais" placeholder="Ex: 21601 - Tarifas Bancárias" style="width: 100%; padding: 5px 7px; font-size: 11px; border: 1px solid #93c5fd; border-radius: 4px; background: #ffffff; font-weight: 600;" autocomplete="off">
+            </div>
+            <div>
+              <label style="display: block; font-size: 10px; font-weight: 700; color: #1e3a8a;">Loja / Unidade</label>
+              <select id="modal-vinc-novo-loja" style="width: 100%; padding: 5px 7px; font-size: 11px; border: 1px solid #93c5fd; border-radius: 4px; background: #ffffff;">
+                <option value="Matriz / Geral">Matriz / Geral</option>
+                <option value="Loja Barra">Loja Barra</option>
+                <option value="Loja SDB">Loja SDB</option>
+                <option value="Loja Paseo">Loja Paseo</option>
+                <option value="Loja Vilas">Loja Vilas</option>
+                <option value="Loja Horto">Loja Horto</option>
+                <option value="Atelier / Produção">Atelier / Produção</option>
+              </select>
+            </div>
+            <div>
+              <label style="display: block; font-size: 10px; font-weight: 700; color: #1e3a8a;">Forma de Pagamento</label>
+              <select id="modal-vinc-novo-forma" style="width: 100%; padding: 5px 7px; font-size: 11px; border: 1px solid #93c5fd; border-radius: 4px; background: #ffffff;">
+                <option value="Débito Automático">Débito Automático</option>
+                <option value="Transferência Bancária">Transferência Bancária</option>
+                <option value="PIX Chave CNPJ">PIX Chave CNPJ</option>
+                <option value="Boleto Itaú">Boleto Itaú</option>
+              </select>
+            </div>
+          </div>
+          <div style="display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap;">
+            <div style="flex: 1; min-width: 240px;">
+              <label style="display: block; font-size: 10px; font-weight: 700; color: #1e3a8a;">Descrição / Histórico</label>
+              <input type="text" id="modal-vinc-novo-desc" placeholder="Descrição da despesa ou tarifa do extrato..." style="width: 100%; padding: 5px 7px; font-size: 11px; border: 1px solid #93c5fd; border-radius: 4px; background: #ffffff;">
+            </div>
+            <div style="display: flex; gap: 6px;">
+              <button type="button" id="modal-vinc-btn-gravar-novo" onclick="gravarEConciliarLancamentoExtrato()" class="tool-btn primary" style="background: #059669; border-color: #047857; color: #ffffff; font-weight: 800; padding: 6px 12px; font-size: 11px;">✓ Gravar e Conciliar Agora</button>
+              <button type="button" onclick="alternarPainelLancamentoRapidoExtrato(false)" class="tool-btn" style="padding: 6px 10px; font-size: 11px;">Cancelar</button>
+            </div>
+          </div>
         </div>
         <!-- LISTA DE TÍTULOS COM CHECKBOX -->
         <div style="flex: 1; overflow-y: auto; max-height: 340px; padding: 0;">
@@ -14507,42 +14567,7 @@
   }
 
   function lancarTarifaRapida(extId) {
-    const ext = extratoBancario.find(e => e.id === extId);
-    if (!ext) return;
-
-    const idLanc = gerarProximoIdLancamento();
-    const novoTitulo = {
-      id: 'TIT_' + Date.now(),
-      numero_id: idLanc,
-      numero_doc: ext.fitid || 'TAR-' + Date.now().toString().slice(-4),
-      tipo_doc: 'FATURA',
-      tipo: 'DESPESA_GERAL',
-      cnpj: '60.701.190/0001-04',
-      favorecido: 'BANCO ITAÚ UNIBANCO S.A.',
-      descricao: ext.memo,
-      solicitante: 'Financeiro / Roberto',
-      ccusto: 'Despesas Bancárias / Administrativo',
-      forma_pgto: 'Débito em Conta Corrente',
-      vencimento: ext.data,
-      data_baixa: ext.data,
-      valor: ext.valor,
-      valor_bruto: ext.valor,
-      situacao: 'CONCILIADO',
-      status: 'CONCILIADO',
-      conciliado_com_extrato: ext.id,
-      historico: `Vlr. ref. ${ext.memo} [Aut: Financeiro] [C.Custo: Despesas Bancárias]`
-    };
-
-    titulos.push(novoTitulo);
-
-    ext.conciliado = true;
-    ext.titulo_id = novoTitulo.id;
-    ext.titulo_numero_id = idLanc;
-
-    salvarExtratoConciliacao();
-    renderizarGridTitulos();
-    atualizarTotaisGerais();
-    alert(`[SUCESSO] Tarifa bancária lançada e conciliada!\nTítulo gerado com ID ${idLanc}.`);
+    abrirModalVincular(extId, true);
   }
 
   function limparExtratoConciliacao() {
@@ -14574,7 +14599,225 @@
     });
   }
 
-  function abrirModalVincular(extId) {
+  function _sugerirDadosLancamentoExtrato(ext) {
+    const memoRaw = String(ext?.memo || '').trim();
+    const memoUp = memoRaw.toUpperCase();
+    const dtCompact = String(ext?.data || new Date().toISOString().slice(0, 10)).replace(/\D/g, '').slice(0, 8);
+    const fitidLimpo = String(ext?.fitid || '').replace(/[^A-Za-z0-9]/g, '');
+    const sufixo = (fitidLimpo.slice(-4) || String(Date.now()).slice(-4)).toUpperCase();
+
+    const mCnpj = memoRaw.match(/\b(\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}|\d{14})\b/);
+    const mCpf = !mCnpj ? memoRaw.match(/\b(\d{3}\.\d{3}\.\d{3}-\d{2})\b/) : null;
+    let cnpj = mCnpj ? formatarCnpjCpf(mCnpj[1]) : (mCpf ? formatarCnpjCpf(mCpf[1]) : '');
+    if (!cnpj && /ITAU|ITAÚ|UNIBANCO/i.test(memoUp)) {
+      cnpj = '60.701.190/0001-04';
+    }
+
+    let favorecido = '';
+    if (/ITAU|ITAÚ|UNIBANCO/i.test(memoUp)) favorecido = 'ITAU UNIBANCO S/A';
+    else if (/BANCO DO BRASIL|\bBB\b/i.test(memoUp)) favorecido = 'BANCO DO BRASIL S/A';
+    else if (/BRADESCO/i.test(memoUp)) favorecido = 'BANCO BRADESCO S/A';
+    else if (/SANTANDER/i.test(memoUp)) favorecido = 'BANCO SANTANDER (BRASIL) S/A';
+    else if (/CAIXA\s+ECON|CEF/i.test(memoUp)) favorecido = 'CAIXA ECONOMICA FEDERAL';
+    else if (/STONE/i.test(memoUp)) favorecido = 'STONE PAGAMENTOS S/A';
+    else if (/REDE\b/i.test(memoUp)) favorecido = 'REDE / ITAU';
+    else if (/CIELO/i.test(memoUp)) favorecido = 'CIELO S/A';
+    else if (/GETNET/i.test(memoUp)) favorecido = 'GETNET ADQUIRENCIA';
+    else {
+      favorecido = memoRaw
+        .replace(/\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/g, '')
+        .replace(/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g, '')
+        .replace(/\b\d{2}\/\d{2}(?:\/\d{2,4})?\b/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 100) || 'BANCO / DESPESA EXTRATO';
+    }
+
+    const ehTarifa = ext?.tipo === 'TARIFA' || /\b(tar|tarifa|tarifas|iof|cesta|pacote|anuidade|manut|cobranca|cobrança|ted|doc|pix\s+pgto|juros|multa)\b/i.test(memoUp);
+    const categoria = ehTarifa ? '21601 - Tarifas Bancárias' : '';
+    const numero_doc = (ehTarifa ? `OFX-TAR-${dtCompact}-${sufixo}` : `OFX-${dtCompact}-${sufixo}`).slice(0, 40);
+
+    return {
+      favorecido,
+      cnpj,
+      numero_doc,
+      categoria,
+      loja: 'Matriz / Geral',
+      forma_pgto: 'Débito Automático',
+      descricao: memoRaw || 'Débito importado via extrato OFX',
+    };
+  }
+
+  function alternarPainelLancamentoRapidoExtrato(forcar = null) {
+    const panel = document.getElementById('modal-vinc-panel-novo');
+    const btn = document.getElementById('modal-vinc-btn-toggle-novo');
+    if (!panel) return;
+    const abrir = forcar !== null ? Boolean(forcar) : (panel.style.display === 'none' || !panel.style.display);
+    panel.style.display = abrir ? 'block' : 'none';
+    if (btn) {
+      btn.textContent = abrir ? 'Fechar Lançamento Rápido' : '+ Lançar Despesa / Tarifa';
+      btn.style.background = abrir ? '#475569' : '#1d4ed8';
+      btn.style.borderColor = abrir ? '#334155' : '#1e40af';
+    }
+    if (abrir) {
+      const catEl = document.getElementById('modal-vinc-novo-cat');
+      const favEl = document.getElementById('modal-vinc-novo-fav');
+      if (catEl && !catEl.value.trim()) catEl.focus();
+      else if (favEl) favEl.focus();
+    }
+  }
+
+  async function gravarEConciliarLancamentoExtrato() {
+    const ext = (extratoBancario || []).find(e => String(e.id) === String(modalVincExtId));
+    if (!ext) {
+      alert('Movimento do extrato não encontrado.');
+      return;
+    }
+
+    const fav = (document.getElementById('modal-vinc-novo-fav')?.value || '').trim();
+    const cnpj = (document.getElementById('modal-vinc-novo-cnpj')?.value || '').trim();
+    const doc = (document.getElementById('modal-vinc-novo-doc')?.value || '').trim();
+    const cat = (document.getElementById('modal-vinc-novo-cat')?.value || '').trim();
+    const loja = document.getElementById('modal-vinc-novo-loja')?.value || 'Matriz / Geral';
+    const forma = document.getElementById('modal-vinc-novo-forma')?.value || 'Débito Automático';
+    const desc = (document.getElementById('modal-vinc-novo-desc')?.value || '').trim() || ext.memo || 'Despesa bancária via extrato OFX';
+    const valorExt = Number(ext.valor || 0);
+
+    if (!fav || !doc || !cat || !(valorExt > 0)) {
+      const faltando = [];
+      if (!fav) faltando.push('Favorecido / Banco');
+      if (!doc) faltando.push('Nº Documento');
+      if (!cat) faltando.push('Categoria / Plano de Contas');
+      if (!(valorExt > 0)) faltando.push('Valor válido no extrato');
+      alert('PREENCHIMENTO OBRIGATÓRIO:\nInforme: ' + faltando.join(', ') + '.');
+      if (!cat) document.getElementById('modal-vinc-novo-cat')?.focus();
+      else if (!fav) document.getElementById('modal-vinc-novo-fav')?.focus();
+      else if (!doc) document.getElementById('modal-vinc-novo-doc')?.focus();
+      return;
+    }
+
+    const btn = document.getElementById('modal-vinc-btn-gravar-novo');
+    const textoOrig = btn ? btn.textContent : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Gravando e conciliando...';
+    }
+
+    const descFinal = loja && loja !== 'Matriz / Geral' && !desc.toLowerCase().includes(loja.toLowerCase())
+      ? `${desc} • ${loja}`
+      : desc;
+    const histFinal = `${descFinal} [OFX ${formatarData(ext.data)}]`.trim();
+
+    try {
+      if (typeof isBackendOnline !== 'undefined' && isBackendOnline) {
+        const respDoc = await apiFetch(`${API_BASE}/gravar-documento`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tipo_doc: 'DESPESA_INTERNA',
+            numero_doc: doc,
+            favorecido: fav,
+            cnpj: cnpj || '00.000.000/0000-00',
+            data_emissao: ext.data,
+            data_entrada: ext.data,
+            vencimento: ext.data,
+            valor_bruto: valorExt,
+            historico: histFinal,
+            descricao: descFinal,
+            ccusto: cat,
+            solicitante: 'Financeiro',
+            contrato: '',
+            forma_pgto: forma,
+            dados_banco: '',
+            linha_dig: '',
+            cod_operacao: '',
+            cnae: '',
+            item_lc116: '',
+            impostos: [],
+            itens: [],
+            parcelas: [],
+            rateios: [],
+          }),
+        });
+        const resDoc = await respDoc.json().catch(() => ({}));
+        if (!respDoc.ok || !resDoc.nota_id) {
+          throw new Error(resDoc.detail || 'Erro ao gravar despesa no servidor.');
+        }
+
+        const respConc = await apiFetch(`${API_BASE}/conciliar-grupo`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            titulo_ids: [resDoc.nota_id],
+            extrato_fitid: ext.fitid || ext.id,
+            extrato_valor: valorExt,
+            extrato_data: ext.data,
+            extrato_memo: ext.memo,
+            tipo_diferenca: null,
+          }),
+        });
+        const resConc = await respConc.json().catch(() => ({}));
+        if (!respConc.ok) {
+          throw new Error(resConc.detail || 'Título criado, mas falhou ao conciliar com o extrato.');
+        }
+
+        ext.conciliado = true;
+        ext.titulo_id = 'NOTA_' + resDoc.nota_id;
+        ext.titulo_numero_id = resDoc.lote_tx || doc;
+        salvarExtratoConciliacao();
+        if (typeof carregarDadosIniciais === 'function') await carregarDadosIniciais();
+      } else {
+        const idLanc = gerarProximoIdLancamento();
+        const novoTitulo = {
+          id: 'TIT_' + Date.now(),
+          numero_id: idLanc,
+          numero_doc: doc,
+          tipo_doc: 'DESPESA_INTERNA',
+          tipo: 'DESPESA_GERAL',
+          cnpj: cnpj || '00.000.000/0000-00',
+          favorecido: fav,
+          descricao: descFinal,
+          solicitante: 'Financeiro',
+          ccusto: cat,
+          forma_pgto: forma,
+          vencimento: ext.data,
+          data_baixa: ext.data,
+          valor: valorExt,
+          valor_bruto: valorExt,
+          situacao: 'CONCILIADO',
+          status: 'CONCILIADO',
+          conciliado_com_extrato: ext.id,
+          historico: histFinal,
+        };
+        titulos.push(novoTitulo);
+        ext.conciliado = true;
+        ext.titulo_id = novoTitulo.id;
+        ext.titulo_numero_id = idLanc;
+        salvarExtratoConciliacao();
+      }
+
+      fecharModalVincular();
+      renderizarGridTitulos();
+      renderizarTelasConciliacao();
+      atualizarAgendaFinanceira();
+      atualizarBarraRodape();
+      atualizarTotaisGerais();
+      if (typeof mostrarToastSucesso === 'function') {
+        mostrarToastSucesso(`Despesa "${doc}" (${formatarMoeda(valorExt)}) lançada e conciliada!`);
+      } else {
+        alert(`[SUCESSO] Lançamento "${doc}" (${formatarMoeda(valorExt)}) gravado e conciliado com o extrato!`);
+      }
+    } catch (e) {
+      alert(`Erro ao gravar e conciliar lançamento: ${e.message}`);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = textoOrig || '✓ Gravar e Conciliar Agora';
+      }
+    }
+  }
+
+  function abrirModalVincular(extId, abrirNovo = false) {
     const ext = extratoBancario.find(e => e.id === extId);
     if (!ext) return;
     modalVincExtId = extId;
@@ -14582,6 +14825,26 @@
     document.getElementById('modal-vinc-extrato-desc').textContent = `${formatarData(ext.data)} — ${ext.memo}`;
     document.getElementById('modal-vinc-extrato-valor').textContent = `- ${formatarMoeda(ext.valor)}`;
     document.getElementById('modal-vinc-valor-ext').textContent = formatarMoeda(ext.valor);
+    const buscaEl = document.getElementById('modal-vinc-busca');
+    if (buscaEl) buscaEl.value = '';
+
+    const sug = _sugerirDadosLancamentoExtrato(ext);
+    const elNovoFav = document.getElementById('modal-vinc-novo-fav');
+    const elNovoCnpj = document.getElementById('modal-vinc-novo-cnpj');
+    const elNovoDoc = document.getElementById('modal-vinc-novo-doc');
+    const elNovoCat = document.getElementById('modal-vinc-novo-cat');
+    const elNovoLoja = document.getElementById('modal-vinc-novo-loja');
+    const elNovoForma = document.getElementById('modal-vinc-novo-forma');
+    const elNovoDesc = document.getElementById('modal-vinc-novo-desc');
+    const elNovoVal = document.getElementById('modal-vinc-novo-valor-badge');
+    if (elNovoFav) elNovoFav.value = sug.favorecido;
+    if (elNovoCnpj) elNovoCnpj.value = sug.cnpj;
+    if (elNovoDoc) elNovoDoc.value = sug.numero_doc;
+    if (elNovoCat) elNovoCat.value = sug.categoria;
+    if (elNovoLoja) elNovoLoja.value = sug.loja;
+    if (elNovoForma) elNovoForma.value = sug.forma_pgto;
+    if (elNovoDesc) elNovoDesc.value = sug.descricao;
+    if (elNovoVal) elNovoVal.textContent = formatarMoeda(ext.valor || 0);
 
     const pendentes = _obterTitulosParaVincularModal(extId, '');
     renderizarTitulosModal(pendentes);
@@ -14590,6 +14853,7 @@
 
     const modal = document.getElementById('modal-vincular-titulos');
     modal.style.display = 'flex';
+    alternarPainelLancamentoRapidoExtrato(Boolean(abrirNovo));
   }
 
   function fecharModalVincular() {
