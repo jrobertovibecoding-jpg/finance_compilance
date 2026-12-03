@@ -1468,6 +1468,9 @@
             <button class="tool-btn" onclick="enviarWhatsAppDiretoria()" style="background: #16a34a; color: white; font-weight: 700; border-color: #15803d; padding: 5px 12px;" title="Enviar resumo consolidado de pagamentos para o WhatsApp da Diretoria">
               <svg class="bimer-svg" viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg> 📱 WhatsApp Diretoria
             </button>
+            <button class="tool-btn" onclick="abrirModalExportarMicrovix('FILTRADOS')" style="background: #6d28d9; color: white; font-weight: 700; border-color: #5b21b6; padding: 5px 12px;" title="Gerar planilha Excel pronta para Importação de Faturas (Novo) no Linx Microvix">
+              📥 Exportar Microvix (.xlsx)
+            </button>
           </div>
         </div>
 
@@ -1517,6 +1520,9 @@
           <div style="display: flex; gap: 6px; flex-wrap: wrap;">
             <button type="button" class="tool-btn primary" onclick="baixarTitulosSelecionados()" style="background: #16a34a; border-color: #15803d; color: #ffffff; font-weight: 700; padding: 4px 12px; font-size: 11px;">
               ✓ Baixar Selecionados
+            </button>
+            <button type="button" class="tool-btn" onclick="abrirModalExportarMicrovix('SELECIONADOS')" style="background: #6d28d9; border-color: #5b21b6; color: #ffffff; font-weight: 700; padding: 4px 12px; font-size: 11px;">
+              📥 Exportar Microvix (.xlsx)
             </button>
             <button type="button" id="btn-excluir-lote-selecionados" class="tool-btn" onclick="excluirTitulosSelecionados()" style="background: #dc2626; border-color: #b91c1c; color: #ffffff; font-weight: 700; padding: 4px 12px; font-size: 11px;">
               🗑 Excluir Selecionados
@@ -4439,6 +4445,107 @@
           <div id="saas-dre-resultado" style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; padding: 10px; max-height: 360px; overflow-y: auto;"></div>
           <div id="saas-audit-resultado" style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; padding: 10px; max-height: 360px; overflow-y: auto;"></div>
         </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL: EXPORTAR FATURAS PARA LINX MICROVIX (.XLSX) -->
+<div id="modal-exportar-microvix" style="display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.62); z-index: 10025; align-items: center; justify-content: center; padding: 16px;">
+  <div style="background: #ffffff; border: 2px solid #6d28d9; border-radius: 8px; width: 100%; max-width: 720px; max-height: 90vh; display: flex; flex-direction: column; box-shadow: 0 25px 50px rgba(15,23,42,0.3); overflow: hidden;">
+    <div style="background: #4c1d95; color: #ffffff; padding: 12px 18px; display: flex; justify-content: space-between; align-items: center;">
+      <div>
+        <div style="font-size: 13px; font-weight: 800; letter-spacing: 0.3px;">📥 Exportar para Linx Microvix — Importação de Faturas (Novo)</div>
+        <div style="font-size: 10.5px; color: #ddd6fe;">Gera planilha Excel (.xlsx) oficial com as 18 colunas prontas para subir no Microvix</div>
+      </div>
+      <button type="button" onclick="fecharModalExportarMicrovix()" style="background: none; border: none; color: #e9d5ff; cursor: pointer; font-size: 18px; font-weight: 700; padding: 0 4px;">&times;</button>
+    </div>
+
+    <div style="padding: 14px 18px; overflow-y: auto; flex: 1; background: #f8fafc;">
+      <div style="background: #f5f3ff; border: 1px solid #ddd6fe; border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <label style="font-size: 11px; font-weight: 800; color: #4c1d95;">Títulos a exportar:</label>
+          <select id="mvx-escopo" onchange="atualizarResumoExportacaoMicrovix()" style="padding: 4px 8px; font-size: 11px; border: 1px solid #c4b5fd; border-radius: 4px; background: #ffffff; font-weight: 700;">
+            <option value="FILTRADOS">Todos os títulos filtrados na grade atual</option>
+            <option value="SELECIONADOS">Somente os títulos marcados (checkbox)</option>
+          </select>
+        </div>
+        <span id="mvx-resumo-escopo" style="font-size: 11.5px; font-weight: 800; color: #5b21b6;">0 título(s) • R$ 0,00</span>
+      </div>
+
+      <div style="display: grid; grid-template-columns: 1.4fr 0.7fr 1fr; gap: 10px; margin-bottom: 10px;">
+        <div>
+          <label style="display: block; font-size: 10.5px; font-weight: 700; color: #334155;">Empresa (CNPJ ou Cód. Loja Microvix) *</label>
+          <input type="text" id="mvx-empresa" placeholder="Ex: 10.436.619/0001-05 ou 1" style="width: 100%; padding: 5px 8px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; background: #ffffff; font-weight: 600;">
+        </div>
+        <div>
+          <label style="display: block; font-size: 10.5px; font-weight: 700; color: #334155;">Série documento</label>
+          <input type="text" id="mvx-serie" value="1" placeholder="Ex: 1, CF, NF" style="width: 100%; padding: 5px 8px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; background: #ffffff;">
+        </div>
+        <div>
+          <label style="display: block; font-size: 10.5px; font-weight: 700; color: #334155;">Conta Fluxo (Cód. / Nome)</label>
+          <input type="text" id="mvx-conta-fluxo" placeholder="Ex: 240 ou BRADESCO (opcional)" style="width: 100%; padding: 5px 8px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; background: #ffffff;">
+        </div>
+      </div>
+
+      <div style="margin-bottom: 10px;">
+        <label style="display: block; font-size: 10.5px; font-weight: 700; color: #334155;">Histórico contábil (Cód. ou Descrição)</label>
+        <input type="text" id="mvx-historico" placeholder="Opcional — se ficar em branco, você seleciona o Histórico Contábil Padrão na tela do Microvix" style="width: 100%; padding: 5px 8px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; background: #ffffff;">
+      </div>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-bottom: 10px;">
+        <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 5px; padding: 8px;">
+          <label style="display: block; font-size: 10px; font-weight: 800; color: #334155; margin-bottom: 4px;">Centro de custo</label>
+          <select id="mvx-modo-cc" onchange="alternarCamposFixosMicrovix()" style="width: 100%; padding: 4px 6px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; margin-bottom: 5px;">
+            <option value="BRANCO">Deixar em branco</option>
+            <option value="JR">Usar do JR FinCloud</option>
+            <option value="FIXO">Valor fixo do Microvix...</option>
+          </select>
+          <input type="text" id="mvx-cc-fixo" placeholder="Cód. / Nome Microvix" style="display: none; width: 100%; padding: 4px 6px; font-size: 11px; border: 1px solid #c4b5fd; border-radius: 4px;">
+        </div>
+
+        <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 5px; padding: 8px;">
+          <label style="display: block; font-size: 10px; font-weight: 800; color: #334155; margin-bottom: 4px;">Forma de Pagamento</label>
+          <select id="mvx-modo-forma" onchange="alternarCamposFixosMicrovix()" style="width: 100%; padding: 4px 6px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; margin-bottom: 5px;">
+            <option value="BRANCO">Deixar em branco</option>
+            <option value="JR">Usar do JR FinCloud</option>
+            <option value="FIXO">Valor fixo do Microvix...</option>
+          </select>
+          <input type="text" id="mvx-forma-fixa" placeholder="Cód. / Nome Microvix" style="display: none; width: 100%; padding: 4px 6px; font-size: 11px; border: 1px solid #c4b5fd; border-radius: 4px;">
+        </div>
+
+        <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 5px; padding: 8px;">
+          <label style="display: block; font-size: 10px; font-weight: 800; color: #334155; margin-bottom: 4px;">Categoria Financeira</label>
+          <select id="mvx-modo-cat" onchange="alternarCamposFixosMicrovix()" style="width: 100%; padding: 4px 6px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; margin-bottom: 5px;">
+            <option value="BRANCO">Deixar em branco</option>
+            <option value="JR">Usar do JR FinCloud</option>
+            <option value="FIXO">Valor fixo do Microvix...</option>
+          </select>
+          <input type="text" id="mvx-cat-fixa" placeholder="Cód. / Nome Microvix" style="display: none; width: 100%; padding: 4px 6px; font-size: 11px; border: 1px solid #c4b5fd; border-radius: 4px;">
+        </div>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 6px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 5px; padding: 9px 12px; font-size: 11px; color: #1e293b;">
+        <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+          <input type="checkbox" id="mvx-expandir-rateios">
+          <span><strong>Expandir rateios</strong> em linhas separadas (quando o título possuir rateio por loja/categoria)</span>
+        </label>
+        <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+          <input type="checkbox" id="mvx-usar-bruto">
+          <span>Exportar <strong>Valor Bruto</strong> em vez do Valor Líquido</span>
+        </label>
+        <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+          <input type="checkbox" id="mvx-preencher-origem">
+          <span>Preencher <strong>Fatura origem importação</strong> com o ID do lote no JR FinCloud</span>
+        </label>
+      </div>
+    </div>
+
+    <div style="padding: 10px 18px; background: #ffffff; border-top: 1px solid #cbd5e1; display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+      <span style="font-size: 10px; color: #475569;">As configurações acima ficam salvas neste navegador para os próximos envios.</span>
+      <div style="display: flex; gap: 8px;">
+        <button type="button" onclick="fecharModalExportarMicrovix()" class="tool-btn" style="padding: 6px 14px; font-size: 11.5px;">Fechar</button>
+        <button type="button" id="btn-baixar-microvix-xlsx" onclick="exportarPlanilhaMicrovix()" class="tool-btn primary" style="background: #6d28d9; border-color: #5b21b6; color: #ffffff; font-weight: 800; padding: 6px 16px; font-size: 11.5px;">📥 Baixar Excel Linx Microvix (.xlsx)</button>
       </div>
     </div>
   </div>
@@ -8046,6 +8153,180 @@
       if (btn) {
         btn.disabled = false;
         btn.innerHTML = txtOriginal;
+      }
+    }
+  }
+
+  // ============================================================================
+  // EXPORTAÇÃO LINX MICROVIX (.XLSX — IMPORTAÇÃO DE FATURAS A PAGAR)
+  // ============================================================================
+  const MICROVIX_CFG_STORAGE_KEY = 'jr_fincloud_microvix_cfg_v1';
+
+  function _obterTitulosAlvoMicrovix() {
+    const escopo = document.getElementById('mvx-escopo')?.value || 'FILTRADOS';
+    const base = escopo === 'SELECIONADOS'
+      ? (titulos || []).filter(t => window._titulosSelecionadosIds.has(String(t.id)))
+      : (window._ultimosTitulosFiltrados || titulos || []);
+    return base.filter(t => t && t.tipo !== 'IMPOSTO' && !String(t.id || '').startsWith('IMP_'));
+  }
+
+  function atualizarResumoExportacaoMicrovix() {
+    const lista = _obterTitulosAlvoMicrovix();
+    const total = lista.reduce((acc, t) => acc + (Number(t.valor) || 0), 0);
+    const el = document.getElementById('mvx-resumo-escopo');
+    if (el) el.textContent = `${lista.length} título(s) • ${formatarMoeda(total)}`;
+  }
+
+  function alternarCamposFixosMicrovix() {
+    const pares = [
+      ['mvx-modo-cc', 'mvx-cc-fixo'],
+      ['mvx-modo-forma', 'mvx-forma-fixa'],
+      ['mvx-modo-cat', 'mvx-cat-fixa'],
+    ];
+    pares.forEach(([selId, inpId]) => {
+      const sel = document.getElementById(selId);
+      const inp = document.getElementById(inpId);
+      if (sel && inp) {
+        inp.style.display = sel.value === 'FIXO' ? 'block' : 'none';
+      }
+    });
+  }
+
+  function abrirModalExportarMicrovix(escopoPreferido = 'FILTRADOS') {
+    const modal = document.getElementById('modal-exportar-microvix');
+    if (!modal) return;
+
+    let cfg = {};
+    try {
+      cfg = JSON.parse(localStorage.getItem(MICROVIX_CFG_STORAGE_KEY) || '{}') || {};
+    } catch (_) {
+      cfg = {};
+    }
+
+    const ctxEmp = typeof obterContextoContaAutorizacao === 'function' ? obterContextoContaAutorizacao() : {};
+    const cnpjDefault = ctxEmp.cnpjFormatado || '';
+
+    const setVal = (id, v) => {
+      const el = document.getElementById(id);
+      if (el && v !== undefined && v !== null) el.value = v;
+    };
+    const setChk = (id, v) => {
+      const el = document.getElementById(id);
+      if (el) el.checked = Boolean(v);
+    };
+
+    const temMarcados = window._titulosSelecionadosIds && window._titulosSelecionadosIds.size > 0;
+    const escopoFinal = (escopoPreferido === 'SELECIONADOS' && temMarcados) ? 'SELECIONADOS' : (temMarcados && escopoPreferido === 'SELECIONADOS' ? 'SELECIONADOS' : 'FILTRADOS');
+    setVal('mvx-escopo', escopoFinal);
+    setVal('mvx-empresa', cfg.empresa !== undefined && cfg.empresa !== '' ? cfg.empresa : cnpjDefault);
+    setVal('mvx-serie', cfg.serie !== undefined ? cfg.serie : '1');
+    setVal('mvx-conta-fluxo', cfg.contaFluxo || '');
+    setVal('mvx-historico', cfg.historico || '');
+    setVal('mvx-modo-cc', cfg.modoCc || 'BRANCO');
+    setVal('mvx-cc-fixo', cfg.ccFixo || '');
+    setVal('mvx-modo-forma', cfg.modoForma || 'BRANCO');
+    setVal('mvx-forma-fixa', cfg.formaFixa || '');
+    setVal('mvx-modo-cat', cfg.modoCat || 'BRANCO');
+    setVal('mvx-cat-fixa', cfg.catFixa || '');
+    setChk('mvx-expandir-rateios', cfg.expandirRateios);
+    setChk('mvx-usar-bruto', cfg.usarBruto);
+    setChk('mvx-preencher-origem', cfg.preencherOrigem);
+
+    alternarCamposFixosMicrovix();
+    atualizarResumoExportacaoMicrovix();
+    modal.style.display = 'flex';
+  }
+
+  function fecharModalExportarMicrovix() {
+    const modal = document.getElementById('modal-exportar-microvix');
+    if (modal) modal.style.display = 'none';
+  }
+
+  async function exportarPlanilhaMicrovix() {
+    const lista = _obterTitulosAlvoMicrovix();
+    if (lista.length === 0) {
+      alert('Nenhum título encontrado para exportar (impostos retidos automáticos não entram no arquivo de faturas).');
+      return;
+    }
+
+    const cfg = {
+      empresa: (document.getElementById('mvx-empresa')?.value || '').trim(),
+      serie: (document.getElementById('mvx-serie')?.value || '').trim(),
+      contaFluxo: (document.getElementById('mvx-conta-fluxo')?.value || '').trim(),
+      historico: (document.getElementById('mvx-historico')?.value || '').trim(),
+      modoCc: document.getElementById('mvx-modo-cc')?.value || 'BRANCO',
+      ccFixo: (document.getElementById('mvx-cc-fixo')?.value || '').trim(),
+      modoForma: document.getElementById('mvx-modo-forma')?.value || 'BRANCO',
+      formaFixa: (document.getElementById('mvx-forma-fixa')?.value || '').trim(),
+      modoCat: document.getElementById('mvx-modo-cat')?.value || 'BRANCO',
+      catFixa: (document.getElementById('mvx-cat-fixa')?.value || '').trim(),
+      expandirRateios: Boolean(document.getElementById('mvx-expandir-rateios')?.checked),
+      usarBruto: Boolean(document.getElementById('mvx-usar-bruto')?.checked),
+      preencherOrigem: Boolean(document.getElementById('mvx-preencher-origem')?.checked),
+    };
+    try {
+      localStorage.setItem(MICROVIX_CFG_STORAGE_KEY, JSON.stringify(cfg));
+    } catch (_) {}
+
+    if (!isBackendOnline) {
+      alert('A geração da planilha Excel (.xlsx) requer conexão ativa com o servidor JR FinCloud.');
+      return;
+    }
+
+    const btn = document.getElementById('btn-baixar-microvix-xlsx');
+    const txtOrig = btn ? btn.textContent : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Gerando planilha .xlsx...';
+    }
+
+    try {
+      const resp = await apiFetch(`${API_BASE}/titulos/exportar-microvix`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          titulo_ids: lista.map(t => String(t.db_id || t.id)),
+          empresa_override: cfg.empresa,
+          serie_padrao: cfg.serie,
+          historico_contabil: cfg.historico,
+          conta_fluxo: cfg.contaFluxo,
+          modo_centro_custo: cfg.modoCc,
+          centro_custo_fixo: cfg.ccFixo,
+          modo_forma_pgto: cfg.modoForma,
+          forma_pgto_fixa: cfg.formaFixa,
+          modo_categoria: cfg.modoCat,
+          categoria_fixa: cfg.catFixa,
+          preencher_origem: cfg.preencherOrigem,
+          expandir_rateios: cfg.expandirRateios,
+          usar_valor_bruto: cfg.usarBruto,
+        }),
+      });
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        throw new Error(err.detail || `Erro ao gerar Excel (${resp.status})`);
+      }
+
+      const blob = await resp.blob();
+      const dtHoje = _formatarDataLocalISO ? _formatarDataLocalISO(new Date()) : new Date().toISOString().slice(0, 10);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Importacao_Faturas_Microvix_${dtHoje}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+
+      fecharModalExportarMicrovix();
+      if (typeof mostrarToastSucesso === 'function') {
+        mostrarToastSucesso(`Planilha Microvix (.xlsx) gerada com ${lista.length} título(s)!`);
+      }
+    } catch (e) {
+      alert(`Falha ao exportar para Microvix: ${e.message}`);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = txtOrig || '📥 Baixar Excel Linx Microvix (.xlsx)';
       }
     }
   }

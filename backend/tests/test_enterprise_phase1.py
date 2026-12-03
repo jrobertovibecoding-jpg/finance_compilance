@@ -509,3 +509,131 @@ def test_gfd_a_recolher_lote_rateio_colaboradores(client):
     assert nomes == {"JOAO PEREIRA LIMA": 320.50, "ANA COSTA SOUZA": 410.25}
     assert t_gfd["rateios_count"] == 2
     assert round(sum(r["valor"] for r in t_gfd["rateios"]), 2) == 730.75
+
+
+def test_exportar_titulos_linx_microvix_xlsx(client):
+    import io
+    from openpyxl import load_workbook
+    from app.api.v2.erp_compat import MICROVIX_FATURAS_HEADERS
+
+    reg_a = _criar_tenant(client, "Empresa Microvix A", "11.222.333/0001-81", "mvx_a@empresa.com.br")
+    reg_b = _criar_tenant(client, "Empresa Microvix B", "45.997.418/0001-53", "mvx_b@empresa.com.br")
+    hdr_a = {"Authorization": f"Bearer {reg_a['access_token']}"}
+    hdr_b = {"Authorization": f"Bearer {reg_b['access_token']}"}
+
+    # Título 1: multi-parcela (2/6)
+    r_t1 = client.post(
+        "/api/v2/titulos",
+        headers=hdr_a,
+        json={
+            "empresa_id": reg_a["empresa_padrao_id"],
+            "numero_documento": "323552 (2/6)",
+            "favorecido_nome": "LITORAL COMERCIO EXTERIOR LTDA",
+            "favorecido_doc": "90145101000143",
+            "dt_emissao": "2026-11-01",
+            "dt_vencimento": "2026-12-03",
+            "valor_bruto": "2225.30",
+            "forma_pgto": "BOLETO",
+            "descricao": "Importação tecidos lote 2/6",
+        },
+    )
+    assert r_t1.status_code == 201, r_t1.text
+    tid_1 = r_t1.json()["id"]
+
+    # Título 2: com 2 rateios
+    r_t2 = client.post(
+        "/api/v2/erp/gravar-documento",
+        headers=hdr_a,
+        json={
+            "tipo_doc": "CONTRATO",
+            "numero_doc": "LOC-SHOP-99",
+            "favorecido": "SHOPPING BARRA",
+            "cnpj": "10.474.553/0001-30",
+            "data_emissao": "2026-12-01",
+            "vencimento": "2026-12-05",
+            "valor_bruto": 1000.00,
+            "ccusto": "21101 - Aluguel",
+            "rateios": [
+                {"loja": "Loja Barra", "categoria": "21101 - Aluguel", "rubrica": "Aluguel", "valor": 700.00},
+                {"loja": "Loja Barra", "categoria": "21102 - Condominio", "rubrica": "Condominio", "valor": 300.00},
+            ],
+        },
+    )
+    assert r_t2.status_code == 200, r_t2.text
+    tid_2 = r_t2.json()["nota_id"]
+
+    # Título de outro tenant (deve ser isolado)
+    r_tb = client.post(
+        "/api/v2/titulos",
+        headers=hdr_b,
+        json={
+            "empresa_id": reg_b["empresa_padrao_id"],
+            "numero_documento": "OUTRO-TENANT-1",
+            "favorecido_nome": "FORNECEDOR B",
+            "dt_emissao": "2026-12-01",
+            "dt_vencimento": "2026-12-10",
+            "valor_bruto": "500.00",
+        },
+    )
+    assert r_tb.status_code == 201, r_tb.text
+    tid_b = r_tb.json()["id"]
+
+    r_cross = client.post(
+        "/api/v2/erp/titulos/exportar-microvix",
+        headers=hdr_a,
+        json={"titulo_ids": [tid_b]},
+    )
+    assert r_cross.status_code == 404
+
+    # Exportação normal
+    r_exp = client.post(
+        "/api/v2/erp/titulos/exportar-microvix",
+        headers=hdr_a,
+        json={
+            "titulo_ids": [f"NOTA_{tid_1}", "IMP_ignorar_este"],
+            "serie_padrao": "1",
+            "conta_fluxo": "240",
+            "historico_contabil": "3",
+            "modo_forma_pgto": "JR",
+        },
+    )
+    assert r_exp.status_code == 200, r_exp.text
+    assert "spreadsheetml.sheet" in r_exp.headers.get("content-type", "")
+
+    wb = load_workbook(io.BytesIO(r_exp.content))
+    ws = wb.active
+    headers = [ws.cell(row=1, column=i).value for i in range(1, 19)]
+    assert headers == MICROVIX_FATURAS_HEADERS
+    assert ws.max_row == 2
+    assert ws.cell(row=2, column=1).value == "11.222.333/0001-81"  # Empresa
+    assert ws.cell(row=2, column=2).value == "90.145.101/0001-43"  # Fornecedor
+    assert ws.cell(row=2, column=3).value == "323552"              # Número documento
+    assert ws.cell(row=2, column=4).value == "1"                   # Série
+    assert ws.cell(row=2, column=5).value == "01/11/2026"          # Emissão
+    assert ws.cell(row=2, column=6).value == "03/12/2026"          # Vencimento
+    assert ws.cell(row=2, column=8).value == 2                     # Número da parcela
+    assert ws.cell(row=2, column=9).value == 6                     # Total de parcelas
+    assert round(float(ws.cell(row=2, column=10).value), 2) == 2225.30
+    assert ws.cell(row=2, column=12).value == "3"                  # Histórico contábil
+    assert ws.cell(row=2, column=13).value == "240"                # Conta Fluxo
+    assert (ws.cell(row=2, column=16).value or "") == ""           # Código Microvix vazio
+    assert ws.cell(row=2, column=17).value == "BOLETO"             # Forma JR
+
+    # Exportação expandindo rateios
+    r_exp_rat = client.post(
+        "/api/v2/erp/titulos/exportar-microvix",
+        headers=hdr_a,
+        json={
+            "titulo_ids": [tid_2],
+            "expandir_rateios": True,
+            "modo_categoria": "JR",
+        },
+    )
+    assert r_exp_rat.status_code == 200, r_exp_rat.text
+    wb2 = load_workbook(io.BytesIO(r_exp_rat.content))
+    ws2 = wb2.active
+    assert ws2.max_row == 3  # 1 cabeçalho + 2 linhas de rateio
+    vals2 = [round(float(ws2.cell(row=r, column=10).value), 2) for r in (2, 3)]
+    assert sorted(vals2) == [300.00, 700.00]
+    cats2 = {ws2.cell(row=r, column=18).value for r in (2, 3)}
+    assert cats2 == {"21101 - Aluguel", "21102 - Condominio"}

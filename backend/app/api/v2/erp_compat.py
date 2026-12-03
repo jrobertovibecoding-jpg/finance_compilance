@@ -1490,6 +1490,238 @@ def compat_excluir_titulos_lote(
     }
 
 
+MICROVIX_FATURAS_HEADERS = [
+    "Empresa",
+    "Fornecedor",
+    "Número documento",
+    "Série documento",
+    "Emissão",
+    "Vencimento",
+    "Lançamento",
+    "Número da parcela",
+    "Total de parcelas",
+    "Valor da fatura",
+    "Observação",
+    "Histórico contábil",
+    "Conta Fluxo",
+    "Fatura origem importação",
+    "Centro de custo",
+    "Código Microvix",
+    "Forma de Pagamento",
+    "Categoria Financeira",
+]
+
+
+class MicrovixExportRequest(BaseModel):
+    titulo_ids: List[str] = []
+    empresa_override: Optional[str] = ""
+    serie_padrao: Optional[str] = ""
+    historico_contabil: Optional[str] = ""
+    conta_fluxo: Optional[str] = ""
+    modo_centro_custo: str = "BRANCO"  # BRANCO | JR | FIXO
+    centro_custo_fixo: Optional[str] = ""
+    modo_forma_pgto: str = "BRANCO"  # BRANCO | JR | FIXO
+    forma_pgto_fixa: Optional[str] = ""
+    modo_categoria: str = "BRANCO"  # BRANCO | JR | FIXO
+    categoria_fixa: Optional[str] = ""
+    preencher_origem: bool = False
+    expandir_rateios: bool = False
+    usar_valor_bruto: bool = False
+
+
+def _formatar_doc_microvix(doc: Optional[str]) -> str:
+    digits = limpar_documento(doc or "")
+    if len(digits) == 14:
+        return f"{digits[:2]}.{digits[2:5]}.{digits[5:8]}/{digits[8:12]}-{digits[12:]}"
+    if len(digits) == 11:
+        return f"{digits[:3]}.{digits[3:6]}.{digits[6:9]}-{digits[9:]}"
+    return (doc or "").strip()
+
+
+def _extrair_parcela_microvix(numero_doc: Optional[str]) -> tuple[str, int, int]:
+    raw = (numero_doc or "").strip()
+    m = re.match(r"^(.*?)\s*\((\d+)\s*/\s*(\d+)\)$", raw)
+    if m:
+        base = m.group(1).strip() or raw
+        return base, max(1, int(m.group(2))), max(1, int(m.group(3)))
+    return raw, 1, 1
+
+
+@router.post("/titulos/exportar-microvix")
+def compat_exportar_microvix_xlsx(
+    req: MicrovixExportRequest,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    ids_limpos: list[str] = []
+    vistos: set[str] = set()
+    for ref in req.titulo_ids or []:
+        tipo_ref, obj_id = _strip_ref_id(str(ref or "").strip())
+        if tipo_ref == "IMPOSTO" or not obj_id or obj_id in vistos:
+            continue
+        vistos.add(obj_id)
+        ids_limpos.append(obj_id)
+
+    if not ids_limpos:
+        raise HTTPException(status_code=400, detail="Selecione ao menos 1 título válido para exportar.")
+
+    titulos_db = (
+        db.query(Titulo)
+        .filter(Titulo.tenant_id == ctx.tenant_id, Titulo.id.in_(ids_limpos))
+        .all()
+    )
+    if not titulos_db:
+        raise HTTPException(status_code=404, detail="Nenhum título encontrado neste workspace para exportar.")
+
+    by_id = {t.id: t for t in titulos_db}
+    titulos_ord = [by_id[tid] for tid in ids_limpos if tid in by_id]
+
+    emp_map = {
+        e.id: e
+        for e in db.query(Empresa).filter(Empresa.tenant_id == ctx.tenant_id).all()
+    }
+    cc_map = {
+        c.id: c.nome
+        for c in db.query(CentroCusto).filter(CentroCusto.tenant_id == ctx.tenant_id).all()
+    }
+    planos_db = db.query(PlanoConta).filter(PlanoConta.tenant_id == ctx.tenant_id).all()
+    pc_map = {p.id: f"{p.codigo} - {p.nome}" for p in planos_db}
+    pc_by_code = {str(p.codigo).strip(): f"{p.codigo} - {p.nome}" for p in planos_db}
+
+    rateios_map: dict[str, list[TituloRateio]] = {}
+    if req.expandir_rateios:
+        for r in (
+            db.query(TituloRateio)
+            .filter(TituloRateio.tenant_id == ctx.tenant_id, TituloRateio.titulo_id.in_(ids_limpos))
+            .all()
+        ):
+            rateios_map.setdefault(r.titulo_id, []).append(r)
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Faturas"
+
+    header_font = Font(bold=True, color="0F172A")
+    header_fill = PatternFill(start_color="E2E8F0", end_color="E2E8F0", fill_type="solid")
+    ws.append(MICROVIX_FATURAS_HEADERS)
+    for col_idx in range(1, len(MICROVIX_FATURAS_HEADERS) + 1):
+        cell = ws.cell(row=1, column=col_idx)
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    emp_override = (req.empresa_override or "").strip()
+    serie_val = (req.serie_padrao or "").strip()
+    hist_val = (req.historico_contabil or "").strip()
+    conta_fluxo_val = (req.conta_fluxo or "").strip()
+    modo_cc = (req.modo_centro_custo or "BRANCO").strip().upper()
+    cc_fixo = (req.centro_custo_fixo or "").strip()
+    modo_forma = (req.modo_forma_pgto or "BRANCO").strip().upper()
+    forma_fixa = (req.forma_pgto_fixa or "").strip()
+    modo_cat = (req.modo_categoria or "BRANCO").strip().upper()
+    cat_fixa = (req.categoria_fixa or "").strip()
+
+    row_num = 2
+    for t in titulos_ord:
+        emp = emp_map.get(t.empresa_id or "")
+        empresa_doc = emp_override or _formatar_doc_microvix(emp.cnpj if emp else "")
+        fornecedor_doc = _formatar_doc_microvix(t.favorecido_doc) or (t.favorecido_nome or "").strip()
+        num_doc, num_parc, tot_parc = _extrair_parcela_microvix(t.numero_documento or t.numero_tx)
+
+        dt_emissao_str = (t.dt_emissao or date.today()).strftime("%d/%m/%Y")
+        dt_venc_str = (t.dt_vencimento or t.dt_emissao or date.today()).strftime("%d/%m/%Y")
+        criado_dt = getattr(t, "criado_em", None)
+        dt_lanc = criado_dt.date() if isinstance(criado_dt, datetime) else (t.dt_emissao or date.today())
+        dt_lanc_str = dt_lanc.strftime("%d/%m/%Y")
+
+        cat_jr = pc_map.get(t.plano_conta_id or "") or cc_map.get(t.centro_custo_id or "") or ""
+        cc_jr = cc_map.get(t.centro_custo_id or "") or ""
+        forma_jr = (t.forma_pgto or "").strip()
+        obs_base = (t.descricao or t.observacao or "").strip()[:300]
+        origem_val = (t.numero_tx or f"NOTA_{t.id}") if req.preencher_origem else ""
+
+        rats_t = rateios_map.get(t.id, []) if req.expandir_rateios else []
+        if rats_t:
+            slices = []
+            for r in rats_t:
+                cat_r = _rotulo_categoria_rateio(r, pc_map, pc_by_code, cc_map, cat_jr)
+                cc_r = cc_map.get(r.centro_custo_id or "") or cc_jr
+                extra_obs = (r.observacao or r.rubrica or "").strip()
+                obs_r = f"{obs_base} | {extra_obs}".strip(" |")[:300] if extra_obs else obs_base
+                slices.append((to_dec(r.valor), obs_r, cc_r, cat_r))
+        else:
+            val_t = to_dec(t.valor_bruto) if req.usar_valor_bruto else to_dec(t.valor_liquido)
+            slices = [(val_t, obs_base, cc_jr, cat_jr)]
+
+        for val_dec, obs_item, cc_item, cat_item in slices:
+            if val_dec <= Decimal("0.00"):
+                continue
+            cc_final = cc_fixo if modo_cc == "FIXO" else (cc_item if modo_cc == "JR" else "")
+            forma_final = forma_fixa if modo_forma == "FIXO" else (forma_jr if modo_forma == "JR" else "")
+            cat_final = cat_fixa if modo_cat == "FIXO" else (cat_item if modo_cat == "JR" else "")
+
+            val_float = float(val_dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+            ws.append([
+                empresa_doc,
+                fornecedor_doc,
+                num_doc,
+                serie_val,
+                dt_emissao_str,
+                dt_venc_str,
+                dt_lanc_str,
+                num_parc,
+                tot_parc,
+                val_float,
+                obs_item,
+                hist_val,
+                conta_fluxo_val,
+                origem_val,
+                cc_final,
+                "",
+                forma_final,
+                cat_final,
+            ])
+            ws.cell(row=row_num, column=10).number_format = "#,##0.00"
+            row_num += 1
+
+    # Ajuste automático de largura das colunas para facilitar conferência antes de importar
+    for idx_col, hdr in enumerate(MICROVIX_FATURAS_HEADERS, start=1):
+        col_letter = ws.cell(row=1, column=idx_col).coordinate[:-1]
+        max_len = len(hdr)
+        for r_i in range(2, row_num):
+            v = ws.cell(row=r_i, column=idx_col).value
+            if v is not None:
+                max_len = max(max_len, min(len(str(v)), 48))
+        ws.column_dimensions[col_letter].width = max(max_len + 3, 14)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "EXPORTAR_MICROVIX_XLSX",
+        "titulos",
+        f"lote:{row_num - 2}",
+        dados_depois={"qtd_titulos": len(titulos_ord), "qtd_linhas": row_num - 2},
+        ip=extrair_ip(request),
+    )
+    db.commit()
+
+    fname = f"Importacao_Faturas_Microvix_{date.today().isoformat()}.xlsx"
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
 # ---------------------------------------------------------------------------
 # DESPESAS FIXAS / PREVISÕES
 # ---------------------------------------------------------------------------
