@@ -6,12 +6,25 @@ Layout Padrão Febraban / Itaú SISPAG (240 posições por linha).
 
 import re
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:  # pragma: no cover
+    ZoneInfo = None  # type: ignore[assignment]
 
 from . import config
 from .validators import limpar_documento, validar_cnpj
+
+
+def _agora_brasilia() -> datetime:
+    if ZoneInfo is not None:
+        try:
+            return datetime.now(ZoneInfo("America/Sao_Paulo"))
+        except Exception:
+            pass
+    return datetime.now(timezone(timedelta(hours=-3)))
 
 
 def linha_digitavel_para_codigo_barras(linha: Optional[str]) -> str:
@@ -126,7 +139,7 @@ def gerar_cnab240_sispag_itau(
         raise ValueError("Nenhum título possui código de barras / linha digitável válido (44, 47 ou 48 dígitos).")
 
     linhas: list[str] = []
-    hoje = datetime.now()
+    hoje = _agora_brasilia()
     data_geracao = hoje.strftime("%d%m%Y")
     hora_geracao = hoje.strftime("%H%M%S")
 
@@ -146,15 +159,16 @@ def gerar_cnab240_sispag_itau(
         "341"
         + "0000"
         + "0"
-        + (" " * 9)
+        + (" " * 6)
+        + "080"
         + "2"
         + formatar_campo(cnpj_limpo, 14, "9")
         + formatar_campo("", 20, "X")
         + formatar_campo(ag_limpa, 5, "9")
         + " "
         + formatar_campo(cc_limpa, 12, "9")
-        + formatar_campo(dac_limpo, 1, "X")
         + " "
+        + formatar_campo(dac_limpo, 1, "X")
         + formatar_campo(razao_limpa, 30, "X")
         + formatar_campo("BANCO ITAU SA", 30, "X")
         + (" " * 10)
@@ -183,8 +197,8 @@ def gerar_cnab240_sispag_itau(
         + formatar_campo(ag_limpa, 5, "9")
         + " "
         + formatar_campo(cc_limpa, 12, "9")
-        + formatar_campo(dac_limpo, 1, "X")
         + " "
+        + formatar_campo(dac_limpo, 1, "X")
         + formatar_campo(razao_limpa, 30, "X")
         + formatar_campo("", 40, "X")
         + formatar_campo("", 30, "X")

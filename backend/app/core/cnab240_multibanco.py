@@ -25,11 +25,24 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:  # pragma: no cover
+    ZoneInfo = None  # type: ignore[assignment]
 
-from .validators import limpar_documento, validar_cnpj
+from .validators import limpar_documento, validar_cnpj, validar_cpf
+
+
+def _agora_brasilia() -> datetime:
+    if ZoneInfo is not None:
+        try:
+            return datetime.now(ZoneInfo("America/Sao_Paulo"))
+        except Exception:
+            pass
+    return datetime.now(timezone(timedelta(hours=-3)))
 
 
 BANCOS_CNAB240: dict[str, dict[str, str]] = {
@@ -166,7 +179,7 @@ def obter_perfil_banco(banco_codigo: str, banco_nome: Optional[str] = None) -> d
     }
 
 
-def formatar_campo(texto, tamanho: int, tipo: str = "X") -> str:
+def formatar_campo(texto, tamanho: int, tipo: str = "X", maiusculo: bool = True) -> str:
     if texto is None:
         texto = ""
     texto_str = str(texto)
@@ -176,7 +189,9 @@ def formatar_campo(texto, tamanho: int, tipo: str = "X") -> str:
     nfkd = unicodedata.normalize("NFKD", texto_str)
     sem_acento = "".join(c for c in nfkd if not unicodedata.combining(c))
     sem_acento = re.sub(r"[^\x20-\x7E]", " ", sem_acento)
-    return sem_acento.upper().ljust(tamanho)[:tamanho]
+    if maiusculo:
+        sem_acento = sem_acento.upper()
+    return sem_acento.ljust(tamanho)[:tamanho]
 
 
 def linha_digitavel_para_codigo_barras(linha: Optional[str]) -> tuple[str, str]:
@@ -212,7 +227,20 @@ def barras_tipo(barras: str) -> tuple[str, str]:
     return barras, ("ARRECADACAO" if barras.startswith("8") else "BOLETO")
 
 
-def detectar_tipo_chave_pix(chave: Optional[str]) -> tuple[str, str]:
+DDDS_BR_VALIDOS: set[int] = {
+    11, 12, 13, 14, 15, 16, 17, 18, 19,
+    21, 22, 24, 27, 28,
+    31, 32, 33, 34, 35, 37, 38,
+    41, 42, 43, 44, 45, 46, 47, 48, 49,
+    51, 53, 54, 55,
+    61, 62, 63, 64, 65, 66, 67, 68, 69,
+    71, 73, 74, 75, 77, 79,
+    81, 82, 83, 84, 85, 86, 87, 88, 89,
+    91, 92, 93, 94, 95, 96, 97, 98, 99,
+}
+
+
+def detectar_tipo_chave_pix(chave: Optional[str], forma_pgto: Optional[str] = "") -> tuple[str, str]:
     """
     Identifica o código FEBRABAN da chave Pix (Segmento B - Forma 45):
       '01' = Telefone (+55...)
@@ -226,20 +254,51 @@ def detectar_tipo_chave_pix(chave: Optional[str]) -> tuple[str, str]:
     raw = str(chave).strip()
     if not raw:
         return "", ""
+    # Rejeita explicitamente payload EMV QR Code Copia e Cola (não é chave DICT de endereçamento)
+    if raw.startswith("000201") and len(raw) >= 40:
+        return "", ""
     if "@" in raw and "." in raw:
         return "02", raw.lower()[:77]
     if re.fullmatch(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", raw):
         return "04", raw.lower()
     digs = re.sub(r"\D", "", raw)
     if raw.startswith("+"):
-        return "01", f"+{digs}"[:14]
-    if len(digs) in (11, 14):
-        # Heurística: celular começa com DDD + 9 e tem 11 dígitos com formato de telefone
-        if len(digs) == 11 and ("(" in raw or "-" in raw and raw.count("-") == 1 and "." not in raw):
+        if len(digs) in (10, 11):
             return "01", f"+55{digs}"
-        return "03", digs
+        if len(digs) >= 12:
+            return "01", f"+{digs}"[:14]
+        return "", ""
     if len(digs) in (12, 13) and digs.startswith("55"):
         return "01", f"+{digs}"
+    if len(digs) == 14:
+        return "03", digs
+    if len(digs) == 11:
+        ddd = int(digs[:2])
+        parece_celular = (ddd in DDDS_BR_VALIDOS and digs[2] == "9")
+        forma_up = (forma_pgto or "").upper()
+        dica_tel = any(k in forma_up for k in ("TEL", "CEL", "FONE", "WHATS"))
+        dica_cpf = ("CPF" in forma_up) and not dica_tel
+        tem_mascara_tel = ("(" in raw or (raw.count("-") == 1 and "." not in raw and "/" not in raw))
+        tem_mascara_cpf = ("." in raw)
+        cpf_ok = validar_cpf(digs)
+
+        if tem_mascara_tel:
+            return "01", f"+55{digs}"
+        if dica_cpf and cpf_ok:
+            return "03", digs
+        if dica_tel and parece_celular:
+            return "01", f"+55{digs}"
+        if tem_mascara_cpf and cpf_ok:
+            return "03", digs
+        if cpf_ok:
+            return "03", digs
+        if parece_celular:
+            return "01", f"+55{digs}"
+        if dica_tel:
+            return "01", f"+55{digs}"
+        return "03", digs
+    if len(digs) == 10 and int(digs[:2]) in DDDS_BR_VALIDOS:
+        return "01", f"+55{digs}"
     return "", ""
 
 
@@ -357,7 +416,7 @@ def classificar_titulos_cnab(
         barras, tipo_barras = linha_digitavel_para_codigo_barras(linha_dig)
         forma = str(tit.get("forma_pgto") or "").upper()
         pix_raw = tit.get("pix_chave") or ""
-        pix_tipo, pix_chave = detectar_tipo_chave_pix(pix_raw)
+        pix_tipo, pix_chave = detectar_tipo_chave_pix(pix_raw, forma_pgto=forma)
         conta_fav = parse_dados_conta_bancaria(tit.get("dados_banco"), banco_padrao=cod_pagador)
 
         item = dict(tit)
@@ -389,7 +448,8 @@ def classificar_titulos_cnab(
             item["_tipo_lote"] = "PIX_CHAVE"
             item["_pix_tipo"] = pix_tipo
             item["_pix_chave"] = pix_chave
-            item["_identificador_pgto"] = f"PIX ({pix_chave[:28]})"
+            rotulo_pix = {"01": "PIX Tel", "02": "PIX E-mail", "03": "PIX CPF/CNPJ", "04": "PIX Aleatória"}.get(pix_tipo, "PIX")
+            item["_identificador_pgto"] = f"{rotulo_pix} ({pix_chave[:28]})"
             validos.append(item)
         else:
             if "PIX" in forma:
@@ -426,8 +486,10 @@ def _montar_header_lote(
     cep_limpo: str,
     uf_limpa: str,
 ) -> str:
+    cod_norm = formatar_campo(cod_banco, 3, "9")
+    bloco_dac = (" " + formatar_campo(dac_limpo, 1, "X")) if cod_norm == "341" else (formatar_campo(dac_limpo, 1, "X") + " ")
     return (
-        formatar_campo(cod_banco, 3, "9")         # 001-003 Banco
+        cod_norm                                  # 001-003 Banco
         + formatar_campo(num_lote, 4, "9")        # 004-007 Lote
         + "1"                                     # 008     Tipo Registro (Header Lote)
         + "C"                                     # 009     Operação (Crédito/Pagamento)
@@ -441,8 +503,7 @@ def _montar_header_lote(
         + formatar_campo(ag_limpa, 5, "9")        # 053-057 Agência
         + " "                                     # 058     DV Agência
         + formatar_campo(cc_limpa, 12, "9")       # 059-070 Conta
-        + formatar_campo(dac_limpo, 1, "X")       # 071     DV Conta
-        + " "                                     # 072     DV Ag/Conta
+        + bloco_dac                               # 071-072 SISPAG Itaú: 71=Branco, 72=DAC | FEBRABAN: 71=DV Conta, 72=Branco
         + formatar_campo(razao_limpa, 30, "X")    # 073-102 Nome Empresa
         + formatar_campo("", 40, "X")             # 103-142 Mensagem / Finalidade
         + formatar_campo("", 30, "X")             # 143-172 Logradouro
@@ -514,36 +575,63 @@ def gerar_cnab240_multibanco(
         raise ValueError("Nenhum título apto (com código de barras válido ou Chave PIX) foi encontrado.")
 
     linhas: list[str] = []
-    hoje = datetime.now()
+    hoje = _agora_brasilia()
     data_geracao = hoje.strftime("%d%m%Y")
     hora_geracao = hoje.strftime("%H%M%S")
     dt_pgto_str = _data_ddmmaaaa(data_pagamento, data_geracao)
+    eh_itau = (cod_banco == "341")
 
     # 1. HEADER DE ARQUIVO (Registro 0)
-    header_arq = (
-        formatar_campo(cod_banco, 3, "9")             # 001-003 Código do Banco
-        + "0000"                                      # 004-007 Lote de Serviço
-        + "0"                                         # 008     Tipo de Registro
-        + (" " * 9)                                   # 009-017 Uso exclusivo FEBRABAN
-        + "2"                                         # 018     Tipo de Inscrição (2=CNPJ)
-        + formatar_campo(cnpj_limpo, 14, "9")         # 019-032 CNPJ Empresa
-        + formatar_campo(conv_limpo, 20, "X")         # 033-052 Convênio no Banco
-        + formatar_campo(ag_limpa, 5, "9")            # 053-057 Agência
-        + " "                                         # 058     DV Agência
-        + formatar_campo(cc_limpa, 12, "9")           # 059-070 Conta Corrente
-        + formatar_campo(dac_limpo, 1, "X")           # 071     DV Conta
-        + " "                                         # 072     DV Ag/Conta
-        + formatar_campo(razao_limpa, 30, "X")        # 073-102 Nome da Empresa
-        + formatar_campo(perfil["nome"], 30, "X")     # 103-132 Nome do Banco
-        + (" " * 10)                                  # 133-142 Uso exclusivo FEBRABAN
-        + "1"                                         # 143     Código Remessa (1=Remessa)
-        + data_geracao                                # 144-151 Data geração
-        + hora_geracao                                # 152-157 Hora geração
-        + formatar_campo(sequencial_arquivo, 6, "9")  # 158-163 NSA (Nº Sequencial Arquivo)
-        + formatar_campo(perfil["versao_arq"], 3, "9")# 164-166 Versão layout arquivo
-        + "00000"                                     # 167-171 Densidade de gravação
-        + (" " * 69)                                  # 172-240 Reservado Banco / Empresa
-    )
+    if eh_itau:
+        header_arq = (
+            formatar_campo(cod_banco, 3, "9")             # 001-003 Código do Banco (341)
+            + "0000"                                      # 004-007 Lote de Serviço
+            + "0"                                         # 008     Tipo de Registro
+            + (" " * 6)                                   # 009-014 Brancos (SISPAG Itaú)
+            + formatar_campo(perfil["versao_arq"], 3, "9")# 015-017 Versão layout arquivo (080)
+            + "2"                                         # 018     Tipo de Inscrição (2=CNPJ)
+            + formatar_campo(cnpj_limpo, 14, "9")         # 019-032 CNPJ Empresa
+            + formatar_campo(conv_limpo, 20, "X")         # 033-052 Convênio no Banco
+            + formatar_campo(ag_limpa, 5, "9")            # 053-057 Agência
+            + " "                                         # 058     Branco
+            + formatar_campo(cc_limpa, 12, "9")           # 059-070 Conta Corrente
+            + " "                                         # 071     Branco (SISPAG Itaú)
+            + formatar_campo(dac_limpo, 1, "X")           # 072     DAC Agência/Conta
+            + formatar_campo(razao_limpa, 30, "X")        # 073-102 Nome da Empresa
+            + formatar_campo(perfil["nome"], 30, "X")     # 103-132 Nome do Banco
+            + (" " * 10)                                  # 133-142 Brancos
+            + "1"                                         # 143     Código Remessa (1=Remessa)
+            + data_geracao                                # 144-151 Data geração
+            + hora_geracao                                # 152-157 Hora geração
+            + ("0" * 9)                                   # 158-166 Zeros (SISPAG Itaú)
+            + "00000"                                     # 167-171 Densidade de gravação
+            + (" " * 69)                                  # 172-240 Reservado Banco / Empresa
+        )
+    else:
+        header_arq = (
+            formatar_campo(cod_banco, 3, "9")             # 001-003 Código do Banco
+            + "0000"                                      # 004-007 Lote de Serviço
+            + "0"                                         # 008     Tipo de Registro
+            + (" " * 9)                                   # 009-017 Uso exclusivo FEBRABAN
+            + "2"                                         # 018     Tipo de Inscrição (2=CNPJ)
+            + formatar_campo(cnpj_limpo, 14, "9")         # 019-032 CNPJ Empresa
+            + formatar_campo(conv_limpo, 20, "X")         # 033-052 Convênio no Banco
+            + formatar_campo(ag_limpa, 5, "9")            # 053-057 Agência
+            + " "                                         # 058     DV Agência
+            + formatar_campo(cc_limpa, 12, "9")           # 059-070 Conta Corrente
+            + formatar_campo(dac_limpo, 1, "X")           # 071     DV Conta
+            + " "                                         # 072     DV Ag/Conta
+            + formatar_campo(razao_limpa, 30, "X")        # 073-102 Nome da Empresa
+            + formatar_campo(perfil["nome"], 30, "X")     # 103-132 Nome do Banco
+            + (" " * 10)                                  # 133-142 Uso exclusivo FEBRABAN
+            + "1"                                         # 143     Código Remessa (1=Remessa)
+            + data_geracao                                # 144-151 Data geração
+            + hora_geracao                                # 152-157 Hora geração
+            + formatar_campo(sequencial_arquivo, 6, "9")  # 158-163 NSA (Nº Sequencial Arquivo)
+            + formatar_campo(perfil["versao_arq"], 3, "9")# 164-166 Versão layout arquivo
+            + "00000"                                     # 167-171 Densidade de gravação
+            + (" " * 69)                                  # 172-240 Reservado Banco / Empresa
+        )
     _anexar_linha(linhas, header_arq, "Header Arquivo")
 
     # Agrupa por tipo de lote na ordem FEBRABAN
@@ -664,6 +752,9 @@ def gerar_cnab240_multibanco(
             elif chave_grupo == "PIX_CHAVE":
                 # Segmento A (PIX Transferência - Câmara 009)
                 seq += 1
+                moeda_a = "REA" if eh_itau else "BRL"
+                # No SISPAG Itaú: 105-112 ISPB (zeros qdo Chave PIX), 113-114 Ident. Transferência (04=Chave PIX), 115-119 zeros
+                bloco_105_119 = "000000000400000" if eh_itau else ("0" * 15)
                 seg_a = (
                     formatar_campo(cod_banco, 3, "9")         # 001-003 Banco
                     + formatar_campo(num_lote, 4, "9")        # 004-007 Lote
@@ -682,8 +773,8 @@ def gerar_cnab240_multibanco(
                     + formatar_campo(favorecido, 30, "X")     # 044-073 Nome Favorecido
                     + formatar_campo(num_doc, 20, "X")        # 074-093 Seu Número
                     + formatar_campo(dt_pgto_str, 8, "9")     # 094-101 Data Pagamento
-                    + "BRL"                                   # 102-104 Tipo Moeda
-                    + ("0" * 15)                              # 105-119 Qtde Moeda
+                    + moeda_a                                 # 102-104 Tipo Moeda (REA no Itaú / BRL FEBRABAN)
+                    + bloco_105_119                           # 105-119 ISPB/Ident.Transf/Qtde Moeda
                     + formatar_campo(centavos, 15, "9")       # 120-134 Valor Pagamento
                     + (" " * 20)                              # 135-154 Nosso Número
                     + ("0" * 8)                               # 155-162 Data Real
@@ -698,8 +789,19 @@ def gerar_cnab240_multibanco(
                 )
                 _anexar_linha(linhas, seg_a, f"Lote {num_lote} Seg A #{seq}")
 
-                # Segmento B (Chave PIX FEBRABAN — Subtipo Forma 45)
+                # Segmento B (Chave PIX — Subtipo Forma 45)
                 seq += 1
+                if eh_itau:
+                    bloco_chave_b = (
+                        formatar_campo(tit["_pix_chave"], 100, "X", maiusculo=False)  # 128-227 Chave PIX (100 chars)
+                        + (" " * 13)                                                  # 228-240 CNAB + Ocorrências
+                    )
+                else:
+                    bloco_chave_b = (
+                        formatar_campo(tit["_pix_chave"], 99, "X", maiusculo=False)   # 128-226 Chave PIX (99 chars)
+                        + (" " * 6)                                                   # 227-232 CNAB
+                        + ("0" * 8)                                                   # 233-240 ISPB
+                    )
                 seg_b = (
                     formatar_campo(cod_banco, 3, "9")             # 001-003 Banco
                     + formatar_campo(num_lote, 4, "9")            # 004-007 Lote
@@ -710,17 +812,16 @@ def gerar_cnab240_multibanco(
                     + " "                                         # 017     Branco
                     + fav_tipo_insc                               # 018     Tipo Inscrição Favorecido
                     + formatar_campo(fav_doc, 14, "9")            # 019-032 CPF/CNPJ Favorecido
-                    + formatar_campo(f"PAGTO {num_doc}", 35, "X") # 033-067 TXID / Informação
-                    + (" " * 60)                                  # 068-127 Informação entre usuários
-                    + formatar_campo(tit["_pix_chave"], 99, "X")  # 128-226 Chave PIX (até 99 chars)
-                    + (" " * 6)                                   # 227-232 CNAB
-                    + ("0" * 8)                                   # 233-240 ISPB (opcional com chave)
+                    + (" " * 35)                                  # 033-067 TXID (em branco para Chave PIX)
+                    + formatar_campo(f"PAGTO {num_doc}", 60, "X") # 068-127 Informação entre usuários
+                    + bloco_chave_b                               # 128-240 Chave PIX + CNAB/Ocorrências
                 )
                 _anexar_linha(linhas, seg_b, f"Lote {num_lote} Seg B-PIX #{seq}")
 
             elif chave_grupo == "FOLHA_CREDITO_CC":
                 cf = tit["_conta_fav"]
                 seq += 1
+                moeda_folha = "REA" if eh_itau else "BRL"
                 seg_a = (
                     formatar_campo(cod_banco, 3, "9")         # 001-003 Banco
                     + formatar_campo(num_lote, 4, "9")        # 004-007 Lote
@@ -739,7 +840,7 @@ def gerar_cnab240_multibanco(
                     + formatar_campo(favorecido, 30, "X")     # 044-073 Nome Favorecido
                     + formatar_campo(num_doc, 20, "X")        # 074-093 Seu Número
                     + formatar_campo(dt_pgto_str, 8, "9")     # 094-101 Data Pagamento
-                    + "BRL"                                   # 102-104 Moeda
+                    + moeda_folha                             # 102-104 Moeda (REA no Itaú / BRL FEBRABAN)
                     + ("0" * 15)                              # 105-119 Qtde Moeda
                     + formatar_campo(centavos, 15, "9")       # 120-134 Valor Pagamento
                     + (" " * 20)                              # 135-154 Nosso Número
