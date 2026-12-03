@@ -581,9 +581,17 @@ def test_exportar_titulos_linx_microvix_xlsx(client):
     r_cross = client.post(
         "/api/v2/erp/titulos/exportar-microvix",
         headers=hdr_a,
-        json={"titulo_ids": [tid_b]},
+        json={"titulo_ids": [tid_b], "conta_fluxo": "240", "historico_contabil": "3"},
     )
     assert r_cross.status_code == 404
+
+    # Deve recusar (422) quando Histórico contábil ou Conta Fluxo estiverem em branco
+    r_missing = client.post(
+        "/api/v2/erp/titulos/exportar-microvix",
+        headers=hdr_a,
+        json={"titulo_ids": [tid_1], "conta_fluxo": "", "historico_contabil": ""},
+    )
+    assert r_missing.status_code == 422
 
     # Exportação normal
     r_exp = client.post(
@@ -607,7 +615,7 @@ def test_exportar_titulos_linx_microvix_xlsx(client):
     assert ws.max_row == 2
     assert ws.cell(row=2, column=1).value == "11.222.333/0001-81"  # Empresa
     assert ws.cell(row=2, column=2).value == "90.145.101/0001-43"  # Fornecedor
-    assert ws.cell(row=2, column=3).value == "323552"              # Número documento
+    assert ws.cell(row=2, column=3).value == 323552                # Número documento (inteiro)
     assert ws.cell(row=2, column=4).value == "1"                   # Série
     assert ws.cell(row=2, column=5).value == "01/11/2026"          # Emissão
     assert ws.cell(row=2, column=6).value == "03/12/2026"          # Vencimento
@@ -619,12 +627,70 @@ def test_exportar_titulos_linx_microvix_xlsx(client):
     assert (ws.cell(row=2, column=16).value or "") == ""           # Código Microvix vazio
     assert ws.cell(row=2, column=17).value == "BOLETO"             # Forma JR
 
+    # Documentos com letras, >10 dígitos e duplicados para o mesmo CNPJ viram inteiros <= 2147483647 únicos
+    gfd_ids = []
+    for nome_colab, v_gfd in [("NAIARA", "2828.54"), ("LARA", "111.62")]:
+        r_g = client.post(
+            "/api/v2/titulos",
+            headers=hdr_a,
+            json={
+                "empresa_id": reg_a["empresa_padrao_id"],
+                "numero_documento": "GFD-RES-2026-12",
+                "favorecido_nome": "CAIXA ECONOMICA FEDERAL",
+                "favorecido_doc": "00.360.305/0001-04",
+                "dt_emissao": "2026-12-02",
+                "dt_vencimento": "2026-12-02",
+                "valor_bruto": v_gfd,
+                "descricao": f"GFD Rescisorio {nome_colab}",
+            },
+        )
+        assert r_g.status_code == 201, r_g.text
+        gfd_ids.append(r_g.json()["id"])
+
+    r_tar = client.post(
+        "/api/v2/titulos",
+        headers=hdr_a,
+        json={
+            "empresa_id": reg_a["empresa_padrao_id"],
+            "numero_documento": "OFX-TAR-20261202-2007",
+            "favorecido_nome": "ITAU UNIBANCO S/A",
+            "favorecido_doc": "60.701.190/0001-04",
+            "dt_emissao": "2026-12-02",
+            "dt_vencimento": "2026-12-02",
+            "valor_bruto": "89.98",
+            "descricao": "TAR PIX PGTO TRANSF",
+        },
+    )
+    assert r_tar.status_code == 201, r_tar.text
+
+    r_exp_num = client.post(
+        "/api/v2/erp/titulos/exportar-microvix",
+        headers=hdr_a,
+        json={
+            "titulo_ids": [*gfd_ids, r_tar.json()["id"]],
+            "serie_padrao": "1",
+            "conta_fluxo": "240",
+            "historico_contabil": "3",
+        },
+    )
+    assert r_exp_num.status_code == 200, r_exp_num.text
+    wb_num = load_workbook(io.BytesIO(r_exp_num.content))
+    ws_num = wb_num.active
+    assert ws_num.max_row == 4
+    nums_col3 = [ws_num.cell(row=r, column=3).value for r in (2, 3, 4)]
+    assert all(isinstance(n, int) and 1 <= n <= 2_147_483_647 for n in nums_col3)
+    assert nums_col3[0] != nums_col3[1]  # Duas GFD-RES-2026-12 da Caixa não colidem
+    assert "[Doc: GFD-RES-2026-12]" in str(ws_num.cell(row=2, column=11).value)
+    assert "[Doc: OFX-TAR-20261202-2007]" in str(ws_num.cell(row=4, column=11).value)
+
     # Exportação expandindo rateios
     r_exp_rat = client.post(
         "/api/v2/erp/titulos/exportar-microvix",
         headers=hdr_a,
         json={
             "titulo_ids": [tid_2],
+            "conta_fluxo": "240",
+            "historico_contabil": "3",
             "expandir_rateios": True,
             "modo_categoria": "JR",
         },

@@ -4483,14 +4483,15 @@
           <input type="text" id="mvx-serie" value="1" placeholder="Ex: 1, CF, NF" style="width: 100%; padding: 5px 8px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; background: #ffffff;">
         </div>
         <div>
-          <label style="display: block; font-size: 10.5px; font-weight: 700; color: #334155;">Conta Fluxo (Cód. / Nome)</label>
-          <input type="text" id="mvx-conta-fluxo" placeholder="Ex: 240 ou BRADESCO (opcional)" style="width: 100%; padding: 5px 8px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; background: #ffffff;">
+          <label style="display: block; font-size: 10.5px; font-weight: 700; color: #334155;">Conta Fluxo (Cód. / Nome) *</label>
+          <input type="text" id="mvx-conta-fluxo" placeholder="Obrigatório — ex: 240 ou ITAU" style="width: 100%; padding: 5px 8px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; background: #ffffff; font-weight: 600;">
         </div>
       </div>
 
       <div style="margin-bottom: 10px;">
-        <label style="display: block; font-size: 10.5px; font-weight: 700; color: #334155;">Histórico contábil (Cód. ou Descrição)</label>
-        <input type="text" id="mvx-historico" placeholder="Opcional — se ficar em branco, você seleciona o Histórico Contábil Padrão na tela do Microvix" style="width: 100%; padding: 5px 8px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; background: #ffffff;">
+        <label style="display: block; font-size: 10.5px; font-weight: 700; color: #334155;">Histórico contábil (Cód. ou Descrição) *</label>
+        <input type="text" id="mvx-historico" placeholder="Obrigatório no Microvix — ex: 3 (código do histórico contábil de saída)" style="width: 100%; padding: 5px 8px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; background: #ffffff; font-weight: 600;">
+        <div style="font-size: 10px; color: #5b21b6; margin-top: 3px;">Os campos marcados com * são obrigatórios no Microvix e ficam salvos neste navegador para os próximos envios. Documentos com letras ou &gt;10 dígitos são convertidos automaticamente em números válidos.</div>
       </div>
 
       <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-bottom: 10px;">
@@ -8267,6 +8268,16 @@
     try {
       localStorage.setItem(MICROVIX_CFG_STORAGE_KEY, JSON.stringify(cfg));
     } catch (_) {}
+
+    if (!cfg.contaFluxo || !cfg.historico) {
+      const faltando = [];
+      if (!cfg.contaFluxo) faltando.push('Conta Fluxo');
+      if (!cfg.historico) faltando.push('Histórico contábil');
+      alert('PREENCHIMENTO OBRIGATÓRIO NO MICROVIX:\nInforme: ' + faltando.join(' e ') + '.');
+      if (!cfg.contaFluxo) document.getElementById('mvx-conta-fluxo')?.focus();
+      else document.getElementById('mvx-historico')?.focus();
+      return;
+    }
 
     if (!isBackendOnline) {
       alert('A geração da planilha Excel (.xlsx) requer conexão ativa com o servidor JR FinCloud.');

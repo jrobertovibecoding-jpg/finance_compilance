@@ -1538,6 +1538,9 @@ def _formatar_doc_microvix(doc: Optional[str]) -> str:
     return (doc or "").strip()
 
 
+_MICROVIX_MAX_DOC_NUM = 2_147_483_647
+
+
 def _extrair_parcela_microvix(numero_doc: Optional[str]) -> tuple[str, int, int]:
     raw = (numero_doc or "").strip()
     m = re.match(r"^(.*?)\s*\((\d+)\s*/\s*(\d+)\)$", raw)
@@ -1545,6 +1548,37 @@ def _extrair_parcela_microvix(numero_doc: Optional[str]) -> tuple[str, int, int]
         base = m.group(1).strip() or raw
         return base, max(1, int(m.group(2))), max(1, int(m.group(3)))
     return raw, 1, 1
+
+
+def _normalizar_numero_doc_microvix(
+    base_doc: str,
+    dt_ref: date,
+    fallback_seed: str,
+    chave_dup: tuple[str, str, str, int],
+    usados: set[tuple[str, str, str, int, int]],
+) -> tuple[int, bool]:
+    """Converte o documento para inteiro positivo <= 2.147.483.647 e único por fornecedor/série/parcela."""
+    raw = (base_doc or "").strip()
+    digs = re.sub(r"\D", "", raw)
+    alterado = not (raw.isdigit() and 1 <= int(raw) <= _MICROVIX_MAX_DOC_NUM)
+
+    if digs:
+        digs_trunc = digs[-9:] if len(digs) > 9 else digs
+        n = int(digs_trunc)
+        if n <= 0 or n > _MICROVIX_MAX_DOC_NUM:
+            n = int(digs[-8:] or "1") or 1
+    else:
+        digest = int(hashlib.sha1(fallback_seed.encode("utf-8")).hexdigest()[:4], 16) % 900 + 100
+        n = int(f"{dt_ref.strftime('%y%m%d')}{digest}")
+        alterado = True
+
+    n = max(1, min(n, _MICROVIX_MAX_DOC_NUM))
+    while (chave_dup[0], chave_dup[1], chave_dup[2], chave_dup[3], n) in usados:
+        alterado = True
+        n = 1 if n >= _MICROVIX_MAX_DOC_NUM else n + 1
+
+    usados.add((chave_dup[0], chave_dup[1], chave_dup[2], chave_dup[3], n))
+    return n, alterado
 
 
 @router.post("/titulos/exportar-microvix")
@@ -1618,6 +1652,16 @@ def compat_exportar_microvix_xlsx(
     serie_val = (req.serie_padrao or "").strip()
     hist_val = (req.historico_contabil or "").strip()
     conta_fluxo_val = (req.conta_fluxo or "").strip()
+    if not hist_val or not conta_fluxo_val:
+        faltando = []
+        if not conta_fluxo_val:
+            faltando.append("Conta Fluxo")
+        if not hist_val:
+            faltando.append("Histórico contábil")
+        raise HTTPException(
+            status_code=422,
+            detail=f"O Linx Microvix exige o preenchimento obrigatório de: {', '.join(faltando)}.",
+        )
     modo_cc = (req.modo_centro_custo or "BRANCO").strip().upper()
     cc_fixo = (req.centro_custo_fixo or "").strip()
     modo_forma = (req.modo_forma_pgto or "BRANCO").strip().upper()
@@ -1625,23 +1669,36 @@ def compat_exportar_microvix_xlsx(
     modo_cat = (req.modo_categoria or "BRANCO").strip().upper()
     cat_fixa = (req.categoria_fixa or "").strip()
 
+    usados_doc: set[tuple[str, str, str, int, int]] = set()
     row_num = 2
     for t in titulos_ord:
         emp = emp_map.get(t.empresa_id or "")
         empresa_doc = emp_override or _formatar_doc_microvix(emp.cnpj if emp else "")
         fornecedor_doc = _formatar_doc_microvix(t.favorecido_doc) or (t.favorecido_nome or "").strip()
-        num_doc, num_parc, tot_parc = _extrair_parcela_microvix(t.numero_documento or t.numero_tx)
+        base_doc, num_parc, tot_parc = _extrair_parcela_microvix(t.numero_documento or t.numero_tx)
 
-        dt_emissao_str = (t.dt_emissao or date.today()).strftime("%d/%m/%Y")
-        dt_venc_str = (t.dt_vencimento or t.dt_emissao or date.today()).strftime("%d/%m/%Y")
+        dt_emissao_ref = t.dt_emissao or date.today()
+        dt_emissao_str = dt_emissao_ref.strftime("%d/%m/%Y")
+        dt_venc_str = (t.dt_vencimento or dt_emissao_ref).strftime("%d/%m/%Y")
         criado_dt = getattr(t, "criado_em", None)
-        dt_lanc = criado_dt.date() if isinstance(criado_dt, datetime) else (t.dt_emissao or date.today())
+        dt_lanc = criado_dt.date() if isinstance(criado_dt, datetime) else dt_emissao_ref
         dt_lanc_str = dt_lanc.strftime("%d/%m/%Y")
+
+        num_doc_int, doc_alterado = _normalizar_numero_doc_microvix(
+            base_doc=base_doc,
+            dt_ref=dt_emissao_ref,
+            fallback_seed=f"{t.id}:{base_doc}",
+            chave_dup=(empresa_doc, fornecedor_doc, serie_val, num_parc),
+            usados=usados_doc,
+        )
 
         cat_jr = pc_map.get(t.plano_conta_id or "") or cc_map.get(t.centro_custo_id or "") or ""
         cc_jr = cc_map.get(t.centro_custo_id or "") or ""
         forma_jr = (t.forma_pgto or "").strip()
-        obs_base = (t.descricao or t.observacao or "").strip()[:300]
+        obs_base = (t.descricao or t.observacao or "").strip()
+        if doc_alterado and base_doc and f"[Doc: {base_doc}]" not in obs_base:
+            obs_base = f"{obs_base} [Doc: {base_doc}]".strip()
+        obs_base = obs_base[:300]
         origem_val = (t.numero_tx or f"NOTA_{t.id}") if req.preencher_origem else ""
 
         rats_t = rateios_map.get(t.id, []) if req.expandir_rateios else []
@@ -1668,7 +1725,7 @@ def compat_exportar_microvix_xlsx(
             ws.append([
                 empresa_doc,
                 fornecedor_doc,
-                num_doc,
+                num_doc_int,
                 serie_val,
                 dt_emissao_str,
                 dt_venc_str,
@@ -1685,6 +1742,7 @@ def compat_exportar_microvix_xlsx(
                 forma_final,
                 cat_final,
             ])
+            ws.cell(row=row_num, column=3).number_format = "0"
             ws.cell(row=row_num, column=10).number_format = "#,##0.00"
             row_num += 1
 
