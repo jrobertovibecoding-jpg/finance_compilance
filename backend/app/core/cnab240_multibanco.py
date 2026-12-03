@@ -440,11 +440,35 @@ def classificar_titulos_cnab(
             or "TRANSFER" in forma
             or (not pix_tipo and not linha_dig)
         ):
+            doc_fav = limpar_documento(tit.get("favorecido_doc") or tit.get("cnpj") or "")
+            if cod_pagador == "341" and not (validar_cpf(doc_fav) or validar_cnpj(doc_fav)):
+                rejeitados.append({
+                    "id": tit.get("id"),
+                    "numero_doc": tit.get("numero_nf") or tit.get("numero_doc") or "-",
+                    "fornecedor": tit.get("fornecedor") or "-",
+                    "valor": centavos / 100.0,
+                    "forma_pgto": forma or "N/D",
+                    "motivo": "Falta CPF ou CNPJ válido do favorecido (obrigatório no SISPAG Itaú)",
+                })
+                continue
             item["_tipo_lote"] = "FOLHA_CREDITO_CC"
             item["_conta_fav"] = conta_fav
             item["_identificador_pgto"] = f"Folha C/C {conta_fav['banco']} Ag {conta_fav['agencia']} Cc {conta_fav['conta']}-{conta_fav['dac']}"
             validos.append(item)
         elif pix_tipo and (forma in ("PIX", "", "TED", "TRANSFERENCIA", "TRANSFERÊNCIA") or "PIX" in forma or not linha_dig):
+            doc_fav = limpar_documento(tit.get("favorecido_doc") or tit.get("cnpj") or "")
+            if not doc_fav and pix_tipo == "03":
+                doc_fav = limpar_documento(pix_chave)
+            if cod_pagador == "341" and not (validar_cpf(doc_fav) or validar_cnpj(doc_fav)):
+                rejeitados.append({
+                    "id": tit.get("id"),
+                    "numero_doc": tit.get("numero_nf") or tit.get("numero_doc") or "-",
+                    "fornecedor": tit.get("fornecedor") or "-",
+                    "valor": centavos / 100.0,
+                    "forma_pgto": forma or "PIX",
+                    "motivo": "Falta CPF ou CNPJ válido do favorecido (obrigatório no SISPAG Itaú)",
+                })
+                continue
             item["_tipo_lote"] = "PIX_CHAVE"
             item["_pix_tipo"] = pix_tipo
             item["_pix_chave"] = pix_chave
@@ -672,8 +696,16 @@ def gerar_cnab240_multibanco(
             dt_venc_str = _data_ddmmaaaa(tit.get("dt_vencimento"), dt_pgto_str)
             favorecido = tit.get("fornecedor") or "FAVORECIDO"
             fav_doc = limpar_documento(tit.get("favorecido_doc") or tit.get("cnpj") or "")
+            if not fav_doc and tit.get("_pix_tipo") == "03":
+                fav_doc = limpar_documento(tit.get("_pix_chave") or "")
             fav_tipo_insc = "2" if len(fav_doc) == 14 else ("1" if len(fav_doc) == 11 else "0")
             num_doc = str(tit.get("numero_nf") or tit.get("numero_tx") or tit.get("id") or (seq + 1))
+            # No SISPAG Itaú Segmento A: 178-197 Finalidade/Brancos (20), 198-203 Nº Doc (6 zeros), 204-217 CPF/CNPJ Favorecido (14 zeros à esq.)
+            bloco_178_217_a = (
+                (" " * 20) + ("0" * 6) + formatar_campo(fav_doc, 14, "9")
+                if eh_itau
+                else (" " * 40)
+            )
 
             if chave_grupo in ("BOLETO_MESMO_BANCO", "BOLETO_OUTRO_BANCO"):
                 # Segmento J (Boleto)
@@ -779,7 +811,7 @@ def gerar_cnab240_multibanco(
                     + (" " * 20)                              # 135-154 Nosso Número
                     + ("0" * 8)                               # 155-162 Data Real
                     + ("0" * 15)                              # 163-177 Valor Real
-                    + (" " * 40)                              # 178-217 Informação 2
+                    + bloco_178_217_a                         # 178-217 Finalidade/Doc/CPF-CNPJ Favorecido (204-217 no Itaú)
                     + "  "                                    # 218-219 Finalidade DOC
                     + "     "                                 # 220-224 Finalidade TED
                     + "  "                                    # 225-226 Complemento
@@ -846,7 +878,7 @@ def gerar_cnab240_multibanco(
                     + (" " * 20)                              # 135-154 Nosso Número
                     + ("0" * 8)                               # 155-162 Data Real
                     + ("0" * 15)                              # 163-177 Valor Real
-                    + (" " * 40)                              # 178-217 Finalidade / Info 2
+                    + bloco_178_217_a                         # 178-217 Finalidade/Doc/CPF-CNPJ Favorecido (204-217 no Itaú)
                     + "  "                                    # 218-219 Finalidade DOC
                     + "     "                                 # 220-224 Finalidade TED
                     + "  "                                    # 225-226 Complemento

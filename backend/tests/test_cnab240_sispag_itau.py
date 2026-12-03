@@ -1,4 +1,5 @@
 from app.core.cnab240_multibanco import (
+    classificar_titulos_cnab,
     detectar_tipo_chave_pix,
     gerar_cnab240_multibanco,
 )
@@ -83,6 +84,16 @@ def test_gerar_cnab240_itau_sispag_pix_posicoes_oficiais():
             "forma_pgto": "PIX",
             "pix_chave": "Financeiro@Fornecedor.COM.BR",
         },
+        {
+            "id": "6",
+            "numero_documento": "ROM-1138",
+            "fornecedor": "ANA LICE DOS SANTOS SOUZA",
+            "favorecido_doc": "00874112532",
+            "dt_vencimento": "2026-12-03",
+            "valor_liquido": "825.00",
+            "forma_pgto": "PIX",
+            "pix_chave": "71986008923",
+        },
     ]
 
     conteudo, resumo = gerar_cnab240_multibanco(
@@ -98,9 +109,9 @@ def test_gerar_cnab240_itau_sispag_pix_posicoes_oficiais():
 
     assert conteudo.endswith("\r\n")
     linhas = [ln for ln in conteudo.split("\r\n") if ln]
-    assert len(linhas) == 14  # Header Arq + Header Lote + 5*(A+B) + Trailer Lote + Trailer Arq
+    assert len(linhas) == 16  # Header Arq + Header Lote + 6*(A+B) + Trailer Lote + Trailer Arq
     assert all(len(ln) == 240 for ln in linhas)
-    assert resumo["qtd_titulos"] == 5
+    assert resumo["qtd_titulos"] == 6
 
     # Header de Arquivo (Registro 0) - SISPAG Itaú
     h0 = linhas[0]
@@ -116,16 +127,26 @@ def test_gerar_cnab240_itau_sispag_pix_posicoes_oficiais():
     # Detalhes A + B
     seg_as = [ln for ln in linhas[2:-2] if ln[13] == "A"]
     seg_bs = [ln for ln in linhas[2:-2] if ln[13] == "B"]
-    assert len(seg_as) == 5
-    assert len(seg_bs) == 5
+    assert len(seg_as) == 6
+    assert len(seg_bs) == 6
 
-    for sa in seg_as:
+    docs_esperados_a = [
+        "22813637000130",
+        "23904297000115",
+        "31780595000179",
+        "69308920000178",
+        "11222333000181",
+        "00000874112532",
+    ]
+    for sa, doc_esp in zip(seg_as, docs_esperados_a):
         assert sa[17:20] == "009"  # SPI/PIX
         assert sa[101:104] == "REA"
         assert sa[112:114] == "04"  # Chave PIX SISPAG Itaú
+        assert sa[197:203] == "000000"
+        assert sa[203:217] == doc_esp  # Posições 204-217: CPF/CNPJ do favorecido
 
-    # Celinaide, Zelania, Leide -> tipo 01 telefone +55719...
-    for idx in (0, 1, 3):
+    # Celinaide, Zelania, Leide, Ana Lice -> tipo 01 telefone +55719...
+    for idx in (0, 1, 3, 5):
         sb = seg_bs[idx]
         assert sb[14:16] == "01"
         assert sb[32:67].strip() == ""
@@ -142,6 +163,37 @@ def test_gerar_cnab240_itau_sispag_pix_posicoes_oficiais():
     sb_email = seg_bs[4]
     assert sb_email[14:16] == "02"
     assert sb_email[127:227].strip() == "financeiro@fornecedor.com.br"
+
+
+def test_classificar_rejeita_pix_itau_sem_cpf_cnpj_valido():
+    candidatos = [
+        {
+            "id": "sem-doc",
+            "numero_doc": "100",
+            "fornecedor": "FORNECEDOR SEM DOC",
+            "favorecido_doc": "",
+            "dt_vencimento": "2026-12-03",
+            "valor_liquido": "150.00",
+            "forma_pgto": "PIX",
+            "pix_chave": "71992463980",
+        },
+        {
+            "id": "com-cpf-na-chave",
+            "numero_doc": "101",
+            "fornecedor": "FORNECEDOR COM CHAVE CPF",
+            "favorecido_doc": "",
+            "dt_vencimento": "2026-12-03",
+            "valor_liquido": "200.00",
+            "forma_pgto": "PIX",
+            "pix_chave": "41189949504",
+        },
+    ]
+    validos, rejeitados = classificar_titulos_cnab(candidatos, banco_pagador="341")
+    assert len(validos) == 1
+    assert validos[0]["id"] == "com-cpf-na-chave"
+    assert len(rejeitados) == 1
+    assert rejeitados[0]["id"] == "sem-doc"
+    assert "CPF ou CNPJ válido" in rejeitados[0]["motivo"]
 
 
 def test_gerar_cnab240_outro_banco_mantem_padrao_febraban():
