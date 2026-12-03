@@ -431,3 +431,113 @@ def test_sefaz_sincronizar_nfse_nacional_adn_e_ignorar_proprias(client):
     r_exp = client.post("/api/v2/sefaz/documentos/exportar-lote", headers=hdr, json={"ids": [doc["id"]]})
     assert r_exp.status_code == 200
     assert "AGENCIA CRIATIVA DIGITAL LTDA" in r_exp.json()["arquivos"][0]["xml"]
+
+
+def test_sefaz_reiniciar_nsu_recupera_datas_anteriores_e_preserva_cursor_em_656(client):
+    reg = _criar_tenant_sefaz(client, "Lalua Rebuscar NSU", "11.222.333/0001-81", "rebuscar@lalua.com.br")
+    hdr = {"Authorization": f"Bearer {reg['access_token']}"}
+
+    pfx_valido = _gerar_pfx_sintetico("LALUA COMERCIO DE MODAS LTDA", "10436619000105", "SenhaRebusca@2026", expirado=False)
+    r_up = client.post(
+        "/api/v2/sefaz/certificado",
+        headers=hdr,
+        files={"arquivo": ("lalua_2027.pfx", pfx_valido, "application/x-pkcs12")},
+        data={"senha": "SenhaRebusca@2026", "uf_autor": "BA", "ambiente": "PRODUCAO"},
+    )
+    assert r_up.status_code == 200
+
+    chave_nov05 = "35261111222333000181550010000511001234567890"
+    xml_nov05 = f"""<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
+      <NFe><infNFe Id="NFe{chave_nov05}" versao="4.00">
+        <ide><nNF>51100</nNF><dhEmi>2026-11-05T10:00:00-03:00</dhEmi></ide>
+        <emit><CNPJ>12345678000195</CNPJ><xNome>TECELAGEM NOVEMBRO LTDA</xNome></emit>
+        <total><ICMSTot><vNF>920.00</vNF></ICMSTot></total>
+      </infNFe></NFe>
+    </nfeProc>"""
+
+    chave_dez01 = "35261211222333000181550010000112001234567890"
+    xml_dez01 = f"""<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
+      <NFe><infNFe Id="NFe{chave_dez01}" versao="4.00">
+        <ide><nNF>11200</nNF><dhEmi>2026-12-01T14:00:00-03:00</dhEmi></ide>
+        <emit><CNPJ>12345678000195</CNPJ><xNome>MALHARIA DEZEMBRO LTDA</xNome></emit>
+        <total><ICMSTot><vNF>1800.00</vNF></ICMSTot></total>
+      </infNFe></NFe>
+    </nfeProc>"""
+
+    soap_138_lote = _soap_distdfe("138", "Documento localizado", "000000000000025", "000000000000025", [
+        ("000000000000024", "procNFe_v4.00.xsd", xml_nov05),
+        ("000000000000025", "procNFe_v4.00.xsd", xml_dez01),
+    ])
+    soap_137 = _soap_distdfe("137", "Nenhum documento localizado", "000000000000025", "000000000000025", [])
+    soap_656 = _soap_distdfe("656", "Consumo Indevido", "000000000000000", "000000000000000", [])
+
+    envelopes_enviados = []
+    soap_atual = {"xml": soap_138_lote}
+
+    def _fake_post(url, data=None, headers=None, cert=None, timeout=30, verify=True):
+        envelopes_enviados.append(data.decode("utf-8") if isinstance(data, bytes) else str(data))
+        resp = MagicMock()
+        resp.raise_for_status.return_value = None
+        resp.text = soap_atual["xml"]
+        return resp
+
+    with patch("app.core.sefaz_dfe.requests.post", side_effect=_fake_post):
+        # 1) Primeira sync a partir de 25/11/2026: descarta 05/11/2026 e avança cursor até 25
+        r1 = client.post(
+            "/api/v2/sefaz/sincronizar",
+            headers=hdr,
+            json={"tipos": ["NFE"], "max_lotes": 1, "data_emissao_min": "2026-11-25"},
+        )
+        assert r1.status_code == 200, r1.text
+        d1 = r1.json()
+        assert d1["novos"] == 1
+        assert d1["ignorados_antigos"] == 1
+        assert d1["resultados"]["NFE"]["ult_nsu"] == "000000000000025"
+
+        # 2) Segunda sync voltando data sem reiniciar NSU -> consulta a partir do NSU 25 e retorna 137
+        soap_atual["xml"] = soap_137
+        r2 = client.post(
+            "/api/v2/sefaz/sincronizar",
+            headers=hdr,
+            json={"tipos": ["NFE"], "max_lotes": 1, "data_emissao_min": "2026-11-05", "reiniciar_nsu": False},
+        )
+        assert r2.status_code == 200, r2.text
+        assert "<ultNSU>000000000000025</ultNSU>" in envelopes_enviados[-1]
+        assert r2.json()["novos"] == 0
+
+        # 3) Terceira sync com reiniciar_nsu=True recebendo 656 -> envia NSU 000..000 mas preserva cursor 25 no banco
+        soap_atual["xml"] = soap_656
+        r3 = client.post(
+            "/api/v2/sefaz/sincronizar",
+            headers=hdr,
+            json={"tipos": ["NFE"], "max_lotes": 1, "data_emissao_min": "2026-11-05", "reiniciar_nsu": True},
+        )
+        assert r3.status_code == 200, r3.text
+        assert "<ultNSU>000000000000000</ultNSU>" in envelopes_enviados[-1]
+        assert r3.json()["resultados"]["NFE"]["cStat"] == "656"
+
+        r_cert = client.get("/api/v2/sefaz/certificado", headers=hdr)
+        assert r_cert.status_code == 200
+        assert r_cert.json()["ult_nsu_nfe"] == "000000000000025"
+
+        # 4) Quarta sync com reiniciar_nsu=True recebendo 138 -> envia NSU 000..000, recupera 05/11/2026 sem recontar dez01 como atualizado
+        soap_atual["xml"] = soap_138_lote
+        r4 = client.post(
+            "/api/v2/sefaz/sincronizar",
+            headers=hdr,
+            json={"tipos": ["NFE"], "max_lotes": 1, "data_emissao_min": "2026-11-05", "reiniciar_nsu": True},
+        )
+        assert r4.status_code == 200, r4.text
+        assert "<ultNSU>000000000000000</ultNSU>" in envelopes_enviados[-1]
+        d4 = r4.json()
+        assert d4["novos"] == 1
+        assert d4["atualizados"] == 0
+
+    r_nov05 = client.get(
+        "/api/v2/sefaz/documentos?data_ini=2026-11-05&data_fim=2026-11-05",
+        headers=hdr,
+    )
+    assert r_nov05.status_code == 200
+    assert r_nov05.json()["total"] == 1
+    assert r_nov05.json()["documentos"][0]["data_emissao"] == "2026-11-05"
+    assert r_nov05.json()["documentos"][0]["numero_doc"] == "51100"

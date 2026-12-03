@@ -4229,8 +4229,11 @@
             A partir da emissão:
             <input type="date" id="sefaz-sync-data-min" style="padding: 3px 6px; border: 1px solid #6ee7b7; border-radius: 3px; font-size: 11px; background: #fff; margin-left: 3px;">
           </label>
-          <button type="button" id="btn-sefaz-sincronizar" class="tool-btn primary" onclick="sincronizarSefazAgora()" style="background: #047857; border-color: #065f46; color: #fff; font-weight: 800; padding: 5px 14px; font-size: 11.5px;">
+          <button type="button" id="btn-sefaz-sincronizar" class="tool-btn primary" onclick="sincronizarSefazAgora(false)" style="background: #047857; border-color: #065f46; color: #fff; font-weight: 800; padding: 5px 14px; font-size: 11.5px;">
             🔄 Buscar Notas na SEFAZ
+          </button>
+          <button type="button" id="btn-sefaz-rebuscar" class="tool-btn" onclick="rebuscarHistoricoSefaz()" style="background: #fffbeb; border-color: #f59e0b; color: #92400e; font-weight: 700; padding: 5px 10px; font-size: 11px;" title="Reinicia a fila NSU do zero para recuperar notas de datas anteriores já puladas (últimos 90 dias disponíveis na SEFAZ)">
+            ⏪ Rebuscar Histórico
           </button>
           <button type="button" id="btn-sefaz-parar" class="tool-btn" onclick="pararSincronizacaoSefaz()" style="display: none; color: #b91c1c; border-color: #fca5a5; font-weight: 700; padding: 5px 10px; font-size: 11px;">
             ⏹ Parar
@@ -22112,7 +22115,29 @@
     if (btnParar) btnParar.innerText = 'Parando...';
   }
 
-  async function sincronizarSefazAgora() {
+  function rebuscarHistoricoSefaz() {
+    if (_sefazSyncRodando) return;
+    const tipos = [];
+    if (document.getElementById('sefaz-chk-nfe')?.checked) tipos.push('NF-e');
+    if (document.getElementById('sefaz-chk-cte')?.checked) tipos.push('CT-e');
+    if (document.getElementById('sefaz-chk-nfse')?.checked) tipos.push('NFS-e');
+    if (tipos.length === 0) {
+      alert('Marque ao menos NF-e, CT-e ou NFS-e para rebuscar.');
+      return;
+    }
+    const dataMin = document.getElementById('sefaz-sync-data-min')?.value || '';
+    const dtLabel = dataMin ? `a partir de ${dataMin.split('-').reverse().join('/')}` : 'todos os últimos 90 dias';
+    if (!confirm(
+      `Reiniciar a fila NSU (${tipos.join(', ')}) e rebuscar na SEFAZ ${dtLabel}?\n\n` +
+      `Isso recupera notas antigas que foram ignoradas quando você buscou com uma data mais recente, sem duplicar o que já foi salvo.\n\n` +
+      `Obs.: Se a SEFAZ acabou de retornar cód. 137 para NF-e/CT-e, ela pode exigir 1 hora de espera (cód. 656) antes de liberar a rebusca desde o início.`
+    )) {
+      return;
+    }
+    sincronizarSefazAgora(true);
+  }
+
+  async function sincronizarSefazAgora(reiniciarHistorico = false) {
     if (_sefazSyncRodando) return;
     const tipos = [];
     if (document.getElementById('sefaz-chk-nfe')?.checked) tipos.push('NFE');
@@ -22124,6 +22149,7 @@
     }
 
     const btn = document.getElementById('btn-sefaz-sincronizar');
+    const btnRebuscar = document.getElementById('btn-sefaz-rebuscar');
     const btnParar = document.getElementById('btn-sefaz-parar');
     const resumo = document.getElementById('sefaz-sync-resumo');
     const dataMin = document.getElementById('sefaz-sync-data-min')?.value || '';
@@ -22136,8 +22162,9 @@
     _sefazSyncRodando = true;
     if (btn) {
       btn.disabled = true;
-      btn.innerText = 'Consultando SEFAZ...';
+      btn.innerText = reiniciarHistorico ? 'Rebuscando histórico...' : 'Consultando SEFAZ...';
     }
+    if (btnRebuscar) btnRebuscar.disabled = true;
     if (btnParar) {
       btnParar.style.display = 'inline-block';
       btnParar.innerText = '⏹ Parar';
@@ -22150,12 +22177,17 @@
     const resultadosAcum = {};
 
     try {
-      for (let rodada = 1; rodada <= 35 && tiposPendentes.length > 0 && !_sefazSyncCancelado; rodada++) {
+      for (let rodada = 1; rodada <= 50 && tiposPendentes.length > 0 && !_sefazSyncCancelado; rodada++) {
         if (btn) btn.innerText = `Avançando fila (lote ${rodada})...`;
         const resp = await apiFetch(`${getApiV2Base()}/sefaz/sincronizar`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ tipos: tiposPendentes, max_lotes: 5, data_emissao_min: dataMin || null })
+          body: JSON.stringify({
+            tipos: tiposPendentes,
+            max_lotes: 5,
+            data_emissao_min: dataMin || null,
+            reiniciar_nsu: Boolean(reiniciarHistorico && rodada === 1)
+          })
         });
         const d = await resp.json().catch(() => ({}));
         if (!resp.ok) {
@@ -22187,14 +22219,27 @@
           return `${t}: NSU ${nsuTxt}${dtVista} [${info.cStat}]`;
         });
         const ignTxt = totIgnorados > 0 ? ` • ${totIgnorados} anteriores ignoradas` : '';
-        const statusRodada = tiposPendentes.length > 0 && !_sefazSyncCancelado
+        const finalizou = tiposPendentes.length === 0 || _sefazSyncCancelado;
+        const statusRodada = !finalizou
           ? `Avançando histórico (${partes.join(' • ')}) | Novas no período: ${totNovos}${ignTxt}...`
           : `${_sefazSyncCancelado ? 'Sincronização pausada' : 'Sincronização concluída'} (${totNovos} nova(s), ${totAtualizados} atualizada(s)${ignTxt}): ${partes.join(' • ')}`;
 
+        const tem656 = Object.values(resultadosAcum).some(info => info && String(info.cStat) === '656');
+        const todos137 = Object.values(resultadosAcum).length > 0 && Object.values(resultadosAcum).every(info => info && String(info.cStat) === '137');
+
+        let avisoExtraHtml = '';
+        if (finalizou) {
+          if (tem656) {
+            avisoExtraHtml = `<div style="margin-top:4px; color:#b45309;">⚠️ A SEFAZ retornou cód. 656 (Consumo Indevido): aguarde 1 hora sem consultar NF-e/CT-e e tente novamente (NFS-e pode ser rebuscada normalmente marcando só NFS-e).</div>`;
+          } else if (!reiniciarHistorico && totNovos === 0 && totAtualizados === 0 && todos137 && dataMin) {
+            avisoExtraHtml = `<div style="margin-top:4px; color:#0f766e;">💡 A fila NSU já estava atualizada até o final. Para buscar notas emitidas em datas anteriores (como ${escapeHtml(dataMin.split('-').reverse().join('/'))}), clique em <strong>⏪ Rebuscar Histórico</strong>.</div>`;
+          }
+        }
+
         if (resumo) {
           resumo.style.display = 'block';
-          resumo.style.color = '#064e3b';
-          resumo.innerHTML = `<strong>${escapeHtml(statusRodada)}</strong>`;
+          resumo.style.color = (finalizou && tem656) ? '#92400e' : '#064e3b';
+          resumo.innerHTML = `<strong>${escapeHtml(statusRodada)}</strong>${avisoExtraHtml}`;
         }
 
         if (Number(d.novos || 0) > 0 || Number(d.atualizados || 0) > 0) {
@@ -22209,6 +22254,7 @@
     } finally {
       _sefazSyncRodando = false;
       if (btnParar) btnParar.style.display = 'none';
+      if (btnRebuscar) btnRebuscar.disabled = false;
       if (btn) {
         btn.disabled = false;
         btn.innerText = '🔄 Buscar Notas na SEFAZ';

@@ -75,6 +75,7 @@ class SefazSyncRequest(BaseModel):
     tipos: List[str] = Field(default_factory=lambda: ["NFE", "CTE", "NFSE"])
     max_lotes: int = Field(default=5, ge=1, le=20)
     data_emissao_min: Optional[str] = None
+    reiniciar_nsu: bool = False
 
 
 class SefazIdsRequest(BaseModel):
@@ -272,7 +273,10 @@ def sincronizar_sefaz_dfe(
     total_ignorados_antigos = 0
 
     for tipo in tipos_validos:
-        if tipo == "CTE":
+        if req.reiniciar_nsu:
+            nsu_atual = "0" if tipo == "NFSE" else "000000000000000"
+            max_nsu_atual = "0" if tipo == "NFSE" else "000000000000000"
+        elif tipo == "CTE":
             nsu_atual = cert.ult_nsu_cte
             max_nsu_atual = cert.max_nsu_cte
         elif tipo == "NFSE":
@@ -352,7 +356,19 @@ def sincronizar_sefaz_dfe(
                 )
                 if existente:
                     # Atualiza se chegou o XML completo (procNFe/procCTe) sobre um resumo (resNFe)
-                    if doc_item["xml_completo_disponivel"] or len(doc_item["xml_completo"]) > len(existente.xml_completo):
+                    existente_xml = existente.xml_completo or ""
+                    existente_xml_low = existente_xml[:1500].lower()
+                    existente_completo = (
+                        "<infnfe" in existente_xml_low
+                        or "<infcte" in existente_xml_low
+                        or "<infnfse" in existente_xml_low
+                        or "<nfse" in existente_xml_low
+                    )
+                    precisa_atualizar = (
+                        len(doc_item["xml_completo"]) > len(existente_xml)
+                        or (doc_item["xml_completo_disponivel"] and not existente_completo)
+                    )
+                    if precisa_atualizar:
                         existente.schema_dfe = doc_item["schema_dfe"]
                         existente.nsu = doc_item["nsu"]
                         existente.numero_doc = doc_item["numero_doc"] or existente.numero_doc
@@ -392,19 +408,23 @@ def sincronizar_sefaz_dfe(
 
         agora_sync = datetime.now(timezone.utc)
         status_str = f"[{c_stat}] {x_motivo}"[:240]
+        deve_gravar_cursor = (not req.reiniciar_nsu) or (c_stat == "138")
         if tipo == "CTE":
-            cert.ult_nsu_cte = nsu_atual or cert.ult_nsu_cte
-            cert.max_nsu_cte = max_nsu_atual or cert.max_nsu_cte
+            if deve_gravar_cursor:
+                cert.ult_nsu_cte = nsu_atual or cert.ult_nsu_cte
+                cert.max_nsu_cte = max_nsu_atual or cert.max_nsu_cte
             cert.ultima_sync_cte = agora_sync
             cert.ultimo_status_cte = status_str
         elif tipo == "NFSE":
-            cert.ult_nsu_nfse = nsu_atual or cert.ult_nsu_nfse
-            cert.max_nsu_nfse = max_nsu_atual or cert.max_nsu_nfse
+            if deve_gravar_cursor:
+                cert.ult_nsu_nfse = nsu_atual or cert.ult_nsu_nfse
+                cert.max_nsu_nfse = max_nsu_atual or cert.max_nsu_nfse
             cert.ultima_sync_nfse = agora_sync
             cert.ultimo_status_nfse = status_str
         else:
-            cert.ult_nsu_nfe = nsu_atual or cert.ult_nsu_nfe
-            cert.max_nsu_nfe = max_nsu_atual or cert.max_nsu_nfe
+            if deve_gravar_cursor:
+                cert.ult_nsu_nfe = nsu_atual or cert.ult_nsu_nfe
+                cert.max_nsu_nfe = max_nsu_atual or cert.max_nsu_nfe
             cert.ultima_sync_nfe = agora_sync
             cert.ultimo_status_nfe = status_str
 
@@ -450,6 +470,7 @@ def sincronizar_sefaz_dfe(
             "atualizados": total_atualizados,
             "ignorados_antigos": total_ignorados_antigos,
             "data_emissao_min": dt_min or None,
+            "reiniciar_nsu": bool(req.reiniciar_nsu),
             "resultados": resultados,
         },
         ip=extrair_ip(request),
