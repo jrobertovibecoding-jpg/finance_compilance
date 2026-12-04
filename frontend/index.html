@@ -7677,8 +7677,8 @@
     if (!linhaRaw) return null;
     const digits = linhaRaw.replace(/\D/g, '');
 
-    // Boleto Bancário Padrão Febraban (47 dígitos numéricos)
-    if (digits.length === 47) {
+    // Boleto Bancário Padrão Febraban (47 dígitos numéricos — nunca inicia com '8', que é arrecadação/tributo de 48 dígitos)
+    if (digits.length === 47 && !digits.startsWith('8')) {
       const codBanco = digits.substring(0, 3);
       const nomeBanco = NOMES_BANCOS[codBanco] || `Banco Código ${codBanco}`;
       const fator = parseInt(digits.substring(33, 37), 10);
@@ -7750,8 +7750,9 @@
 
         if (res.valor > 0) {
           const inputBruto = document.getElementById('valor_bruto');
-          if (inputBruto && (!inputBruto.value || parseFloat(inputBruto.value) === 0)) {
+          if (inputBruto && (!inputBruto.value || parseFloat(inputBruto.value) === 0 || inputBruto.dataset.autoBoleto === '1')) {
             inputBruto.value = res.valor.toFixed(2);
+            inputBruto.dataset.autoBoleto = '1';
             recalcularValores();
           }
         }
@@ -7767,8 +7768,9 @@
 
         if (res.valor > 0) {
           const inputBruto = document.getElementById('valor_bruto');
-          if (inputBruto && (!inputBruto.value || parseFloat(inputBruto.value) === 0)) {
+          if (inputBruto && (!inputBruto.value || parseFloat(inputBruto.value) === 0 || inputBruto.dataset.autoBoleto === '1')) {
             inputBruto.value = res.valor.toFixed(2);
+            inputBruto.dataset.autoBoleto = '1';
             recalcularValores();
           }
         }
@@ -11739,7 +11741,10 @@
     const camposLimpar = ['numero_doc', 'valor_bruto', 'linha_digitavel', 'num_contrato_pedido', 'ret_iss', 'ret_irrf', 'ret_pis', 'ret_cofins', 'ret_csll', 'gfd_colaborador_ref', 'gfd_colaborador_cpf', 'gfd_pix_copia_cola'];
     camposLimpar.forEach(id => {
       const el = document.getElementById(id);
-      if (el) el.value = '';
+      if (el) {
+        el.value = '';
+        if (el.dataset && el.dataset.autoBoleto) delete el.dataset.autoBoleto;
+      }
     });
     const gfdInfo = document.getElementById('gfd_colaborador_cpf_info');
     if (gfdInfo) gfdInfo.textContent = 'Será agrupado automaticamente sob este nome no Relatório de Pessoal.';
