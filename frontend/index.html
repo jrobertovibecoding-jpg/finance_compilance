@@ -4450,7 +4450,7 @@
       <span style="font-size: 10.5px; color: #334155;">As notas carregadas vão para a tela de conferência em <strong>Lote XML</strong> (Categoria, Vencimento e Duplicidade).</span>
       <div style="display: flex; gap: 8px;">
         <button type="button" class="tool-btn" onclick="fecharModalSefazA1()">Fechar</button>
-        <button type="button" class="tool-btn primary" onclick="carregarSefazSelecionadosNoLoteXML()" style="background: #1d4ed8; border-color: #1e40af; color: #fff; font-weight: 700; padding: 5px 14px; font-size: 11.5px;">
+        <button type="button" id="btn-sefaz-carregar-lote" class="tool-btn primary" onclick="carregarSefazSelecionadosNoLoteXML()" style="background: #1d4ed8; border-color: #1e40af; color: #fff; font-weight: 700; padding: 5px 14px; font-size: 11.5px;">
           📥 Carregar Selecionadas no Lote XML
         </button>
       </div>
@@ -23468,7 +23468,7 @@
     try {
       const resp = await apiFetch(`${getApiV2Base()}/sefaz/documentos?${params.toString()}`, { cache: 'no-store' });
       const d = await resp.json().catch(() => ({}));
-      _sefazDocsCache = Array.isArray(d.documentos) ? d.documentos.map(it => ({ ...it, _sel: !it.importado_erp })) : [];
+      _sefazDocsCache = Array.isArray(d.documentos) ? d.documentos.map(it => ({ ...it, _sel: false })) : [];
       renderizarTabelaSefazDocs();
     } catch (e) {
       console.warn('Erro ao listar docs SEFAZ:', e);
@@ -23497,10 +23497,29 @@
     }
   }
 
+  function _atualizarContadorSefazDocs() {
+    const qtdSel = _sefazDocsCache.filter(d => d._sel).length;
+    const cont = document.getElementById('sefaz-docs-contador');
+    if (cont) {
+      cont.innerText = qtdSel > 0
+        ? `${_sefazDocsCache.length} documento(s) • ${qtdSel} selecionada(s)`
+        : `${_sefazDocsCache.length} documento(s)`;
+    }
+    const chkAll = document.getElementById('sefaz-chk-all');
+    if (chkAll) {
+      chkAll.checked = _sefazDocsCache.length > 0 && qtdSel === _sefazDocsCache.length;
+    }
+    const btnCarregar = document.getElementById('btn-sefaz-carregar-lote');
+    if (btnCarregar) {
+      btnCarregar.innerText = qtdSel > 0
+        ? `📥 Carregar ${qtdSel} Selecionada(s) no Lote XML`
+        : '📥 Carregar Selecionadas no Lote XML';
+    }
+  }
+
   function renderizarTabelaSefazDocs() {
     const tbody = document.getElementById('sefaz-docs-tbody');
-    const cont = document.getElementById('sefaz-docs-contador');
-    if (cont) cont.innerText = `${_sefazDocsCache.length} documento(s)`;
+    _atualizarContadorSefazDocs();
     if (!tbody) return;
 
     if (_sefazDocsCache.length === 0) {
@@ -23520,7 +23539,7 @@
       const dtFmt = d.data_emissao ? d.data_emissao.split('-').reverse().join('/') : '-';
       return `
         <tr style="${d.importado_erp ? 'opacity:0.65;background:#f8fafc;' : ''}">
-          <td style="text-align:center;"><input type="checkbox" ${d._sel ? 'checked' : ''} onchange="_sefazDocsCache[${idx}]._sel = this.checked"></td>
+          <td style="text-align:center;"><input type="checkbox" ${d._sel ? 'checked' : ''} onchange="_sefazDocsCache[${idx}]._sel = this.checked; _atualizarContadorSefazDocs();"></td>
           <td>${badgeTipo}</td>
           <td style="font-weight:700;">${escapeHtml(d.numero_doc || '-')}</td>
           <td>${escapeHtml(dtFmt)}</td>
