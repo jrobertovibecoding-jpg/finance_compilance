@@ -2332,6 +2332,71 @@
       </div>
     </div>
 
+    <!-- MODAL POP-UP: AUDITORIA XML PREFEITURA (NFS-e TOMADAS × CONTAS A PAGAR) -->
+    <div id="modal-auditoria-nfse-prefeitura" style="display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.68); z-index: 10015; align-items: center; justify-content: center; padding: 14px;">
+      <div style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; width: 100%; max-width: 1280px; max-height: 92vh; display: flex; flex-direction: column; box-shadow: 0 22px 50px rgba(15,23,42,0.35); overflow: hidden;">
+        <div style="background: #312e81; color: #ffffff; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center;">
+          <div>
+            <div style="font-size: 14px; font-weight: 800;">🔍 Auditoria Fiscal &amp; Financeira — XML Prefeitura (NFS-e Tomadas)</div>
+            <div style="font-size: 11px; color: #c7d2fe;">Cruza o espelho oficial da Prefeitura (Salvador/ABRASF ou NFS-e Nacional) com o Contas a Pagar: canceladas, faltantes, ISS Retido (DAM) e EFD-Reinf.</div>
+          </div>
+          <button type="button" onclick="fecharModalAuditoriaNfse()" style="background: none; border: none; font-size: 18px; color: #c7d2fe; cursor: pointer; padding: 2px 6px;">✕</button>
+        </div>
+
+        <!-- Upload + Resumo do Arquivo -->
+        <div style="padding: 10px 16px; background: #eef2ff; border-bottom: 1px solid #c7d2fe; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <input type="file" id="input-aud-nfse-xml" accept=".xml" style="display: none;" onchange="processarArquivoAuditoriaNfse(event)">
+            <button type="button" class="tool-btn primary" onclick="document.getElementById('input-aud-nfse-xml').click()" style="background: #4338ca; border-color: #3730a3; color: #ffffff; font-weight: 800; padding: 6px 14px; font-size: 11.5px;">
+              📂 Selecionar XML da Prefeitura (.xml)
+            </button>
+            <span id="aud-nfse-arquivo-info" style="font-size: 11px; color: #312e81; font-weight: 600;">Nenhum arquivo carregado ainda.</span>
+          </div>
+          <div id="aud-nfse-filtros" style="display: none; gap: 5px; flex-wrap: wrap; align-items: center;">
+            <button type="button" class="tool-btn aud-nfse-pill" data-f="TODAS" onclick="filtrarAuditoriaNfse('TODAS')" style="font-size: 10.5px; padding: 4px 9px; font-weight: 700;">Todas</button>
+            <button type="button" class="tool-btn aud-nfse-pill" data-f="FALTANTES" onclick="filtrarAuditoriaNfse('FALTANTES')" style="font-size: 10.5px; padding: 4px 9px; font-weight: 700;">📋 Faltantes no JR</button>
+            <button type="button" class="tool-btn aud-nfse-pill" data-f="CANCELADAS" onclick="filtrarAuditoriaNfse('CANCELADAS')" style="font-size: 10.5px; padding: 4px 9px; font-weight: 700;">🚨 Canceladas</button>
+            <button type="button" class="tool-btn aud-nfse-pill" data-f="ISS_RETIDO" onclick="filtrarAuditoriaNfse('ISS_RETIDO')" style="font-size: 10.5px; padding: 4px 9px; font-weight: 700;">🏛️ ISS Retido (DAM)</button>
+            <button type="button" class="tool-btn aud-nfse-pill" data-f="ALERTAS" onclick="filtrarAuditoriaNfse('ALERTAS')" style="font-size: 10.5px; padding: 4px 9px; font-weight: 700;">⚠️ Alertas Fiscais</button>
+            <button type="button" class="tool-btn aud-nfse-pill" data-f="CONFERIDAS" onclick="filtrarAuditoriaNfse('CONFERIDAS')" style="font-size: 10.5px; padding: 4px 9px; font-weight: 700;">✅ Conferidas</button>
+          </div>
+        </div>
+
+        <!-- KPIs -->
+        <div id="aud-nfse-kpis" style="display: none; padding: 10px 16px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 8px;"></div>
+
+        <!-- Tabela de Auditoria -->
+        <div style="padding: 10px 16px; overflow-y: auto; flex: 1;">
+          <table style="width: 100%; border-collapse: collapse; font-size: 11px;">
+            <thead>
+              <tr style="background: #f1f5f9; color: #334155; text-align: left;">
+                <th style="padding: 6px 6px; width: 28px;"><input type="checkbox" id="aud-nfse-chk-all" onchange="toggleTodosAuditoriaNfse(this.checked)" title="Selecionar todas as notas ativas faltantes visíveis"></th>
+                <th style="padding: 6px 6px; width: 95px;">NF / Emissão</th>
+                <th style="padding: 6px 6px; width: 225px;">Prestador / Regime</th>
+                <th style="padding: 6px 6px;">Serviço / Discriminação</th>
+                <th style="padding: 6px 6px; width: 110px; text-align: right;">Bruto / Líq.</th>
+                <th style="padding: 6px 6px; width: 120px; text-align: right;">ISS Ret. / Fed.</th>
+                <th style="padding: 6px 6px; width: 255px;">Cruzamento JR FinCloud &amp; Alertas</th>
+              </tr>
+            </thead>
+            <tbody id="aud-nfse-tbody">
+              <tr><td colspan="7" style="text-align: center; padding: 28px; color: #64748b;">Clique em <strong>📂 Selecionar XML da Prefeitura (.xml)</strong> acima para iniciar a auditoria automática.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Rodapé -->
+        <div style="padding: 10px 16px; background: #f8fafc; border-top: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <span id="aud-nfse-status" style="font-size: 11px; color: #475569; font-weight: 600;"></span>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <button type="button" class="tool-btn" onclick="fecharModalAuditoriaNfse()" style="font-size: 11.5px;">Fechar</button>
+            <button type="button" id="btn-aud-nfse-imprimir" class="tool-btn" onclick="imprimirRelatorioAuditoriaNfse()" style="display: none; font-size: 11.5px; background: #f1f5f9; border-color: #94a3b8; font-weight: 700;">🖨️ Imprimir / PDF Auditoria</button>
+            <button type="button" id="btn-aud-nfse-importar" class="tool-btn primary" onclick="importarFaltantesAuditoriaNfse()" style="display: none; background: #047857; border-color: #065f46; color: #ffffff; font-weight: 800; padding: 6px 14px; font-size: 11.5px;">📥 Lançar Faltantes Selecionadas</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <datalist id="lista-categorias-oficiais"></datalist>
 
     <!-- MODAL POP-UP: IMPORTAÇÃO EM LOTE DE XML (NF-e PRODUTO & NFS-e SERVIÇO) -->
@@ -2594,6 +2659,9 @@
                 <option value="pendencias_dossie">Auditoria: Pagos sem Comprovante (Dossiê)</option>
               </optgroup>
             </select>
+            <button type="button" class="tool-btn" onclick="abrirModalAuditoriaNfse()" style="background: #4338ca; border-color: #3730a3; color: #ffffff; font-weight: 700; padding: 6px 12px; font-size: 11.5px;" title="Subir XML de NFS-e Tomadas da Prefeitura (ex: Salvador) para auditar canceladas, ISS Retido, EFD-Reinf e cruzar com o Contas a Pagar">
+              🔍 Auditar XML Prefeitura (NFS-e)
+            </button>
           </div>
           <span style="font-size: 10.5px; color: #64748b; font-weight: 600;">Dica: nos relatórios com beneficiários, clique na linha do lançamento para abrir ou fechar os nomes antes de imprimir.</span>
         </div>
@@ -12114,6 +12182,538 @@
     } finally {
       if (btn) btn.disabled = false;
     }
+  }
+
+  // ==============================================================================
+  // AUDITORIA FISCAL & FINANCEIRA — XML PREFEITURA (NFS-e TOMADAS × CONTAS A PAGAR)
+  // ==============================================================================
+  let _audNfseNotas = [];
+  let _audNfseFiltro = 'TODAS';
+  let _audNfseNomeArq = '';
+
+  function abrirModalAuditoriaNfse() {
+    const modal = document.getElementById('modal-auditoria-nfse-prefeitura');
+    if (modal) modal.style.display = 'flex';
+    if (_audNfseNotas.length > 0) {
+      _reCruzarAuditoriaNfseComTitulos();
+      renderizarAuditoriaNfse();
+    }
+  }
+
+  function fecharModalAuditoriaNfse() {
+    const modal = document.getElementById('modal-auditoria-nfse-prefeitura');
+    if (modal) modal.style.display = 'none';
+  }
+
+  function _parseDecXmlBr(str) {
+    const s = String(str || '').trim();
+    if (!s) return 0;
+    const norm = s.includes(',') ? s.replace(/\./g, '').replace(',', '.') : s;
+    const n = parseFloat(norm);
+    return Number.isFinite(n) ? Number(n.toFixed(2)) : 0;
+  }
+
+  function _xmlTagTxt(rootEl, localName) {
+    if (!rootEl) return '';
+    const alvo = localName.toLowerCase();
+    const all = rootEl.getElementsByTagName('*');
+    for (let i = 0; i < all.length; i++) {
+      const ln = (all[i].localName || all[i].tagName || '').split(':').pop().toLowerCase();
+      if (ln === alvo && all[i].textContent && all[i].textContent.trim()) {
+        return all[i].textContent.trim();
+      }
+    }
+    return '';
+  }
+
+  function _xmlSubEl(rootEl, localName) {
+    if (!rootEl) return null;
+    const alvo = localName.toLowerCase();
+    const all = rootEl.getElementsByTagName('*');
+    for (let i = 0; i < all.length; i++) {
+      const ln = (all[i].localName || all[i].tagName || '').split(':').pop().toLowerCase();
+      if (ln === alvo) return all[i];
+    }
+    return null;
+  }
+
+  function _normalizarNumDocAud(v) {
+    const d = String(v || '').replace(/\D/g, '').replace(/^0+/, '');
+    return d || String(v || '').trim().toUpperCase();
+  }
+
+  function _reCruzarAuditoriaNfseComTitulos() {
+    const titulosLista = (titulos || []).filter(t => t && t.tipo !== 'IMPOSTO' && !String(t.id || '').startsWith('IMP_'));
+    const paresCount = {};
+    _audNfseNotas.forEach(n => {
+      if (!n.cancelada) {
+        const k = `${n.prestDoc}|${n.bruto.toFixed(2)}`;
+        paresCount[k] = (paresCount[k] || 0) + 1;
+      }
+    });
+
+    _audNfseNotas.forEach(n => {
+      const numNorm = _normalizarNumDocAud(n.numero);
+      const match = titulosLista.find(t => {
+        const tDoc = _normalizarNumDocAud(t.numero_doc || t.numero_nf || '');
+        const tCnpj = String(t.cnpj || '').replace(/\D/g, '');
+        if (!tDoc || tDoc !== numNorm) return false;
+        if (n.prestDoc && tCnpj) return tCnpj === n.prestDoc;
+        const tVal = Number(t.valor_bruto || t.valor || 0);
+        return Math.abs(tVal - n.bruto) <= 0.10 || Math.abs(tVal - n.liquido) <= 0.10;
+      }) || null;
+
+      n.tituloJr = match;
+      const alertas = [];
+      if (!n.cancelada) {
+        if (n.prestDoc.length === 11 && n.inss === 0) {
+          alertas.push('PF (CPF) sem INSS — conferir eSocial');
+        }
+        if (n.simples === '2' && n.prestDoc.length === 14 && n.bruto >= 215.05 && (n.ir + n.pis + n.cofins + n.csll) === 0) {
+          alertas.push('Não-Simples ≥ R$ 215 sem ret. federal');
+        }
+        if (n.simples === '1' && (n.ir + n.pis + n.cofins + n.csll) > 0) {
+          alertas.push('Simples Nacional com ret. federal');
+        }
+        if (n.issRetFlag === '1' && n.issRet === 0) {
+          alertas.push('ISS Retido=Sim mas valor zerado');
+        }
+        if (paresCount[`${n.prestDoc}|${n.bruto.toFixed(2)}`] > 1) {
+          alertas.push('Mesmo prestador e valor no mês');
+        }
+      }
+      n.alertas = alertas;
+
+      if (n.cancelada) {
+        n.statusAud = match ? 'CANCELADA_NO_JR' : 'CANCELADA_OK';
+      } else if (!match) {
+        n.statusAud = 'FALTANTE';
+      } else {
+        const valJrBruto = Number(match.valor_bruto || match.valor || 0);
+        const valJrLiq = Number(match.valor || 0);
+        const bate = Math.abs(valJrBruto - n.bruto) <= 0.10 || Math.abs(valJrLiq - n.liquido) <= 0.10 || Math.abs(valJrLiq - n.bruto) <= 0.10;
+        n.statusAud = bate ? 'CONFERIDA' : 'DIVERGENTE';
+        if (!bate) {
+          n.alertas.push(`Divergência JR (${formatarMoeda(valJrBruto)}) × XML (${formatarMoeda(n.bruto)})`);
+        }
+      }
+    });
+  }
+
+  async function processarArquivoAuditoriaNfse(event) {
+    const file = event?.target?.files?.[0];
+    if (!file) return;
+    _audNfseNomeArq = file.name;
+    const statusEl = document.getElementById('aud-nfse-status');
+    if (statusEl) statusEl.textContent = 'Lendo e auditando XML...';
+
+    try {
+      const buf = await file.arrayBuffer();
+      const headAscii = new TextDecoder('ascii').decode(new Uint8Array(buf.slice(0, 200)));
+      const ehLatin = /encoding\s*=\s*['"]?(iso-8859-1|latin1|windows-1252)/i.test(headAscii);
+      const xmlTxt = new TextDecoder(ehLatin ? 'iso-8859-1' : 'utf-8').decode(buf);
+
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(xmlTxt, 'text/xml');
+      if (doc.getElementsByTagName('parsererror').length > 0) {
+        throw new Error('XML malformado ou inválido. Verifique o arquivo baixado da Prefeitura.');
+      }
+
+      const notas = [];
+      const comps = Array.from(doc.getElementsByTagName('*')).filter(el => (el.localName || el.tagName || '').split(':').pop().toLowerCase() === 'compnfse');
+
+      if (comps.length > 0) {
+        comps.forEach((comp, idx) => {
+          const inf = _xmlSubEl(comp, 'InfNfse');
+          if (!inf) return;
+          const cancelada = Boolean(_xmlSubEl(comp, 'NfseCancelamento'));
+          const prest = _xmlSubEl(inf, 'PrestadorServico');
+          const serv = _xmlSubEl(inf, 'Servico');
+          const vals = _xmlSubEl(serv || inf, 'Valores') || serv || inf;
+          const prestDoc = (_xmlTagTxt(prest, 'Cnpj') || _xmlTagTxt(prest, 'Cpf')).replace(/\D/g, '');
+          const dataRaw = _xmlTagTxt(inf, 'DataEmissao');
+          const bruto = _parseDecXmlBr(_xmlTagTxt(vals, 'ValorServicos'));
+          const issRet = _parseDecXmlBr(_xmlTagTxt(vals, 'ValorIssRetido'));
+          const ir = _parseDecXmlBr(_xmlTagTxt(vals, 'ValorIr'));
+          const pis = _parseDecXmlBr(_xmlTagTxt(vals, 'ValorPis'));
+          const cofins = _parseDecXmlBr(_xmlTagTxt(vals, 'ValorCofins'));
+          const csll = _parseDecXmlBr(_xmlTagTxt(vals, 'ValorCsll'));
+          const inss = _parseDecXmlBr(_xmlTagTxt(vals, 'ValorInss'));
+          const liqRaw = _parseDecXmlBr(_xmlTagTxt(vals, 'ValorLiquidoNfse'));
+          const liquido = liqRaw > 0 ? liqRaw : Math.max(0, Number((bruto - issRet - ir - pis - cofins - csll - inss).toFixed(2)));
+          notas.push({
+            uid: `AUD_${idx}_${Date.now()}`,
+            numero: _xmlTagTxt(inf, 'Numero'),
+            codigoVerif: _xmlTagTxt(inf, 'CodigoVerificacao'),
+            dataEmissao: dataRaw ? dataRaw.slice(0, 10) : '',
+            competencia: (_xmlTagTxt(inf, 'Competencia') || dataRaw || '').slice(0, 7),
+            simples: _xmlTagTxt(inf, 'OptanteSimplesNacional') || '2',
+            cancelada,
+            prestDoc,
+            prestNome: _xmlTagTxt(prest, 'RazaoSocial') || _xmlTagTxt(prest, 'NomeFantasia') || 'PRESTADOR',
+            itemLc116: _xmlTagTxt(serv, 'ItemListaServico'),
+            cnae: _xmlTagTxt(serv, 'CodigoCnae'),
+            discriminacao: _xmlTagTxt(serv, 'Discriminacao'),
+            bruto,
+            liquido,
+            issRetFlag: _xmlTagTxt(vals, 'IssRetido') || (issRet > 0 ? '1' : '2'),
+            issRet,
+            aliquota: _parseDecXmlBr(_xmlTagTxt(vals, 'Aliquota')),
+            ir,
+            pis,
+            cofins,
+            csll,
+            inss,
+            selecionada: false,
+          });
+        });
+      } else {
+        // Fallback NFS-e Nacional (infNFSe)
+        const infs = Array.from(doc.getElementsByTagName('*')).filter(el => (el.localName || el.tagName || '').split(':').pop().toLowerCase() === 'infnfse');
+        infs.forEach((inf, idx) => {
+          const emit = _xmlSubEl(inf, 'emit') || inf;
+          const vals = _xmlSubEl(inf, 'valores') || inf;
+          const prestDoc = (_xmlTagTxt(emit, 'CNPJ') || _xmlTagTxt(emit, 'CPF')).replace(/\D/g, '');
+          const dataRaw = _xmlTagTxt(inf, 'dhProc') || _xmlTagTxt(inf, 'dhEmi');
+          const bruto = _parseDecXmlBr(_xmlTagTxt(vals, 'vServ') || _xmlTagTxt(inf, 'vServ'));
+          const liquido = _parseDecXmlBr(_xmlTagTxt(vals, 'vLiq')) || bruto;
+          notas.push({
+            uid: `AUDN_${idx}_${Date.now()}`,
+            numero: _xmlTagTxt(inf, 'nNFSe') || _xmlTagTxt(inf, 'nDF'),
+            codigoVerif: '',
+            dataEmissao: dataRaw ? dataRaw.slice(0, 10) : '',
+            competencia: dataRaw ? dataRaw.slice(0, 7) : '',
+            simples: '2',
+            cancelada: false,
+            prestDoc,
+            prestNome: _xmlTagTxt(emit, 'xNome') || 'PRESTADOR',
+            itemLc116: _xmlTagTxt(inf, 'cTribNac'),
+            cnae: '',
+            discriminacao: _xmlTagTxt(inf, 'xDescServ') || '',
+            bruto,
+            liquido,
+            issRetFlag: '2',
+            issRet: 0,
+            aliquota: 0,
+            ir: 0,
+            pis: 0,
+            cofins: 0,
+            csll: 0,
+            inss: 0,
+            selecionada: false,
+          });
+        });
+      }
+
+      if (notas.length === 0) {
+        throw new Error('Nenhuma NFS-e encontrada neste XML (esperado padrão Prefeitura ABRASF/Salvador ou NFS-e Nacional).');
+      }
+
+      _audNfseNotas = notas.sort((a, b) => (b.dataEmissao || '').localeCompare(a.dataEmissao || ''));
+      _audNfseFiltro = 'TODAS';
+      _reCruzarAuditoriaNfseComTitulos();
+      renderizarAuditoriaNfse();
+      if (statusEl) statusEl.textContent = `Auditoria concluída: ${notas.length} nota(s) analisada(s).`;
+    } catch (e) {
+      alert('Erro ao ler XML da Prefeitura: ' + e.message);
+      if (statusEl) statusEl.textContent = `Erro: ${e.message}`;
+    } finally {
+      if (event?.target) event.target.value = '';
+    }
+  }
+
+  function filtrarAuditoriaNfse(filtro) {
+    _audNfseFiltro = filtro || 'TODAS';
+    renderizarAuditoriaNfse();
+  }
+
+  function _obterNotasFiltradasAuditoriaNfse() {
+    if (_audNfseFiltro === 'FALTANTES') return _audNfseNotas.filter(n => n.statusAud === 'FALTANTE');
+    if (_audNfseFiltro === 'CANCELADAS') return _audNfseNotas.filter(n => n.cancelada);
+    if (_audNfseFiltro === 'ISS_RETIDO') return _audNfseNotas.filter(n => !n.cancelada && n.issRet > 0);
+    if (_audNfseFiltro === 'ALERTAS') return _audNfseNotas.filter(n => n.statusAud === 'CANCELADA_NO_JR' || n.statusAud === 'DIVERGENTE' || (n.alertas && n.alertas.length > 0));
+    if (_audNfseFiltro === 'CONFERIDAS') return _audNfseNotas.filter(n => n.statusAud === 'CONFERIDA');
+    return _audNfseNotas;
+  }
+
+  function toggleTodosAuditoriaNfse(checked) {
+    _obterNotasFiltradasAuditoriaNfse().forEach(n => {
+      if (n.statusAud === 'FALTANTE') n.selecionada = checked;
+    });
+    renderizarAuditoriaNfse();
+  }
+
+  function _atualizarBotaoImportarAuditoriaNfse() {
+    const sel = _audNfseNotas.filter(n => n.statusAud === 'FALTANTE' && n.selecionada);
+    const btnImp = document.getElementById('btn-aud-nfse-importar');
+    if (btnImp) {
+      btnImp.style.display = _audNfseNotas.some(n => n.statusAud === 'FALTANTE') ? 'inline-flex' : 'none';
+      btnImp.disabled = sel.length === 0;
+      btnImp.textContent = sel.length > 0
+        ? `📥 Lançar ${sel.length} Faltante(s) no Contas a Pagar`
+        : '📥 Lançar Faltantes Selecionadas';
+    }
+  }
+
+  function renderizarAuditoriaNfse() {
+    const ativas = _audNfseNotas.filter(n => !n.cancelada);
+    const canceladas = _audNfseNotas.filter(n => n.cancelada);
+    const cancNoJr = canceladas.filter(n => n.statusAud === 'CANCELADA_NO_JR');
+    const faltantes = ativas.filter(n => n.statusAud === 'FALTANTE');
+    const conferidas = ativas.filter(n => n.statusAud === 'CONFERIDA');
+    const alertasQtd = _audNfseNotas.filter(n => n.statusAud === 'CANCELADA_NO_JR' || n.statusAud === 'DIVERGENTE' || (n.alertas && n.alertas.length > 0)).length;
+
+    const totBruto = ativas.reduce((a, n) => a + n.bruto, 0);
+    const totLiq = ativas.reduce((a, n) => a + n.liquido, 0);
+    const totIss = ativas.reduce((a, n) => a + n.issRet, 0);
+    const totIr = ativas.reduce((a, n) => a + n.ir, 0);
+    const totPcc = ativas.reduce((a, n) => a + n.pis + n.cofins + n.csll, 0);
+    const totInss = ativas.reduce((a, n) => a + n.inss, 0);
+    const totFed = totIr + totPcc + totInss;
+
+    const arqInfo = document.getElementById('aud-nfse-arquivo-info');
+    if (arqInfo) {
+      arqInfo.textContent = `${_audNfseNomeArq} • ${ativas.length} ativa(s) + ${canceladas.length} cancelada(s)`;
+    }
+    const filtrosBox = document.getElementById('aud-nfse-filtros');
+    if (filtrosBox) filtrosBox.style.display = 'flex';
+    const btnPrint = document.getElementById('btn-aud-nfse-imprimir');
+    if (btnPrint) btnPrint.style.display = 'inline-flex';
+
+    document.querySelectorAll('#aud-nfse-filtros .aud-nfse-pill').forEach(btn => {
+      const f = btn.dataset.f;
+      const ativo = f === _audNfseFiltro;
+      btn.style.background = ativo ? '#312e81' : '#ffffff';
+      btn.style.color = ativo ? '#ffffff' : '#334155';
+      btn.style.borderColor = ativo ? '#312e81' : '#cbd5e1';
+    });
+
+    const kpis = document.getElementById('aud-nfse-kpis');
+    if (kpis) {
+      kpis.style.display = 'grid';
+      kpis.innerHTML = `
+        <div style="background:#fff;border:1px solid #cbd5e1;border-radius:6px;padding:8px 10px;">
+          <div style="font-size:9.5px;font-weight:700;color:#475569;text-transform:uppercase;">Bruto / Líquido (Ativas)</div>
+          <div style="font-size:13px;font-weight:800;color:#0f172a;">${formatarMoeda(totBruto)}</div>
+          <div style="font-size:10px;color:#047857;font-weight:600;">Líquido: ${formatarMoeda(totLiq)}</div>
+        </div>
+        <div style="background:#fffbeb;border:1px solid #fcd34d;border-radius:6px;padding:8px 10px;">
+          <div style="font-size:9.5px;font-weight:700;color:#92400e;text-transform:uppercase;">ISS Retido (DAM Salvador)</div>
+          <div style="font-size:13px;font-weight:800;color:#b45309;">${formatarMoeda(totIss)}</div>
+          <div style="font-size:10px;color:#92400e;">${ativas.filter(n => n.issRet > 0).length} nota(s) com retenção</div>
+        </div>
+        <div style="background:#eff6ff;border:1px solid #93c5fd;border-radius:6px;padding:8px 10px;">
+          <div style="font-size:9.5px;font-weight:700;color:#1e40af;text-transform:uppercase;">Ret. Federais (EFD-Reinf)</div>
+          <div style="font-size:13px;font-weight:800;color:#1d4ed8;">${formatarMoeda(totFed)}</div>
+          <div style="font-size:10px;color:#1e3a8a;">IR ${formatarMoeda(totIr)} • PCC ${formatarMoeda(totPcc)}</div>
+        </div>
+        <div style="background:${faltantes.length > 0 ? '#fff7ed' : '#ecfdf5'};border:1px solid ${faltantes.length > 0 ? '#fdba74' : '#86efac'};border-radius:6px;padding:8px 10px;">
+          <div style="font-size:9.5px;font-weight:700;color:#334155;text-transform:uppercase;">Cruzamento × JR FinCloud</div>
+          <div style="font-size:12.5px;font-weight:800;color:#0f172a;">✅ ${conferidas.length} ok • 📋 ${faltantes.length} faltante(s)</div>
+          <div style="font-size:10px;color:#475569;">Faltantes somam ${formatarMoeda(faltantes.reduce((a, n) => a + n.bruto, 0))}</div>
+        </div>
+        <div style="background:${cancNoJr.length > 0 ? '#fef2f2' : '#f8fafc'};border:1px solid ${cancNoJr.length > 0 ? '#fca5a5' : '#cbd5e1'};border-radius:6px;padding:8px 10px;">
+          <div style="font-size:9.5px;font-weight:700;color:${cancNoJr.length > 0 ? '#b91c1c' : '#475569'};text-transform:uppercase;">Canceladas / Alertas</div>
+          <div style="font-size:12.5px;font-weight:800;color:${cancNoJr.length > 0 ? '#dc2626' : '#0f172a'};">🚨 ${canceladas.length} canc. (${cancNoJr.length} no JR)</div>
+          <div style="font-size:10px;color:#b45309;font-weight:600;">⚠️ ${alertasQtd} alerta(s) fiscal(is)</div>
+        </div>
+      `;
+    }
+
+    const lista = _obterNotasFiltradasAuditoriaNfse();
+    const tbody = document.getElementById('aud-nfse-tbody');
+    if (!tbody) return;
+
+    if (lista.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:20px;color:#64748b;">Nenhuma nota encontrada neste filtro.</td></tr>';
+    } else {
+      tbody.innerHTML = lista.map((n, i) => {
+        const dtBr = n.dataEmissao ? n.dataEmissao.split('-').reverse().join('/') : '-';
+        const docFmt = typeof formatarCnpjCpf === 'function' ? formatarCnpjCpf(n.prestDoc) : n.prestDoc;
+        const regimeBadge = n.prestDoc.length === 11
+          ? '<span style="background:#fef3c7;color:#92400e;padding:1px 5px;border-radius:3px;font-size:9.5px;font-weight:700;">PF / CPF</span>'
+          : (n.simples === '1'
+            ? '<span style="background:#dcfce7;color:#166534;padding:1px 5px;border-radius:3px;font-size:9.5px;font-weight:700;">Simples</span>'
+            : '<span style="background:#dbeafe;color:#1e40af;padding:1px 5px;border-radius:3px;font-size:9.5px;font-weight:700;">Não-Simples</span>');
+
+        let statusHtml = '';
+        if (n.statusAud === 'CANCELADA_NO_JR') {
+          statusHtml = `<div style="background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;padding:3px 6px;border-radius:4px;font-weight:800;font-size:10px;">🚨 CANCELADA — CONSTA NO JR (${escapeHtml(n.tituloJr?.status || 'ABERTO')})!</div>`;
+        } else if (n.statusAud === 'CANCELADA_OK') {
+          statusHtml = `<div style="background:#f1f5f9;color:#475569;padding:2px 6px;border-radius:4px;font-weight:700;font-size:10px;">⚪ Cancelada na Prefeitura (não lançada — OK)</div>`;
+        } else if (n.statusAud === 'CONFERIDA') {
+          statusHtml = `<div style="background:#dcfce7;color:#166534;padding:2px 6px;border-radius:4px;font-weight:700;font-size:10px;">✅ Conferida no JR (${escapeHtml(n.tituloJr?.status || 'ABERTO')})</div>`;
+        } else if (n.statusAud === 'DIVERGENTE') {
+          statusHtml = `<div style="background:#fef3c7;color:#92400e;border:1px solid #f59e0b;padding:2px 6px;border-radius:4px;font-weight:800;font-size:10px;">⚠️ Divergência de valor com JR</div>`;
+        } else {
+          statusHtml = `<div style="background:#ffedd5;color:#9a3412;padding:2px 6px;border-radius:4px;font-weight:700;font-size:10px;">📋 Não lançada no JR FinCloud</div>`;
+        }
+
+        const alertasHtml = (n.alertas || []).map(a => `<div style="margin-top:2px;font-size:9.5px;color:#b45309;font-weight:700;">⚠️ ${escapeHtml(a)}</div>`).join('');
+        const totFedNota = n.ir + n.pis + n.cofins + n.csll + n.inss;
+        const rowBg = n.statusAud === 'CANCELADA_NO_JR' ? '#fef2f2' : (n.cancelada ? '#f8fafc' : (i % 2 === 0 ? '#ffffff' : '#f8fafc'));
+        const rowOp = n.statusAud === 'CANCELADA_OK' ? 'opacity:0.7;' : '';
+        const chkDisabled = n.statusAud !== 'FALTANTE';
+
+        return `
+          <tr style="border-bottom:1px solid #e2e8f0;background:${rowBg};${rowOp}">
+            <td style="padding:6px 6px;vertical-align:top;">
+              <input type="checkbox" ${n.selecionada ? 'checked' : ''} ${chkDisabled ? 'disabled' : ''} onchange="const item=_audNfseNotas.find(x=>x.uid==='${n.uid}'); if(item){item.selecionada=this.checked; _atualizarBotaoImportarAuditoriaNfse();}">
+            </td>
+            <td style="padding:6px 6px;vertical-align:top;white-space:nowrap;">
+              <div style="font-weight:800;font-family:monospace;color:#0f172a;">NF ${escapeHtml(n.numero || '-')}</div>
+              <div style="font-size:10px;color:#475569;">${escapeHtml(dtBr)}</div>
+            </td>
+            <td style="padding:6px 6px;vertical-align:top;">
+              <div style="font-weight:700;color:#0f172a;line-height:1.25;">${escapeHtml(n.prestNome)}</div>
+              <div style="margin-top:2px;display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
+                <span style="font-family:monospace;font-size:9.5px;color:#475569;">${escapeHtml(docFmt)}</span>
+                ${regimeBadge}
+              </div>
+            </td>
+            <td style="padding:6px 6px;vertical-align:top;color:#1e293b;">
+              <div style="font-size:10px;font-weight:700;color:#4338ca;">Item LC 116: ${escapeHtml(n.itemLc116 || '-')}</div>
+              <div style="font-size:10.5px;line-height:1.3;margin-top:2px;">${escapeHtml((n.discriminacao || '-').slice(0, 140))}</div>
+            </td>
+            <td style="padding:6px 6px;vertical-align:top;text-align:right;white-space:nowrap;">
+              <div style="font-weight:800;color:#0f172a;">${formatarMoeda(n.bruto)}</div>
+              <div style="font-size:10px;color:#047857;font-weight:600;">Líq: ${formatarMoeda(n.liquido)}</div>
+            </td>
+            <td style="padding:6px 6px;vertical-align:top;text-align:right;white-space:nowrap;">
+              <div style="font-weight:700;color:${n.issRet > 0 ? '#b45309' : '#64748b'};">ISS: ${formatarMoeda(n.issRet)}</div>
+              <div style="font-size:10px;color:${totFedNota > 0 ? '#1d4ed8' : '#64748b'};">Fed: ${formatarMoeda(totFedNota)}</div>
+            </td>
+            <td style="padding:6px 6px;vertical-align:top;">
+              ${statusHtml}
+              ${alertasHtml}
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+    _atualizarBotaoImportarAuditoriaNfse();
+  }
+
+  async function importarFaltantesAuditoriaNfse() {
+    const selecionadas = _audNfseNotas.filter(n => n.statusAud === 'FALTANTE' && n.selecionada);
+    if (selecionadas.length === 0) {
+      alert('Marque ao menos 1 nota faltante na lista para lançar no Contas a Pagar.');
+      return;
+    }
+    if (!confirm(`Lançar ${selecionadas.length} NFS-e(s) faltante(s) no Contas a Pagar (total ${formatarMoeda(selecionadas.reduce((a, n) => a + n.bruto, 0))})?`)) {
+      return;
+    }
+    const btn = document.getElementById('btn-aud-nfse-importar');
+    const statusEl = document.getElementById('aud-nfse-status');
+    if (btn) btn.disabled = true;
+
+    let okCount = 0;
+    const erros = [];
+    try {
+      for (let i = 0; i < selecionadas.length; i++) {
+        const n = selecionadas[i];
+        if (statusEl) statusEl.textContent = `Lançando ${i + 1} de ${selecionadas.length} (NF ${n.numero})...`;
+        const catInfo = typeof obterCategoriaOficial === 'function'
+          ? obterCategoriaOficial({ descricao: n.discriminacao, favorecido: n.prestNome })
+          : { rotulo: '21208 - Prestações de Serviços Operacionais', responsavel: 'Financeiro / Administrativo' };
+        const impostos = [];
+        const vencImp = n.dataEmissao || obterDataPadraoParaRelatorios();
+        if (n.issRet > 0) impostos.push({ tipo: 'ISS', valor: n.issRet, vencimento: vencImp, guia: 'DAM Salvador' });
+        if (n.ir > 0) impostos.push({ tipo: 'IRRF', valor: n.ir, vencimento: vencImp, guia: 'DARF' });
+        if (n.pis > 0) impostos.push({ tipo: 'PIS', valor: n.pis, vencimento: vencImp, guia: 'DARF' });
+        if (n.cofins > 0) impostos.push({ tipo: 'COFINS', valor: n.cofins, vencimento: vencImp, guia: 'DARF' });
+        if (n.csll > 0) impostos.push({ tipo: 'CSLL', valor: n.csll, vencimento: vencImp, guia: 'DARF' });
+
+        const payload = {
+          tipo_doc: 'NFSE',
+          numero_doc: n.numero || `NFSE-${i + 1}`,
+          favorecido: n.prestNome,
+          cnpj: n.prestDoc,
+          data_emissao: n.dataEmissao || obterDataPadraoParaRelatorios(),
+          data_entrada: n.dataEmissao || obterDataPadraoParaRelatorios(),
+          vencimento: n.dataEmissao || obterDataPadraoParaRelatorios(),
+          valor_bruto: n.bruto,
+          descricao: (n.discriminacao || `Serviços NF ${n.numero}`).slice(0, 240),
+          historico: `Importado via Auditoria XML Prefeitura • NF ${n.numero} • ${n.prestNome}`,
+          ccusto: catInfo.rotulo || '21208 - Prestações de Serviços Operacionais',
+          solicitante: catInfo.responsavel || 'Financeiro / Administrativo',
+          contrato: '',
+          forma_pgto: 'Boleto Outros Bancos',
+          pix_chave: '',
+          dados_banco: '',
+          linha_dig: '',
+          cod_operacao: '1.933 - Aquisição de serviço tributado pelo ISSQN',
+          cnae: n.cnae || '',
+          item_lc116: n.itemLc116 || '',
+          impostos,
+          itens: [],
+          parcelas: [],
+          rateios: [],
+        };
+        try {
+          const resp = await apiFetch(`${API_BASE}/gravar-documento`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          if (!resp.ok) {
+            const errD = await resp.json().catch(() => ({}));
+            erros.push(`NF ${n.numero}: ${errD.detail || 'HTTP ' + resp.status}`);
+          } else {
+            n.selecionada = false;
+            okCount += 1;
+          }
+        } catch (err) {
+          erros.push(`NF ${n.numero}: ${err.message}`);
+        }
+      }
+      if (okCount > 0 && isBackendOnline) {
+        await carregarDadosIniciais();
+      }
+      _reCruzarAuditoriaNfseComTitulos();
+      renderizarAuditoriaNfse();
+      if (erros.length === 0) {
+        if (statusEl) statusEl.textContent = `✅ ${okCount} nota(s) lançada(s) no Contas a Pagar!`;
+        if (typeof mostrarToastSucesso === 'function') mostrarToastSucesso(`✅ ${okCount} NFS-e(s) lançada(s) via Auditoria!`);
+      } else {
+        alert(`Lançadas: ${okCount}\n\nErros (${erros.length}):\n• ${erros.join('\n• ')}`);
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function imprimirRelatorioAuditoriaNfse() {
+    if (_audNfseNotas.length === 0) return;
+    const ativas = _audNfseNotas.filter(n => !n.cancelada);
+    const totBruto = ativas.reduce((a, n) => a + n.bruto, 0);
+    const totIss = ativas.reduce((a, n) => a + n.issRet, 0);
+    const totFed = ativas.reduce((a, n) => a + n.ir + n.pis + n.cofins + n.csll + n.inss, 0);
+    const rows = _obterNotasFiltradasAuditoriaNfse().map(n => `
+      <tr>
+        <td>NF ${escapeHtml(n.numero)}</td>
+        <td>${escapeHtml(n.dataEmissao ? n.dataEmissao.split('-').reverse().join('/') : '-')}</td>
+        <td>${escapeHtml(n.prestNome)}<br><small>${escapeHtml(n.prestDoc)}</small></td>
+        <td style="text-align:right;">${formatarMoeda(n.bruto)}</td>
+        <td style="text-align:right;">${formatarMoeda(n.issRet)}</td>
+        <td style="text-align:right;">${formatarMoeda(n.ir + n.pis + n.cofins + n.csll + n.inss)}</td>
+        <td>${escapeHtml(n.statusAud)}${n.alertas?.length ? ' • ' + escapeHtml(n.alertas.join('; ')) : ''}</td>
+      </tr>
+    `).join('');
+    const w = window.open('', '_blank', 'width=1050,height=760');
+    if (!w) return;
+    w.document.write(`
+      <html><head><title>Auditoria XML Prefeitura - ${_audNfseNomeArq}</title>
+      <style>body{font-family:Arial,sans-serif;font-size:11px;padding:18px;color:#0f172a}table{width:100%;border-collapse:collapse;margin-top:10px}th,td{border:1px solid #cbd5e1;padding:5px 7px;text-align:left}th{background:#f1f5f9}</style>
+      </head><body>
+        <h2 style="margin:0 0 4px;">Relatório de Auditoria Fiscal — XML Prefeitura (NFS-e Tomadas)</h2>
+        <div>Arquivo: <strong>${escapeHtml(_audNfseNomeArq)}</strong> • Filtro: <strong>${escapeHtml(_audNfseFiltro)}</strong></div>
+        <div style="margin-top:6px;">Ativas: <strong>${ativas.length}</strong> | Bruto: <strong>${formatarMoeda(totBruto)}</strong> | ISS Retido (DAM): <strong>${formatarMoeda(totIss)}</strong> | Ret. Federais: <strong>${formatarMoeda(totFed)}</strong></div>
+        <table><thead><tr><th>NF</th><th>Emissão</th><th>Prestador</th><th style="text-align:right;">Bruto</th><th style="text-align:right;">ISS Ret.</th><th style="text-align:right;">Fed.</th><th>Status / Alertas</th></tr></thead><tbody>${rows}</tbody></table>
+        <script>window.onload=()=>window.print();<\/script>
+      </body></html>
+    `);
+    w.document.close();
   }
 
   function incrementarSequenciaDoc(docStr) {
