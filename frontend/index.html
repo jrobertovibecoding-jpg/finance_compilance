@@ -910,6 +910,7 @@
     <div class="toolbar-actions">
       <button class="tool-btn primary" onclick="gravarDocumento()" title="Gravar lançamento atual (F10)"><svg class="bimer-svg" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg> Gravar (F10)</button>
       <button type="button" class="tool-btn" onclick="gravarDocumento(true)" style="background: #0284c7; border-color: #0369a1; color: #ffffff; font-weight: 700;" title="Grava este lançamento, mantém Favorecido/Categoria/Forma/Vencimento e limpa só Nº Documento e Valor para lançar o próximo em sequência">🔁 Gravar e Repetir</button>
+      <button type="button" class="tool-btn" onclick="abrirModalLoteFiliais()" style="background: #0f766e; border-color: #115e59; color: #ffffff; font-weight: 700;" title="Lançar vários documentos iguais mudando apenas Filial, Código de Barras e Valor (IPTU, ISS, Energia, Aluguel, Boletos...)">📑 Lote por Filiais</button>
       <button class="tool-btn" onclick="novoDocumento()" title="Iniciar novo lançamento em branco"><svg class="bimer-svg" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg> Novo</button>
       <button class="tool-btn" onclick="limparCamposFormulario()" title="Limpar campos do formulário atual sem apagar dados gravados"><svg class="bimer-svg" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><polyline points="3 3 3 8 8 8"></polyline></svg> Limpar</button>
       <button class="tool-btn" onclick="abrirModalFolhaRostoDiaria()" title="Visualizar / Imprimir Folha de Rosto Resumida do Movimento do Dia (Borderô)"><svg class="bimer-svg" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg> Folha do Dia</button>
@@ -2261,6 +2262,71 @@
           <div style="display: flex; gap: 8px;">
             <button type="button" class="tool-btn" onclick="fecharModalRateio()" style="font-size: 11px;">Cancelar</button>
             <button type="button" class="tool-btn primary" onclick="confirmarModalRateio()" style="font-size: 11.5px; padding: 6px 14px;">✓ Aplicar Rateio</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL POP-UP: LANÇAMENTO EM LOTE POR FILIAIS (QUALQUER TIPO DE DESPESA / TRIBUTO) -->
+    <div id="modal-lote-filiais" style="display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.65); z-index: 10012; align-items: center; justify-content: center; padding: 14px;">
+      <div style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; width: 100%; max-width: 1160px; max-height: 92vh; display: flex; flex-direction: column; box-shadow: 0 22px 50px rgba(15,23,42,0.35); overflow: hidden;">
+        <div style="background: #0f766e; color: #ffffff; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center;">
+          <div>
+            <div style="font-size: 14px; font-weight: 800;">📑 Lançamento Rápido em Lote por Filiais (IPTU, ISS, Contas, Boletos, Serviços...)</div>
+            <div style="font-size: 11px; color: #ccfbf1;">Usa os dados base da tela (Tipo, Categoria, Favorecido, Forma de Pgto) e cria um título por linha com leitura automática de código de barras.</div>
+          </div>
+          <button type="button" onclick="fecharModalLoteFiliais()" style="background: none; border: none; font-size: 18px; color: #ccfbf1; cursor: pointer; padding: 2px 6px;">✕</button>
+        </div>
+
+        <div id="lote-filiais-base-resumo" style="padding: 9px 16px; background: #f0fdfa; border-bottom: 1px solid #99f6e4; font-size: 11px; color: #134e4a; display: flex; gap: 14px; flex-wrap: wrap; align-items: center;"></div>
+
+        <div style="padding: 10px 16px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; justify-content: space-between;">
+          <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; flex: 1;">
+            <div style="width: 165px;">
+              <label style="display: block; font-size: 10px; font-weight: 700; color: #334155;">Prefixo / Nº Doc Base</label>
+              <input type="text" id="lote-filiais-doc-base" placeholder="Ex: IPTU-1226" oninput="aplicarBaseNasLinhasLoteFiliais()" style="width: 100%; padding: 4px 7px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; font-weight: 600;">
+            </div>
+            <div style="width: 140px;">
+              <label style="display: block; font-size: 10px; font-weight: 700; color: #334155;">Vencimento Padrão</label>
+              <input type="date" id="lote-filiais-venc-base" onchange="aplicarBaseNasLinhasLoteFiliais()" style="width: 100%; padding: 4px 7px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px;">
+            </div>
+            <div style="flex: 1; min-width: 220px;">
+              <label style="display: block; font-size: 10px; font-weight: 700; color: #334155;">Descrição Base (será completada com a filial)</label>
+              <input type="text" id="lote-filiais-desc-base" placeholder="Ex: IPTU 2026 Cota Única" style="width: 100%; padding: 4px 7px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; font-weight: 600;">
+            </div>
+          </div>
+          <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+            <button type="button" class="tool-btn" onclick="preencherTodasFiliaisLote()" style="font-size: 11px; padding: 5px 10px; background: #ecfeff; border-color: #06b6d4; color: #0e7490; font-weight: 700;">🏢 Todas as Filiais</button>
+            <button type="button" class="tool-btn" onclick="adicionarLinhaLoteFiliais()" style="font-size: 11px; padding: 5px 10px; background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; font-weight: 700;">+ Linha</button>
+            <button type="button" class="tool-btn" onclick="limparLinhasLoteFiliais()" style="font-size: 11px; padding: 5px 9px; color: #b91c1c; border-color: #fecaca;">Limpar</button>
+          </div>
+        </div>
+
+        <div style="padding: 10px 16px; overflow-y: auto; flex: 1;">
+          <table style="width: 100%; border-collapse: collapse; font-size: 11px;">
+            <thead>
+              <tr style="background: #f1f5f9; color: #334155; text-align: left;">
+                <th style="padding: 6px 6px; width: 155px;">Filial / Unidade *</th>
+                <th style="padding: 6px 6px; width: 135px;">Nº Documento *</th>
+                <th style="padding: 6px 6px; width: 125px;">Vencimento</th>
+                <th style="padding: 6px 6px;">Código de Barras (47/48 díg.) / Linha Digitável / Chave PIX</th>
+                <th style="padding: 6px 6px; width: 115px; text-align: right;">Valor (R$) *</th>
+                <th style="padding: 6px 6px; width: 150px;">Obs. / Inscrição</th>
+                <th style="padding: 6px 4px; width: 32px;"></th>
+              </tr>
+            </thead>
+            <tbody id="lote-filiais-tbody"></tbody>
+          </table>
+        </div>
+
+        <div style="padding: 10px 16px; background: #f8fafc; border-top: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <div style="display: flex; gap: 14px; align-items: center; font-size: 12px;">
+            <span id="lote-filiais-resumo-tot" style="font-weight: 800; color: #0f766e;">0 lançamento(s) válido(s) • Total: R$ 0,00</span>
+            <span id="lote-filiais-status" style="font-size: 11px; color: #475569; font-weight: 600;"></span>
+          </div>
+          <div style="display: flex; gap: 8px;">
+            <button type="button" class="tool-btn" onclick="fecharModalLoteFiliais()" style="font-size: 11.5px;">Cancelar</button>
+            <button type="button" id="btn-gravar-lote-filiais" class="tool-btn primary" onclick="gravarLoteFiliais()" style="background: #0f766e; border-color: #115e59; color: #ffffff; font-weight: 800; padding: 6px 16px; font-size: 12px;">✅ Gravar Todos os Lançamentos</button>
           </div>
         </div>
       </div>
@@ -11678,6 +11744,376 @@
       atualizarBadgeRateioBtn();
     }
     fecharModalRateio();
+  }
+
+  let _loteFiliaisLinhas = [];
+
+  function _obterOpcoesFiliaisLote() {
+    const sel = document.getElementById('unidade_loja_lancamento');
+    const lista = [];
+    if (sel) {
+      Array.from(sel.options).forEach(opt => {
+        const label = (opt.text || opt.value || '').trim();
+        if (label && !lista.includes(label)) lista.push(label);
+      });
+    }
+    if (lista.length === 0) {
+      return ['Matriz / Geral', 'Loja Barra', 'Loja Paseo', 'Loja Horto', 'Loja SDB', 'Loja Vilas'];
+    }
+    return lista;
+  }
+
+  function _sugerirNumeroDocFilial(docBase, filial, idx) {
+    const base = String(docBase || '').trim();
+    const sigla = String(filial || `F${idx + 1}`)
+      .replace(/^Loja\s+|^Boah\s*-\s*/i, '')
+      .replace(/[^A-Za-z0-9]/g, '')
+      .toUpperCase()
+      .slice(0, 6) || `F${idx + 1}`;
+    if (!base) return `${sigla}-${idx + 1}`;
+    if (/\d+$/.test(base) && idx > 0) {
+      return base.replace(/(\d+)$/, m => String(Number(m) + idx).padStart(m.length, '0'));
+    }
+    return idx === 0 && /\d+$/.test(base) ? base : `${base}-${sigla}`;
+  }
+
+  function abrirModalLoteFiliais() {
+    const modal = document.getElementById('modal-lote-filiais');
+    if (!modal) return;
+
+    const tipoDoc = document.getElementById('tipo_documento')?.value || 'DAM';
+    const cat = document.getElementById('categoria_rapida_aba1')?.value.trim() || document.getElementById('centro_custo')?.value || '';
+    const resp = document.getElementById('solicitante_despesa_aba1')?.value.trim() || 'Financeiro';
+    const fav = document.getElementById('razao_favorecido')?.value.trim() || '';
+    const cnpj = document.getElementById('cnpj_favorecido')?.value.trim() || '';
+    const forma = document.getElementById('forma_pagamento')?.value || '';
+    const dtEmi = document.getElementById('data_emissao')?.value || '';
+    const dtVenc = document.getElementById('vencimento_principal')?.value || dtEmi || '';
+    const docBase = document.getElementById('numero_doc')?.value.trim() || '';
+    const descBase = document.getElementById('descricao_detalhada')?.value.trim() || (typeof obterObjetoDespesaAutomatico === 'function' ? obterObjetoDespesaAutomatico() : '');
+
+    const resumoEl = document.getElementById('lote-filiais-base-resumo');
+    if (resumoEl) {
+      const alertaFav = (!fav || !cnpj)
+        ? `<span style="background:#fef3c7;color:#92400e;border:1px solid #f59e0b;padding:2px 8px;border-radius:4px;font-weight:700;">⚠️ Preencha Favorecido e CNPJ na tela antes de gravar</span>`
+        : `<span><strong>Favorecido:</strong> ${escapeHtml(fav)} (${escapeHtml(cnpj)})</span>`;
+      resumoEl.innerHTML = `
+        <span><strong>Tipo:</strong> ${escapeHtml(tipoDoc)}</span>
+        <span><strong>Categoria:</strong> ${escapeHtml(cat || '-')}</span>
+        <span><strong>Forma:</strong> ${escapeHtml(forma)}</span>
+        <span><strong>Resp.:</strong> ${escapeHtml(resp)}</span>
+        ${alertaFav}
+      `;
+    }
+
+    const elDocBase = document.getElementById('lote-filiais-doc-base');
+    const elVencBase = document.getElementById('lote-filiais-venc-base');
+    const elDescBase = document.getElementById('lote-filiais-desc-base');
+    if (elDocBase) elDocBase.value = docBase;
+    if (elVencBase) elVencBase.value = dtVenc;
+    if (elDescBase) elDescBase.value = descBase;
+    const statusEl = document.getElementById('lote-filiais-status');
+    if (statusEl) statusEl.textContent = '';
+
+    const opcoes = _obterOpcoesFiliaisLote();
+    const lojaAtual = document.getElementById('unidade_loja_lancamento')?.selectedOptions?.[0]?.text?.trim() || opcoes[0];
+    const linhaAtual = document.getElementById('linha_digitavel')?.value.trim() || '';
+    const valorAtual = parseFloat(document.getElementById('valor_bruto')?.value) || 0;
+
+    if (_loteFiliaisLinhas.length === 0) {
+      _loteFiliaisLinhas = [
+        { filial: lojaAtual, numero_doc: _sugerirNumeroDocFilial(docBase, lojaAtual, 0), vencimento: dtVenc, linha_dig: linhaAtual, valor: valorAtual, obs: '', badge: '' },
+        { filial: opcoes[1] || opcoes[0], numero_doc: _sugerirNumeroDocFilial(docBase, opcoes[1] || opcoes[0], 1), vencimento: dtVenc, linha_dig: '', valor: 0, obs: '', badge: '' },
+        { filial: opcoes[2] || opcoes[0], numero_doc: _sugerirNumeroDocFilial(docBase, opcoes[2] || opcoes[0], 2), vencimento: dtVenc, linha_dig: '', valor: 0, obs: '', badge: '' },
+      ];
+    }
+
+    renderizarTabelaLoteFiliais();
+    modal.style.display = 'flex';
+  }
+
+  function fecharModalLoteFiliais() {
+    const modal = document.getElementById('modal-lote-filiais');
+    if (modal) modal.style.display = 'none';
+  }
+
+  function aplicarBaseNasLinhasLoteFiliais() {
+    const docBase = document.getElementById('lote-filiais-doc-base')?.value.trim() || '';
+    const vencBase = document.getElementById('lote-filiais-venc-base')?.value || '';
+    _loteFiliaisLinhas.forEach((it, idx) => {
+      if (docBase) it.numero_doc = _sugerirNumeroDocFilial(docBase, it.filial, idx);
+      if (vencBase && !it.vencManual) it.vencimento = vencBase;
+    });
+    renderizarTabelaLoteFiliais();
+  }
+
+  function preencherTodasFiliaisLote() {
+    const opcoes = _obterOpcoesFiliaisLote().filter(f => !/A Classificar/i.test(f));
+    const docBase = document.getElementById('lote-filiais-doc-base')?.value.trim() || '';
+    const vencBase = document.getElementById('lote-filiais-venc-base')?.value || '';
+    const existentesMap = new Map(_loteFiliaisLinhas.filter(l => (parseFloat(l.valor) || 0) > 0 || l.linha_dig).map(l => [l.filial, l]));
+    _loteFiliaisLinhas = opcoes.map((fil, idx) => {
+      const prev = existentesMap.get(fil);
+      if (prev) return prev;
+      return {
+        filial: fil,
+        numero_doc: _sugerirNumeroDocFilial(docBase, fil, idx),
+        vencimento: vencBase,
+        linha_dig: '',
+        valor: 0,
+        obs: '',
+        badge: '',
+      };
+    });
+    renderizarTabelaLoteFiliais();
+  }
+
+  function adicionarLinhaLoteFiliais() {
+    const opcoes = _obterOpcoesFiliaisLote();
+    const idx = _loteFiliaisLinhas.length;
+    const fil = opcoes[idx % opcoes.length];
+    const docBase = document.getElementById('lote-filiais-doc-base')?.value.trim() || '';
+    const vencBase = document.getElementById('lote-filiais-venc-base')?.value || '';
+    _loteFiliaisLinhas.push({
+      filial: fil,
+      numero_doc: _sugerirNumeroDocFilial(docBase, fil, idx),
+      vencimento: vencBase,
+      linha_dig: '',
+      valor: 0,
+      obs: '',
+      badge: '',
+    });
+    renderizarTabelaLoteFiliais();
+  }
+
+  function limparLinhasLoteFiliais() {
+    _loteFiliaisLinhas = [];
+    const opcoes = _obterOpcoesFiliaisLote();
+    const docBase = document.getElementById('lote-filiais-doc-base')?.value.trim() || '';
+    const vencBase = document.getElementById('lote-filiais-venc-base')?.value || '';
+    _loteFiliaisLinhas.push({
+      filial: opcoes[0],
+      numero_doc: _sugerirNumeroDocFilial(docBase, opcoes[0], 0),
+      vencimento: vencBase,
+      linha_dig: '',
+      valor: 0,
+      obs: '',
+      badge: '',
+    });
+    renderizarTabelaLoteFiliais();
+  }
+
+  function removerLinhaLoteFiliais(idx) {
+    _loteFiliaisLinhas.splice(idx, 1);
+    renderizarTabelaLoteFiliais();
+  }
+
+  function onInputLinhaDigLoteFiliais(idx, val) {
+    const item = _loteFiliaisLinhas[idx];
+    if (!item) return;
+    item.linha_dig = (val || '').trim();
+    item.badge = '';
+
+    const res = typeof decodificarLinhaDigitavel === 'function' ? decodificarLinhaDigitavel(item.linha_dig) : null;
+    if (res && res.valor > 0) {
+      item.valor = Number(res.valor.toFixed(2));
+      const inpVal = document.getElementById(`lote-fil-val-${idx}`);
+      if (inpVal) inpVal.value = item.valor.toFixed(2);
+      if (res.vencimento) {
+        item.vencimento = res.vencimento;
+        item.vencManual = true;
+        const inpVenc = document.getElementById(`lote-fil-venc-${idx}`);
+        if (inpVenc) inpVenc.value = res.vencimento;
+      }
+      item.badge = res.tipo === 'CONCESSIONARIA'
+        ? `✓ Guia ${res.segmentoNome}: ${formatarMoeda(res.valor)}`
+        : `✓ Boleto ${res.bancoNome}: ${formatarMoeda(res.valor)}`;
+    } else if (item.linha_dig.startsWith('000201') && typeof decodificarPixCopiaColaEMV === 'function') {
+      const emv = decodificarPixCopiaColaEMV(item.linha_dig);
+      if (emv && emv.valido && emv.valor > 0) {
+        item.valor = Number(emv.valor.toFixed(2));
+        const inpVal = document.getElementById(`lote-fil-val-${idx}`);
+        if (inpVal) inpVal.value = item.valor.toFixed(2);
+        item.badge = `✓ PIX EMV: ${formatarMoeda(emv.valor)}`;
+      }
+    }
+
+    const badgeEl = document.getElementById(`lote-fil-badge-${idx}`);
+    if (badgeEl) {
+      badgeEl.textContent = item.badge;
+      badgeEl.style.display = item.badge ? 'block' : 'none';
+    }
+    atualizarResumoLoteFiliais();
+  }
+
+  function atualizarResumoLoteFiliais() {
+    const validos = _loteFiliaisLinhas.filter(it => (parseFloat(it.valor) || 0) > 0);
+    const soma = validos.reduce((acc, it) => acc + (parseFloat(it.valor) || 0), 0);
+    const el = document.getElementById('lote-filiais-resumo-tot');
+    if (el) el.textContent = `${validos.length} lançamento(s) válido(s) • Total: ${formatarMoeda(soma)}`;
+  }
+
+  function renderizarTabelaLoteFiliais() {
+    const tbody = document.getElementById('lote-filiais-tbody');
+    if (!tbody) return;
+    const opcoes = _obterOpcoesFiliaisLote();
+    tbody.innerHTML = _loteFiliaisLinhas.map((it, idx) => {
+      const optsHtml = opcoes.map(f => `<option value="${escapeHtml(f)}" ${it.filial === f ? 'selected' : ''}>${escapeHtml(f)}</option>`).join('');
+      return `
+        <tr style="border-bottom: 1px solid #e2e8f0; background: ${idx % 2 === 0 ? '#ffffff' : '#f8fafc'};">
+          <td style="padding: 5px 6px; vertical-align: top;">
+            <select onchange="_loteFiliaisLinhas[${idx}].filial = this.value" style="width: 100%; padding: 4px 5px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; font-weight: 600;">${optsHtml}</select>
+          </td>
+          <td style="padding: 5px 6px; vertical-align: top;">
+            <input type="text" value="${escapeHtml(it.numero_doc || '')}" oninput="_loteFiliaisLinhas[${idx}].numero_doc = this.value" placeholder="Ex: 202612-1" style="width: 100%; padding: 4px 6px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-weight: 600;">
+          </td>
+          <td style="padding: 5px 6px; vertical-align: top;">
+            <input type="date" id="lote-fil-venc-${idx}" value="${escapeHtml(it.vencimento || '')}" onchange="_loteFiliaisLinhas[${idx}].vencimento = this.value; _loteFiliaisLinhas[${idx}].vencManual = true;" style="width: 100%; padding: 4px 5px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px;">
+          </td>
+          <td style="padding: 5px 6px; vertical-align: top;">
+            <input type="text" value="${escapeHtml(it.linha_dig || '')}" oninput="onInputLinhaDigLoteFiliais(${idx}, this.value)" placeholder="Cole código de barras (47/48 díg.) ou PIX..." style="width: 100%; padding: 4px 6px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace;">
+            <div id="lote-fil-badge-${idx}" style="display: ${it.badge ? 'block' : 'none'}; font-size: 9.5px; color: #047857; font-weight: 700; margin-top: 2px;">${escapeHtml(it.badge || '')}</div>
+          </td>
+          <td style="padding: 5px 6px; vertical-align: top;">
+            <input type="number" step="0.01" min="0" id="lote-fil-val-${idx}" value="${it.valor ? Number(it.valor).toFixed(2) : ''}" oninput="_loteFiliaisLinhas[${idx}].valor = parseFloat(this.value) || 0; atualizarResumoLoteFiliais();" placeholder="0.00" style="width: 100%; padding: 4px 6px; font-size: 11.5px; border: 1px solid #cbd5e1; border-radius: 4px; text-align: right; font-weight: 700; color: #0f172a;">
+          </td>
+          <td style="padding: 5px 6px; vertical-align: top;">
+            <input type="text" value="${escapeHtml(it.obs || '')}" oninput="_loteFiliaisLinhas[${idx}].obs = this.value" placeholder="Ex: Inscr. 12345" style="width: 100%; padding: 4px 6px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px;">
+          </td>
+          <td style="padding: 5px 4px; text-align: center; vertical-align: top;">
+            <button type="button" onclick="removerLinhaLoteFiliais(${idx})" style="background: none; border: none; color: #dc2626; cursor: pointer; font-weight: 800; font-size: 13px;" title="Remover linha">✕</button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+    atualizarResumoLoteFiliais();
+  }
+
+  async function gravarLoteFiliais() {
+    const favorecido = document.getElementById('razao_favorecido')?.value.trim() || '';
+    const cnpj = document.getElementById('cnpj_favorecido')?.value.trim() || '';
+    if (!favorecido || !cnpj) {
+      alert('Preencha o Favorecido e o CNPJ/CPF na tela principal antes de gravar o lote.');
+      return;
+    }
+
+    const linhasValidas = _loteFiliaisLinhas.filter(it => (parseFloat(it.valor) || 0) > 0);
+    if (linhasValidas.length === 0) {
+      alert('Informe o valor (ou cole o código de barras) de pelo menos 1 linha para gravar.');
+      return;
+    }
+
+    const docBase = document.getElementById('lote-filiais-doc-base')?.value.trim() || '';
+    const tipo_doc = document.getElementById('tipo_documento')?.value || 'DAM';
+    const ccusto = document.getElementById('categoria_rapida_aba1')?.value.trim() || document.getElementById('centro_custo')?.value || '';
+    const solicitante = document.getElementById('solicitante_despesa_aba1')?.value.trim() || document.getElementById('solicitante_despesa')?.value.trim() || 'Financeiro';
+    const data_emissao = document.getElementById('data_emissao')?.value || '';
+    const data_entrada = document.getElementById('data_entrada')?.value || data_emissao;
+    const vencPadrao = document.getElementById('lote-filiais-venc-base')?.value || document.getElementById('vencimento_principal')?.value || data_emissao;
+    const forma_pgto = document.getElementById('forma_pagamento')?.value || 'Guia Municipal';
+    const dadosBancoBase = document.getElementById('dados_bancarios')?.value.trim() || '';
+    const cod_operacao = document.getElementById('cod_operacao')?.value.trim() || '';
+    const cnae = document.getElementById('cnae_servico')?.value.trim() || '';
+    const item_lc116 = document.getElementById('item_lc116')?.value.trim() || '';
+    const descBase = document.getElementById('lote-filiais-desc-base')?.value.trim() || document.getElementById('descricao_detalhada')?.value.trim() || tipo_doc;
+
+    const btn = document.getElementById('btn-gravar-lote-filiais');
+    const statusEl = document.getElementById('lote-filiais-status');
+    if (btn) btn.disabled = true;
+
+    let gravados = 0;
+    const erros = [];
+
+    try {
+      for (let i = 0; i < linhasValidas.length; i++) {
+        const it = linhasValidas[i];
+        const val = Number((parseFloat(it.valor) || 0).toFixed(2));
+        const numDoc = (it.numero_doc || '').trim() || _sugerirNumeroDocFilial(docBase || tipo_doc, it.filial, i);
+        const venc = it.vencimento || vencPadrao;
+        const obsTxt = (it.obs || '').trim();
+        const descFinal = `${descBase} — ${it.filial}${obsTxt ? ' (' + obsTxt + ')' : ''}`;
+        const histFinal = `${descFinal} | Cat: ${ccusto} | Resp: ${solicitante}`;
+        const codLinha = (it.linha_dig || '').trim();
+        const ehEmv = codLinha.startsWith('000201');
+        const dadosBancoLinha = ehEmv ? codLinha : (dadosBancoBase || (!/^\d{30,}$/.test(codLinha.replace(/\D/g, '')) ? codLinha : ''));
+        const pixChaveLinha = ehEmv ? codLinha : (forma_pgto.toUpperCase().includes('PIX') ? dadosBancoLinha : '');
+        const linhaDigLinha = (!ehEmv && /^\d{30,}$/.test(codLinha.replace(/\D/g, ''))) ? codLinha : '';
+
+        if (statusEl) statusEl.textContent = `Gravando ${i + 1} de ${linhasValidas.length} (${it.filial})...`;
+
+        const payload = {
+          tipo_doc,
+          numero_doc: numDoc,
+          favorecido,
+          cnpj,
+          data_emissao,
+          data_entrada,
+          vencimento: venc,
+          valor_bruto: val,
+          historico: histFinal,
+          descricao: descFinal,
+          ccusto,
+          solicitante,
+          contrato: obsTxt,
+          forma_pgto,
+          pix_chave: pixChaveLinha,
+          dados_banco: dadosBancoLinha,
+          linha_dig: linhaDigLinha,
+          cod_operacao: cod_operacao || (['NFSE', 'NFE', 'CTE'].includes(tipo_doc) ? '1.933 - Aquisição de serviço tributado pelo ISSQN' : ''),
+          cnae,
+          item_lc116,
+          impostos: [],
+          itens: [],
+          parcelas: [],
+          rateios: [{
+            loja: it.filial || 'Matriz / Geral',
+            categoria: ccusto,
+            rubrica: '',
+            valor: val,
+            percentual: 100.0,
+            observacao: obsTxt
+          }]
+        };
+
+        try {
+          const resp = await apiFetch(`${API_BASE}/gravar-documento`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          if (!resp.ok) {
+            const errD = await resp.json().catch(() => ({}));
+            erros.push(`${it.filial} (${numDoc}): ${errD.detail || 'HTTP ' + resp.status}`);
+          } else {
+            gravados += 1;
+          }
+        } catch (err) {
+          erros.push(`${it.filial} (${numDoc}): ${err.message}`);
+        }
+      }
+
+      if (gravados > 0 && isBackendOnline) {
+        await carregarDadosBackend();
+        if (typeof renderizarGridTitulos === 'function') renderizarGridTitulos();
+        if (typeof atualizarBarraRodape === 'function') atualizarBarraRodape();
+        if (typeof atualizarAgendaFinanceira === 'function') atualizarAgendaFinanceira();
+      }
+
+      if (erros.length === 0) {
+        _loteFiliaisLinhas = [];
+        fecharModalLoteFiliais();
+        if (typeof mostrarToastSucesso === 'function') {
+          mostrarToastSucesso(`✅ ${gravados} lançamento(s) gravado(s) em lote por filial!`);
+        } else {
+          alert(`✅ ${gravados} lançamento(s) gravado(s) com sucesso!`);
+        }
+      } else {
+        if (statusEl) statusEl.textContent = `${gravados} gravado(s), ${erros.length} erro(s).`;
+        alert(`Gravados: ${gravados}\n\nErros (${erros.length}):\n• ${erros.join('\n• ')}`);
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   }
 
   function incrementarSequenciaDoc(docStr) {
