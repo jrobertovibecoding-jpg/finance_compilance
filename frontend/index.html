@@ -12093,7 +12093,7 @@
       }
 
       if (gravados > 0 && isBackendOnline) {
-        await carregarDadosBackend();
+        await carregarDadosIniciais();
         if (typeof renderizarGridTitulos === 'function') renderizarGridTitulos();
         if (typeof atualizarBarraRodape === 'function') atualizarBarraRodape();
         if (typeof atualizarAgendaFinanceira === 'function') atualizarAgendaFinanceira();
