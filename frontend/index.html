@@ -22253,28 +22253,63 @@
       prev.innerHTML = '<div style="text-align:center;padding:20px;color:#64748b;">Nenhum lote encontrado.</div>';
       return;
     }
+
+    // Detecta competência predominante do pacote para alertar arquivos de mês errado (ex: 10/2026 no meio de 11/2026)
+    const compFreq = {};
+    _dpZipLotesAtual.forEach(l => {
+      if (l.tipo_pdf !== 'BOLETO_DP' && l.competencia) {
+        compFreq[l.competencia] = (compFreq[l.competencia] || 0) + 1;
+      }
+    });
+    const compOrdenadas = Object.entries(compFreq).sort((a, b) => {
+      if (b[1] !== a[1]) return b[1] - a[1];
+      const [ma, ya] = a[0].split('/');
+      const [mb, yb] = b[0].split('/');
+      return `${yb || ''}${mb || ''}`.localeCompare(`${ya || ''}${ma || ''}`);
+    });
+    const compPredominante = compOrdenadas.length > 0 ? compOrdenadas[0][0] : '';
+    const lotesCompDiv = _dpZipLotesAtual.filter(l => l.tipo_pdf !== 'BOLETO_DP' && compPredominante && l.competencia && l.competencia !== compPredominante);
+    const wsAtual = typeof obterContextoWorkspaceAutorizacao === 'function' ? obterContextoWorkspaceAutorizacao() : { ehSolarOuSubBpo: false };
+
     const totalGeral = _dpZipLotesAtual.reduce((s, l) => s + Number(l.total_liquido || 0), 0);
     const totalColabs = _dpZipLotesAtual.reduce((s, l) => s + Number(l.qtd_total || 0), 0);
 
+    const alertaCompHtml = lotesCompDiv.length > 0 ? `
+      <div style="margin-bottom:10px;padding:9px 12px;background:#fef2f2;border:1.5px solid #ef4444;border-radius:6px;color:#991b1b;font-size:11.5px;line-height:1.4;">
+        <strong>⚠️ ALERTA DE COMPETÊNCIA DIVERGENTE:</strong>
+        ${lotesCompDiv.map(l => `<b>${escapeHtml(l.filial)}</b> (${escapeHtml(l.arquivo)} veio com <b>${escapeHtml(l.competencia)}</b>)`).join(', ')}
+        — diferente da competência principal <strong>${escapeHtml(compPredominante)}</strong>!
+        <br><span style="font-size:10.5px;">Desmarcamos automaticamente para evitar lançar folha do mês passado por engano. Confira com a contabilidade antes de marcar.</span>
+      </div>
+    ` : '';
+
     prev.innerHTML = `
+      ${alertaCompHtml}
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;padding:8px 12px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:6px;">
-        <span style="font-weight:800;color:#166534;">${_dpZipLotesAtual.length} Lotes prontos • ${totalColabs} colaboradores</span>
+        <span style="font-weight:800;color:#166534;">${_dpZipLotesAtual.length} Lotes prontos • ${totalColabs} colaboradores${compPredominante ? ` • Comp. ${escapeHtml(compPredominante)}` : ''}</span>
         <span style="font-weight:800;color:#166534;font-size:13px;">Total Líquido: ${formatarMoeda(totalGeral)}</span>
       </div>
       ${_dpZipLotesAtual.map((l, idx) => {
         const ehBol = l.tipo_pdf === 'BOLETO_DP';
+        const compDivergente = !ehBol && compPredominante && l.competencia && l.competencia !== compPredominante;
+        const empresaDiferente = (!wsAtual.ehSolarOuSubBpo && l.eh_solar) || (wsAtual.ehSolarOuSubBpo && !l.eh_solar);
+        const marcarPadrao = !compDivergente && !empresaDiferente;
         const tituloLinha = ehBol
           ? `${l.favorecido || l.arquivo} • ${l.filial}`
           : l.filial;
         const subLinha = ehBol
           ? `${l.categoria || ''} • Venc. ${l.vencimento ? l.vencimento.split('-').reverse().join('/') : '-'} • ${l.linha_dig ? 'Cod. Barras OK (47d)' : 'Sem barras'}`
           : `${l.qtd_total} colab. • ${l.qtd_com_conta}/${l.qtd_total} com conta Itaú • Comp. ${l.competencia || '-'}`;
+        const borderCor = compDivergente ? '#ef4444' : (l.eh_solar ? '#fde68a' : '#e2e8f0');
+        const bgCor = compDivergente ? '#fef2f2' : (l.eh_solar ? '#fffbeb' : '#ffffff');
         return `
-        <details style="border:1px solid ${l.eh_solar ? '#fde68a' : '#e2e8f0'};border-radius:6px;margin-bottom:8px;background:${l.eh_solar ? '#fffbeb' : '#ffffff'};overflow:hidden;">
+        <details style="border:1.5px solid ${borderCor};border-radius:6px;margin-bottom:8px;background:${bgCor};overflow:hidden;">
           <summary style="padding:9px 12px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;font-weight:700;color:#0f172a;">
-            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;" onclick="event.stopPropagation()">
-              <input type="checkbox" class="dp-zip-chk" data-idx="${idx}" checked>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;flex-wrap:wrap;" onclick="event.stopPropagation()">
+              <input type="checkbox" class="dp-zip-chk" data-idx="${idx}" data-comp-div="${compDivergente ? '1' : '0'}" data-comp-esp="${escapeHtml(compPredominante)}" ${marcarPadrao ? 'checked' : ''}>
               <span>${escapeHtml(tituloLinha)} ${l.eh_solar ? '<span style="background:#fef3c7;color:#92400e;padding:1px 6px;border-radius:4px;font-size:10px;">SOLAR</span>' : ''}</span>
+              ${compDivergente ? `<span style="background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:800;">⚠️ Comp. ${escapeHtml(l.competencia)} (divergente!)</span>` : ''}
+              ${(!wsAtual.ehSolarOuSubBpo && l.eh_solar) ? '<span style="background:#fef3c7;color:#92400e;padding:1px 6px;border-radius:4px;font-size:10px;">Outra empresa (desmarcado)</span>' : ''}
               <span style="font-weight:500;color:#64748b;font-size:11px;">(${escapeHtml(subLinha)})</span>
             </label>
             <span style="color:#5b21b6;font-size:12.5px;">${formatarMoeda(l.total_liquido)}</span>
@@ -22306,8 +22341,16 @@
   }
 
   async function gravarLotesFolhaDP() {
-    const idxs = Array.from(document.querySelectorAll('.dp-zip-chk:checked')).map(cb => Number(cb.dataset.idx));
+    const chksMarcados = Array.from(document.querySelectorAll('.dp-zip-chk:checked'));
+    const idxs = chksMarcados.map(cb => Number(cb.dataset.idx));
     if (!idxs.length) { alert('Selecione pelo menos 1 filial/lote.'); return; }
+    const divs = chksMarcados.filter(cb => cb.dataset.compDiv === '1').map(cb => {
+      const l = _dpZipLotesAtual[Number(cb.dataset.idx)];
+      return `${l?.filial || 'Lote'} (${l?.competencia || '?'})`;
+    });
+    if (divs.length > 0 && !confirm(`ATENÇÃO — Competência divergente selecionada:\n• ${divs.join('\n• ')}\n\nDeseja lançar mesmo assim?`)) {
+      return;
+    }
     const venc = document.getElementById('dp-zip-vencimento')?.value;
     if (!venc) { alert('Informe a data de vencimento.'); return; }
     const cat = document.getElementById('dp-zip-categoria')?.value || '12201 - Salários';
