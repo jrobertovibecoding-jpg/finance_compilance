@@ -345,6 +345,32 @@ def parse_dados_conta_bancaria(dados_banco: Optional[str], banco_padrao: str = "
         if ag and cc:
             return {"banco": b, "agencia": ag, "conta": cc, "dac": dac}
 
+    # Fallback: formato compacto com banco, agência e conta separados por espaço/barra ("341 8601 55157-8")
+    m_banco_ag_cc = re.match(
+        r"^\s*(\d{3})[\s/]+(\d{3,5})[\s/]+(\d{3,12})\s*[- ]\s*([0-9Xx])\s*$",
+        txt,
+    )
+    if m_banco_ag_cc:
+        return {
+            "banco": m_banco_ag_cc.group(1),
+            "agencia": m_banco_ag_cc.group(2),
+            "conta": m_banco_ag_cc.group(3),
+            "dac": m_banco_ag_cc.group(4).upper(),
+        }
+
+    # Fallback: formato compacto Itaú CSV ("8601 55157-8", "0334/81282-3", "8601 55157 8")
+    m_ag_cc_compacto = re.match(
+        r"^\s*(\d{3,5})[\s/]+(\d{3,12})(?:\s*[- ]\s*([0-9Xx]))?\s*$",
+        txt,
+    )
+    if m_ag_cc_compacto:
+        return {
+            "banco": banco,
+            "agencia": m_ag_cc_compacto.group(1),
+            "conta": m_ag_cc_compacto.group(2),
+            "dac": (m_ag_cc_compacto.group(3) or "0").upper(),
+        }
+
     return None
 
 

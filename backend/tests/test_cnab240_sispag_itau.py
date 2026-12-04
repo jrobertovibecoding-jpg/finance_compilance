@@ -2,6 +2,7 @@ from app.core.cnab240_multibanco import (
     classificar_titulos_cnab,
     detectar_tipo_chave_pix,
     gerar_cnab240_multibanco,
+    parse_dados_conta_bancaria,
 )
 
 
@@ -226,3 +227,49 @@ def test_gerar_cnab240_outro_banco_mantem_padrao_febraban():
     assert h0[163:166] == "103"
     assert h0[70:72] == "7 "
     assert seg_a[101:104] == "BRL"
+
+
+def test_parse_dados_conta_bancaria_formatos_itau_csv_e_folha():
+    esperado_itau = {"banco": "341", "agencia": "0334", "conta": "81270", "dac": "8"}
+    assert parse_dados_conta_bancaria("ag: 0334 c/c: 81270-8") == esperado_itau
+    assert parse_dados_conta_bancaria("341 | 0334 | 81270-8") == esperado_itau
+    assert parse_dados_conta_bancaria("8601 55157-8") == {
+        "banco": "341",
+        "agencia": "8601",
+        "conta": "55157",
+        "dac": "8",
+    }
+    assert parse_dados_conta_bancaria("0334/81282-3") == {
+        "banco": "341",
+        "agencia": "0334",
+        "conta": "81282",
+        "dac": "3",
+    }
+    assert parse_dados_conta_bancaria("341 8601 55157-8") == {
+        "banco": "341",
+        "agencia": "8601",
+        "conta": "55157",
+        "dac": "8",
+    }
+
+    validos, rejeitados = classificar_titulos_cnab(
+        [
+            {
+                "id": "99",
+                "numero_documento": "FOLHA-112026-BARRA",
+                "fornecedor": "GABRIELA ALBUQUERQUE DE OLIVEIRA",
+                "favorecido_doc": "81426038534",
+                "dt_vencimento": "2026-12-04",
+                "valor_liquido": "4838.17",
+                "forma_pgto": "FOLHA_CC",
+                "dados_banco": "8601 55157-8",
+            }
+        ],
+        banco_pagador="341",
+    )
+    assert len(validos) == 1
+    assert len(rejeitados) == 0
+    assert validos[0]["_tipo_lote"] == "FOLHA_CREDITO_CC"
+    assert validos[0]["_conta_fav"]["agencia"] == "8601"
+    assert validos[0]["_conta_fav"]["conta"] == "55157"
+    assert validos[0]["_conta_fav"]["dac"] == "8"

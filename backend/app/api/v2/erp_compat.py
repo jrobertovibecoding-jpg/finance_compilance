@@ -4213,27 +4213,95 @@ async def compat_importar_favorecidos_itau(
         delim = ";" if any(ln.count(";") > ln.count(",") for ln in linhas_txt[:15]) else ","
         return list(csv.reader(linhas_txt, delimiter=delim))
 
-    rows_tab = _ler_linhas_tabular(raw)
-    idx_header = None
-    headers_norm: list[str] = []
-    for i, r in enumerate(rows_tab):
-        low_cells = [c.strip().lower() for c in r]
-        joined = " ".join(low_cells)
-        if ("nome do funcion" in joined or "favorecido" in joined) and "dados da conta" in joined:
-            idx_header = i
-            headers_norm = low_cells
-            break
-
-    if idx_header is None:
-        raise HTTPException(
-            status_code=422,
-            detail="Cabeçalho 'nome do funcionário, CPF, dados da conta' não encontrado no arquivo (use CSV, TXT ou XLSX exportado do Itaú).",
+    def _extrair_registros_pdf_itau(pdf_bytes: bytes) -> list[dict[str, str]]:
+        from pypdf import PdfReader
+        reader = PdfReader(io.BytesIO(pdf_bytes))
+        texto_pdf = "\n".join((pg.extract_text() or "") for pg in reader.pages)
+        regs_pdf: list[dict[str, str]] = []
+        pat_ag_cc = re.compile(
+            r"(?:ag(?:[êe]ncia)?\s*[:\-]?\s*(\d{3,5})\s*[/\-|\s]*(?:c/c|cc|conta)\s*[:\-]?\s*(\d{4,12}\s*[-]?\s*[0-9Xx]?)|(\d{4})\s*/\s*(\d{4,12}-[0-9Xx]))",
+            re.IGNORECASE,
         )
+        pat_cpf = re.compile(r"\b(\d{3}\.?\d{3}\.?\d{3}-?\d{2})\b")
+        for ln in texto_pdf.splitlines():
+            ln_clean = " ".join(ln.split())
+            if not ln_clean:
+                continue
+            m_ag = pat_ag_cc.search(ln_clean)
+            if not m_ag:
+                continue
+            ag_val = m_ag.group(1) or m_ag.group(3) or ""
+            cc_val = (m_ag.group(2) or m_ag.group(4) or "").replace(" ", "")
+            if not ag_val or not cc_val:
+                continue
+            dados_conta = f"ag: {ag_val.zfill(4)} c/c: {cc_val}"
+            m_cpf = pat_cpf.search(ln_clean)
+            cpf_val = limpar_documento(m_cpf.group(1)) if m_cpf else ""
+            # Extrai nome antes do CPF ou antes da agência
+            corte_idx = m_cpf.start() if m_cpf else m_ag.start()
+            nome_raw = ln_clean[:corte_idx].strip(" -|:\t0123456789")
+            if len(nome_raw) >= 3:
+                regs_pdf.append({
+                    "nome do funcionário": nome_raw[:120],
+                    "cpf": cpf_val,
+                    "dados da conta": dados_conta,
+                })
+        return regs_pdf
 
-    registros = []
-    for r in rows_tab[idx_header + 1:]:
-        norm_row = {headers_norm[j]: (r[j].strip() if j < len(r) else "") for j in range(len(headers_norm))}
-        registros.append(norm_row)
+    def _extrair_registros_arquivo(raw_bytes: bytes, nome_arq: str = "") -> list[dict[str, str]]:
+        # ZIP (que não seja XLSX)
+        if raw_bytes[:2] == b"PK":
+            try:
+                with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+                    nomes = zf.namelist()
+                    if "xl/workbook.xml" not in nomes and not any(n.startswith("xl/worksheets/") for n in nomes):
+                        acum: list[dict[str, str]] = []
+                        for n in nomes:
+                            nl = n.lower()
+                            if n.endswith("/") or "__macosx" in nl:
+                                continue
+                            if nl.endswith((".csv", ".txt", ".xls", ".xlsx", ".pdf")):
+                                sub_bytes = zf.read(n)
+                                acum.extend(_extrair_registros_arquivo(sub_bytes, n))
+                        return acum
+            except zipfile.BadZipFile:
+                pass
+
+        # PDF
+        if raw_bytes[:4] == b"%PDF" or nome_arq.lower().endswith(".pdf"):
+            return _extrair_registros_pdf_itau(raw_bytes)
+
+        # Planilha / CSV / TXT / HTML XLS
+        rows_tab = _ler_linhas_tabular(raw_bytes)
+        idx_hdr = None
+        hdrs_norm: list[str] = []
+        for i, r in enumerate(rows_tab):
+            low_cells = [c.strip().lower() for c in r]
+            joined = " ".join(low_cells)
+            if ("nome do funcion" in joined or "favorecido" in joined or "nome" in low_cells) and (
+                "dados da conta" in joined or "conta" in joined
+            ):
+                idx_hdr = i
+                hdrs_norm = low_cells
+                break
+        if idx_hdr is None:
+            return []
+        out_regs: list[dict[str, str]] = []
+        for r in rows_tab[idx_hdr + 1:]:
+            norm_row = {hdrs_norm[j]: (r[j].strip() if j < len(r) else "") for j in range(len(hdrs_norm))}
+            out_regs.append(norm_row)
+        return out_regs
+
+    registros = _extrair_registros_arquivo(raw, file.filename or "")
+    if not registros:
+        eh_pdf_ou_zip = raw[:4] == b"%PDF" or (raw[:2] == b"PK" and (file.filename or "").lower().endswith(".zip"))
+        msg_detalhe = (
+            "Nenhum funcionário com Agência/Conta (ag/cc) encontrado neste PDF/ZIP. "
+            "Exporte a lista de Favorecidos/Funcionários do Itaú Empresas (CSV, XLS, XLSX, ZIP ou PDF com Agência e Conta)."
+            if eh_pdf_ou_zip
+            else "Cabeçalho 'nome do funcionário, CPF, dados da conta' não encontrado no arquivo (use CSV, TXT, XLS, XLSX, PDF ou ZIP do Itaú)."
+        )
+        raise HTTPException(status_code=422, detail=msg_detalhe)
 
     importados = 0
     atualizados = 0
