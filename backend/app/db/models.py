@@ -549,6 +549,86 @@ class SefazDocumentoDFe(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     )
 
 
+class MarketingConfig(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
+    __tablename__ = "marketing_configs"
+
+    imap_host: Mapped[str] = mapped_column(String(120), default="outlook.office365.com", nullable=False)
+    imap_port: Mapped[int] = mapped_column(Integer, default=993, nullable=False)
+    imap_user: Mapped[str] = mapped_column(String(180), default="", nullable=False)
+    imap_password_enc: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    imap_pasta: Mapped[str] = mapped_column(String(120), default="INBOX", nullable=False)
+    coordenador_emails: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    remetentes_marketing: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    palavras_aprovacao: Mapped[str] = mapped_column(
+        Text,
+        default="podemos seguir,aprovado,aprovada,autorizado,autorizada,de acordo,pode seguir,pode pagar,ok pode,liberado",
+        nullable=False,
+    )
+    palavras_reprovacao: Mapped[str] = mapped_column(
+        Text,
+        default="reprovado,reprovada,nao aprovo,não aprovo,cancelar,cancelado,recusado,segurar",
+        nullable=False,
+    )
+    orcamento_mensal: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0.00"), nullable=False)
+    ultima_sync: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    ultimo_status: Mapped[Optional[str]] = mapped_column(String(240), nullable=True)
+    ativo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", name="uq_marketing_config_tenant"),
+    )
+
+
+class MarketingSolicitacao(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
+    __tablename__ = "marketing_solicitacoes"
+
+    thread_key: Mapped[str] = mapped_column(String(160), nullable=False, index=True)
+    message_id: Mapped[Optional[str]] = mapped_column(String(240), nullable=True)
+    assunto: Mapped[str] = mapped_column(String(300), nullable=False)
+    remetente_nome: Mapped[Optional[str]] = mapped_column(String(180), nullable=True)
+    remetente_email: Mapped[Optional[str]] = mapped_column(String(180), nullable=True)
+    corpo_resumo: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    data_email: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    fornecedor_sugerido: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    valor_sugerido: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0.00"), nullable=False)
+    dt_vencimento_sugerida: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    codigo_barras_sugerido: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    pix_sugerido: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    filial_sugerida: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+
+    status: Mapped[str] = mapped_column(String(32), default="AGUARDANDO_APROVACAO", nullable=False, index=True)
+    aprovador_nome: Mapped[Optional[str]] = mapped_column(String(180), nullable=True)
+    aprovador_email: Mapped[Optional[str]] = mapped_column(String(180), nullable=True)
+    data_aprovacao: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    texto_aprovacao: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    titulo_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("titulos.id", ondelete="SET NULL"), nullable=True
+    )
+    qtd_anexos: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    anexos = relationship("MarketingAnexo", back_populates="solicitacao", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "thread_key", name="uq_marketing_solicitacao_tenant_thread"),
+    )
+
+
+class MarketingAnexo(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
+    __tablename__ = "marketing_anexos"
+
+    solicitacao_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("marketing_solicitacoes.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    nome_arquivo: Mapped[str] = mapped_column(String(240), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(120), default="application/octet-stream", nullable=False)
+    tamanho_bytes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    conteudo_b64: Mapped[str] = mapped_column(Text, nullable=False)
+
+    solicitacao = relationship("MarketingSolicitacao", back_populates="anexos")
+
+
 TENANT_SCOPED_TABLES = [
     "empresas",
     "centros_custo",
@@ -573,4 +653,7 @@ TENANT_SCOPED_TABLES = [
     "idempotency_keys",
     "certificados_digitais",
     "sefaz_documentos_dfe",
+    "marketing_configs",
+    "marketing_solicitacoes",
+    "marketing_anexos",
 ]

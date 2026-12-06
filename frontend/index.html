@@ -1016,6 +1016,9 @@
           <button type="button" class="tool-btn" onclick="abrirModalDespesasPessoal()" style="background: #7c3aed; color: #ffffff; border-color: #6d28d9; font-weight: 700; padding: 4px 11px; font-size: 11px;" title="Lançar Folha, Ticket, Salvadorcard, FGTS/INSS ou Domingos com Rateio">
             👥 Despesas com Pessoal
           </button>
+          <button type="button" id="btn-abrir-marketing-inbox" class="tool-btn" onclick="abrirModalMarketingInbox()" style="background: #be185d; color: #ffffff; border-color: #9d174d; font-weight: 700; padding: 4px 11px; font-size: 11px;" title="Controlar solicitações, aprovações por e-mail (Outlook) e orçamento do Marketing">
+            📣 Marketing
+          </button>
         </div>
         <div id="badge-xml-importado" style="display: none; width: 100%; background: #ecfdf5; border: 1px solid #86efac; color: #065f46; border-radius: 4px; padding: 5px 9px; font-size: 11px; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;"></div>
       </div>
@@ -23644,7 +23647,366 @@
     abrirModalXMLLote();
   }
 
+  let _mktStatusFiltro = 'TODOS';
+  let _mktItensCache = [];
+
+  async function abrirModalMarketingInbox() {
+    const modal = document.getElementById('modal-marketing-inbox');
+    if (modal) modal.style.display = 'flex';
+    trocarSubabaMarketing('lista');
+    await carregarMarketingInbox();
+  }
+
+  function fecharModalMarketingInbox() {
+    const modal = document.getElementById('modal-marketing-inbox');
+    if (modal) modal.style.display = 'none';
+  }
+
+  function trocarSubabaMarketing(aba) {
+    const elLista = document.getElementById('mkt-painel-lista');
+    const elCfg = document.getElementById('mkt-painel-config');
+    const btnLista = document.getElementById('mkt-tab-btn-lista');
+    const btnCfg = document.getElementById('mkt-tab-btn-config');
+    const ehLista = (aba === 'lista');
+    if (elLista) elLista.style.display = ehLista ? 'block' : 'none';
+    if (elCfg) elCfg.style.display = ehLista ? 'none' : 'block';
+    if (btnLista) {
+      btnLista.style.background = ehLista ? '#be185d' : '#f1f5f9';
+      btnLista.style.color = ehLista ? '#ffffff' : '#334155';
+    }
+    if (btnCfg) {
+      btnCfg.style.background = !ehLista ? '#be185d' : '#f1f5f9';
+      btnCfg.style.color = !ehLista ? '#ffffff' : '#334155';
+    }
+  }
+
+  async function carregarMarketingInbox() {
+    try {
+      const resp = await fetch(`/api/v2/marketing/solicitacoes?status=${encodeURIComponent(_mktStatusFiltro)}`);
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        alert(data.detail || 'Erro ao carregar caixa de Marketing.');
+        return;
+      }
+      _mktItensCache = Array.isArray(data.itens) ? data.itens : [];
+      _renderizarResumoMarketing(data.resumo || {});
+      _preencherConfigMarketing(data.config || {});
+      _renderizarListaMarketing(_mktItensCache);
+    } catch (e) {
+      console.error('Erro carregarMarketingInbox:', e);
+    }
+  }
+
+  function _fmtMktBRL(v) {
+    return Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  }
+
+  function _escMkt(s) {
+    return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function _renderizarResumoMarketing(r) {
+    const set = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = val;
+    };
+    set('mkt-kpi-orcado', _fmtMktBRL(r.orcamento_mensal));
+    set('mkt-kpi-aguardando', `${_fmtMktBRL(r.aguardando_total)} (${r.qtd_aguardando || 0})`);
+    set('mkt-kpi-aprovado', `${_fmtMktBRL(r.aprovado_total)} (${r.qtd_aprovadas || 0})`);
+    set('mkt-kpi-lancado', _fmtMktBRL(r.lancado_total));
+    const saldoEl = document.getElementById('mkt-kpi-saldo');
+    if (saldoEl) {
+      saldoEl.textContent = r.orcamento_mensal > 0 ? _fmtMktBRL(r.saldo_disponivel) : 'Sem teto';
+      saldoEl.style.color = (r.orcamento_mensal > 0 && r.saldo_disponivel < 0) ? '#dc2626' : '#0f766e';
+    }
+    set('mkt-kpi-urgentes', String(r.qtd_urgentes || 0));
+    const btn = document.getElementById('btn-abrir-marketing-inbox');
+    if (btn) {
+      const pend = (r.qtd_aguardando || 0) + (r.qtd_aprovadas || 0);
+      btn.textContent = pend > 0 ? `📣 Marketing (${pend})` : '📣 Marketing';
+    }
+  }
+
+  function _preencherConfigMarketing(cfg) {
+    const setVal = (id, v) => {
+      const el = document.getElementById(id);
+      if (el && v !== undefined && v !== null) el.value = v;
+    };
+    setVal('mkt-cfg-host', cfg.imap_host || 'mail.boah.com.br');
+    setVal('mkt-cfg-port', cfg.imap_port || 993);
+    setVal('mkt-cfg-user', cfg.imap_user || 'contasapagar@boah.com.br');
+    setVal('mkt-cfg-pasta', cfg.imap_pasta || 'INBOX');
+    setVal('mkt-cfg-coord', cfg.coordenador_emails || '');
+    setVal('mkt-cfg-remet', cfg.remetentes_marketing || '');
+    setVal('mkt-cfg-orcamento', cfg.orcamento_mensal || 0);
+    setVal('mkt-cfg-kw-ok', cfg.palavras_aprovacao || '');
+    setVal('mkt-cfg-kw-no', cfg.palavras_reprovacao || '');
+    const stEl = document.getElementById('mkt-cfg-status');
+    if (stEl) {
+      stEl.textContent = cfg.ultimo_status
+        ? `Última sincronização: ${cfg.ultimo_status}`
+        : (cfg.tem_senha ? 'Senha IMAP salva e criptografada.' : 'Senha IMAP ainda não configurada.');
+    }
+    const pwdEl = document.getElementById('mkt-cfg-pass');
+    if (pwdEl) {
+      pwdEl.value = '';
+      pwdEl.placeholder = cfg.tem_senha ? '•••••• (já salva — preencha só para trocar)' : 'Senha ou Senha de Aplicativo do Outlook';
+    }
+  }
+
+  function _renderizarListaMarketing(itens) {
+    const cont = document.getElementById('mkt-lista-cards');
+    if (!cont) return;
+    if (!itens || itens.length === 0) {
+      cont.innerHTML = `<div style="padding: 28px; text-align: center; color: #64748b; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 6px;">Nenhuma solicitação encontrada neste filtro. Clique em <b>🔄 Sincronizar Outlook</b> ou arraste arquivos <b>.eml / .pdf</b> acima.</div>`;
+      return;
+    }
+
+    const badgeMap = {
+      AGUARDANDO_APROVACAO: { txt: '⏳ Aguardando Coordenador', bg: '#fef3c7', fg: '#92400e', bd: '#fcd34d' },
+      APROVADO_COORDENADOR: { txt: '✅ Aprovado p/ Lançar', bg: '#dcfce7', fg: '#166534', bd: '#86efac' },
+      REPROVADO_COORDENADOR: { txt: '❌ Reprovado', bg: '#fee2e2', fg: '#991b1b', bd: '#fca5a5' },
+      LANCADO: { txt: '🚀 Lançado no Contas a Pagar', bg: '#dbeafe', fg: '#1e40af', bd: '#93c5fd' },
+    };
+
+    cont.innerHTML = itens.map(item => {
+      const b = badgeMap[item.status] || { txt: item.status, bg: '#f1f5f9', fg: '#334155', bd: '#cbd5e1' };
+      const alertaPrazo = item.vencido
+        ? `<span style="background:#dc2626;color:#fff;padding:2px 7px;border-radius:999px;font-size:10px;font-weight:700;">🚨 VENCIDO</span>`
+        : (item.urgente ? `<span style="background:#ea580c;color:#fff;padding:2px 7px;border-radius:999px;font-size:10px;font-weight:700;">⚠️ VENCE EM BREVE</span>` : '');
+      const dtMail = item.data_email ? new Date(item.data_email).toLocaleString('pt-BR') : '-';
+      const anexosHtml = (item.anexos || []).map(a =>
+        `<button type="button" onclick="baixarAnexoMarketing('${a.id}', '${_escMkt(a.nome_arquivo)}')" style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:4px;padding:3px 8px;font-size:11px;cursor:pointer;color:#0f172a;">📎 ${_escMkt(a.nome_arquivo)}</button>`
+      ).join(' ');
+      const aprovInfo = item.aprovador_email
+        ? `<div style="margin-top:6px;padding:6px 9px;background:#f0fdf4;border-left:3px solid #16a34a;font-size:11px;color:#14532d;"><b>${_escMkt(item.aprovador_nome || item.aprovador_email)}</b> (${_escMkt(item.aprovador_email)}): "${_escMkt(item.texto_aprovacao || 'Aprovado')}"</div>`
+        : '';
+
+      const podeEditarLancar = (item.status !== 'LANCADO');
+      const camposLancamento = podeEditarLancar ? `
+        <div style="display:grid;grid-template-columns:2fr 1fr 1fr 1fr 2fr;gap:6px;margin-top:8px;background:#f8fafc;padding:8px;border-radius:5px;border:1px solid #e2e8f0;">
+          <div><label style="font-size:10px;color:#475569;display:block;">Fornecedor / Favorecido</label><input type="text" id="mkt-forn-${item.id}" value="${_escMkt(item.fornecedor_sugerido)}" style="width:100%;padding:4px 6px;font-size:11px;border:1px solid #cbd5e1;border-radius:3px;"></div>
+          <div><label style="font-size:10px;color:#475569;display:block;">Valor (R$)</label><input type="number" step="0.01" id="mkt-val-${item.id}" value="${Number(item.valor_sugerido || 0).toFixed(2)}" style="width:100%;padding:4px 6px;font-size:11px;border:1px solid #cbd5e1;border-radius:3px;"></div>
+          <div><label style="font-size:10px;color:#475569;display:block;">Vencimento</label><input type="date" id="mkt-venc-${item.id}" value="${_escMkt(item.dt_vencimento_sugerida)}" style="width:100%;padding:4px 6px;font-size:11px;border:1px solid #cbd5e1;border-radius:3px;"></div>
+          <div><label style="font-size:10px;color:#475569;display:block;">Forma</label><select id="mkt-forma-${item.id}" style="width:100%;padding:4px 6px;font-size:11px;border:1px solid #cbd5e1;border-radius:3px;"><option value="PIX" ${!item.codigo_barras_sugerido ? 'selected' : ''}>PIX</option><option value="BOLETO" ${item.codigo_barras_sugerido ? 'selected' : ''}>BOLETO</option><option value="TED">TED</option></select></div>
+          <div><label style="font-size:10px;color:#475569;display:block;">Chave PIX ou Cód. Barras</label><input type="text" id="mkt-pgto-${item.id}" value="${_escMkt(item.codigo_barras_sugerido || item.pix_sugerido)}" placeholder="PIX ou 47/48 dígitos" style="width:100%;padding:4px 6px;font-size:11px;border:1px solid #cbd5e1;border-radius:3px;"></div>
+        </div>
+        <div style="display:flex;gap:6px;justify-content:flex-end;margin-top:8px;flex-wrap:wrap;">
+          ${item.status !== 'APROVADO_COORDENADOR' ? `<button type="button" class="tool-btn" onclick="decidirSolicitacaoMarketing('${item.id}','APROVAR')" style="background:#16a34a;color:#fff;border-color:#15803d;font-size:11px;padding:4px 10px;">✅ Marcar Aprovado</button>` : ''}
+          ${item.status !== 'REPROVADO_COORDENADOR' ? `<button type="button" class="tool-btn" onclick="decidirSolicitacaoMarketing('${item.id}','REPROVAR')" style="background:#dc2626;color:#fff;border-color:#b91c1c;font-size:11px;padding:4px 10px;">❌ Reprovar</button>` : ''}
+          <button type="button" class="tool-btn" onclick="lancarMarketingNoContasAPagar('${item.id}')" style="background:#1d4ed8;color:#fff;border-color:#1e40af;font-size:11px;font-weight:700;padding:4px 12px;">🚀 Lançar no Contas a Pagar</button>
+          <button type="button" class="tool-btn" onclick="decidirSolicitacaoMarketing('${item.id}','ARQUIVAR')" style="background:#f1f5f9;color:#475569;font-size:11px;padding:4px 9px;">🗄️ Arquivar</button>
+        </div>` : '';
+
+      return `
+        <div style="border:1px solid ${item.urgente || item.vencido ? '#fca5a5' : '#cbd5e1'};border-radius:6px;padding:11px 13px;background:#ffffff;margin-bottom:9px;">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">
+            <div>
+              <div style="font-size:13px;font-weight:700;color:#0f172a;">${_escMkt(item.assunto)} ${alertaPrazo}</div>
+              <div style="font-size:11px;color:#475569;margin-top:2px;">De: <b>${_escMkt(item.remetente_nome)}</b> &lt;${_escMkt(item.remetente_email)}&gt; • ${dtMail}</div>
+            </div>
+            <span style="background:${b.bg};color:${b.fg};border:1px solid ${b.bd};padding:3px 9px;border-radius:999px;font-size:11px;font-weight:700;">${b.txt}</span>
+          </div>
+          ${item.corpo_resumo ? `<div style="margin-top:6px;font-size:11.5px;color:#334155;white-space:pre-line;max-height:70px;overflow:auto;">${_escMkt(item.corpo_resumo)}</div>` : ''}
+          ${anexosHtml ? `<div style="margin-top:7px;display:flex;gap:6px;flex-wrap:wrap;">${anexosHtml}</div>` : ''}
+          ${aprovInfo}
+          ${camposLancamento}
+        </div>
+      `;
+    }).join('');
+  }
+
+  function filtrarStatusMarketing(st) {
+    _mktStatusFiltro = st;
+    carregarMarketingInbox();
+  }
+
+  async function salvarConfigMarketing() {
+    const payload = {
+      imap_host: (document.getElementById('mkt-cfg-host')?.value || 'outlook.office365.com').trim(),
+      imap_port: parseInt(document.getElementById('mkt-cfg-port')?.value || '993', 10) || 993,
+      imap_user: (document.getElementById('mkt-cfg-user')?.value || '').trim(),
+      imap_password: (document.getElementById('mkt-cfg-pass')?.value || '').trim() || null,
+      imap_pasta: (document.getElementById('mkt-cfg-pasta')?.value || 'INBOX').trim(),
+      coordenador_emails: (document.getElementById('mkt-cfg-coord')?.value || '').trim(),
+      remetentes_marketing: (document.getElementById('mkt-cfg-remet')?.value || '').trim(),
+      orcamento_mensal: parseFloat(document.getElementById('mkt-cfg-orcamento')?.value || '0') || 0,
+      palavras_aprovacao: (document.getElementById('mkt-cfg-kw-ok')?.value || '').trim(),
+      palavras_reprovacao: (document.getElementById('mkt-cfg-kw-no')?.value || '').trim(),
+    };
+    const resp = await fetch('/api/v2/marketing/config', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      alert(data.detail || 'Erro ao salvar configuração.');
+      return;
+    }
+    alert('Configuração de Marketing salva com sucesso!');
+    trocarSubabaMarketing('lista');
+    await carregarMarketingInbox();
+  }
+
+  async function sincronizarOutlookMarketing() {
+    const btn = document.getElementById('mkt-btn-sync');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ Sincronizando...'; }
+    try {
+      const resp = await fetch('/api/v2/marketing/sincronizar?dias=30', { method: 'POST' });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        alert(data.detail || 'Não foi possível sincronizar o Outlook.');
+        return;
+      }
+      alert(data.mensagem || 'Sincronização concluída.');
+      await carregarMarketingInbox();
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '🔄 Sincronizar Outlook'; }
+    }
+  }
+
+  async function importarArquivosMarketing(ev) {
+    const files = ev?.target?.files;
+    if (!files || files.length === 0) return;
+    const fd = new FormData();
+    for (const f of files) fd.append('files', f);
+    const resp = await fetch('/api/v2/marketing/importar-eml', { method: 'POST', body: fd });
+    const data = await resp.json().catch(() => ({}));
+    if (ev.target) ev.target.value = '';
+    if (!resp.ok) {
+      alert(data.detail || 'Erro ao importar arquivo(s).');
+      return;
+    }
+    await carregarMarketingInbox();
+  }
+
+  async function baixarAnexoMarketing(anexoId, nome) {
+    const resp = await fetch(`/api/v2/marketing/anexos/${anexoId}/download`);
+    if (!resp.ok) { alert('Erro ao baixar anexo.'); return; }
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = nome || 'anexo';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+
+  async function decidirSolicitacaoMarketing(solId, acao) {
+    const resp = await fetch(`/api/v2/marketing/solicitacoes/${solId}/decisao`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ acao }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) { alert(data.detail || 'Erro ao atualizar status.'); return; }
+    await carregarMarketingInbox();
+  }
+
+  async function lancarMarketingNoContasAPagar(solId) {
+    const fornecedor = (document.getElementById(`mkt-forn-${solId}`)?.value || '').trim();
+    const valor = parseFloat(document.getElementById(`mkt-val-${solId}`)?.value || '0');
+    const dt_vencimento = (document.getElementById(`mkt-venc-${solId}`)?.value || '').trim();
+    const forma_pgto = (document.getElementById(`mkt-forma-${solId}`)?.value || 'PIX').trim();
+    const pgtoStr = (document.getElementById(`mkt-pgto-${solId}`)?.value || '').trim();
+    if (!valor || valor <= 0) {
+      alert('Informe um valor maior que zero antes de lançar.');
+      return;
+    }
+    const payload = {
+      fornecedor,
+      valor,
+      dt_vencimento: dt_vencimento || null,
+      forma_pgto,
+      cod_barras: forma_pgto === 'BOLETO' ? pgtoStr : null,
+      pix_chave: forma_pgto !== 'BOLETO' ? pgtoStr : null,
+    };
+    const resp = await fetch(`/api/v2/marketing/solicitacoes/${solId}/lancar`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) { alert(data.detail || 'Erro ao lançar no Contas a Pagar.'); return; }
+    alert('Despesa de Marketing lançada no Contas a Pagar!');
+    await carregarMarketingInbox();
+    if (typeof carregarDadosIniciais === 'function') await carregarDadosIniciais();
+  }
+
 </script>
+
+<!-- MODAL MARKETING (INBOX OUTLOOK, APROVAÇÕES & ORÇAMENTO) -->
+<div id="modal-marketing-inbox" style="display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, 0.58); z-index: 9998; align-items: center; justify-content: center; padding: 16px;">
+  <div style="background: #ffffff; width: 100%; max-width: 1120px; max-height: 92vh; border-radius: 8px; box-shadow: 0 20px 50px rgba(0,0,0,0.3); display: flex; flex-direction: column; overflow: hidden;">
+    <div style="background: linear-gradient(90deg, #9d174d, #be185d); color: #ffffff; padding: 12px 18px; display: flex; justify-content: space-between; align-items: center;">
+      <div>
+        <div style="font-size: 15px; font-weight: 800;">📣 Marketing — Controle de E-mails (Outlook), Aprovações &amp; Orçamento</div>
+        <div style="font-size: 11px; opacity: 0.9;">Captura automática de solicitações, detecção da resposta de aprovação do Coordenador e lançamento direto no Contas a Pagar</div>
+      </div>
+      <button type="button" onclick="fecharModalMarketingInbox()" style="background: rgba(255,255,255,0.2); border: none; color: #fff; font-size: 16px; width: 28px; height: 28px; border-radius: 50%; cursor: pointer;">✕</button>
+    </div>
+
+    <div style="display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; padding: 10px 16px; background: #fdf2f8; border-bottom: 1px solid #fbcfe8;">
+      <div style="background:#fff;padding:7px 9px;border-radius:5px;border:1px solid #fbcfe8;"><div style="font-size:10px;color:#64748b;">Orçamento Mensal</div><div id="mkt-kpi-orcado" style="font-size:13px;font-weight:800;color:#0f172a;">R$ 0,00</div></div>
+      <div style="background:#fff;padding:7px 9px;border-radius:5px;border:1px solid #fde68a;"><div style="font-size:10px;color:#92400e;">Aguardando Coord.</div><div id="mkt-kpi-aguardando" style="font-size:13px;font-weight:800;color:#b45309;">R$ 0,00</div></div>
+      <div style="background:#fff;padding:7px 9px;border-radius:5px;border:1px solid #bbf7d0;"><div style="font-size:10px;color:#166534;">Aprovado p/ Lançar</div><div id="mkt-kpi-aprovado" style="font-size:13px;font-weight:800;color:#15803d;">R$ 0,00</div></div>
+      <div style="background:#fff;padding:7px 9px;border-radius:5px;border:1px solid #bfdbfe;"><div style="font-size:10px;color:#1e40af;">Lançado</div><div id="mkt-kpi-lancado" style="font-size:13px;font-weight:800;color:#1d4ed8;">R$ 0,00</div></div>
+      <div style="background:#fff;padding:7px 9px;border-radius:5px;border:1px solid #cbd5e1;"><div style="font-size:10px;color:#475569;">Saldo Disponível</div><div id="mkt-kpi-saldo" style="font-size:13px;font-weight:800;color:#0f766e;">Sem teto</div></div>
+      <div style="background:#fff;padding:7px 9px;border-radius:5px;border:1px solid #fecaca;"><div style="font-size:10px;color:#991b1b;">Prazo Crítico</div><div id="mkt-kpi-urgentes" style="font-size:13px;font-weight:800;color:#dc2626;">0</div></div>
+    </div>
+
+    <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 16px; border-bottom: 1px solid #e2e8f0; background: #f8fafc; gap: 8px; flex-wrap: wrap;">
+      <div style="display: flex; gap: 6px;">
+        <button type="button" id="mkt-tab-btn-lista" onclick="trocarSubabaMarketing('lista')" style="padding: 5px 12px; font-size: 11.5px; font-weight: 700; border: 1px solid #cbd5e1; border-radius: 5px; cursor: pointer;">📥 Solicitações &amp; Aprovações</button>
+        <button type="button" id="mkt-tab-btn-config" onclick="trocarSubabaMarketing('config')" style="padding: 5px 12px; font-size: 11.5px; font-weight: 700; border: 1px solid #cbd5e1; border-radius: 5px; cursor: pointer;">⚙️ Configurar Outlook (IMAP) &amp; Orçamento</button>
+      </div>
+      <div style="display: flex; gap: 6px; align-items: center;">
+        <input type="file" id="mkt-input-eml-pdf" accept=".eml,.pdf" multiple style="display:none;" onchange="importarArquivosMarketing(event)">
+        <button type="button" class="tool-btn" onclick="document.getElementById('mkt-input-eml-pdf').click()" style="background:#ffffff;color:#0f172a;font-size:11px;padding:5px 10px;">📎 Importar .eml / .pdf</button>
+        <button type="button" id="mkt-btn-sync" class="tool-btn" onclick="sincronizarOutlookMarketing()" style="background:#0f766e;color:#ffffff;border-color:#115e59;font-size:11px;font-weight:700;padding:5px 12px;">🔄 Sincronizar Outlook</button>
+      </div>
+    </div>
+
+    <div style="padding: 14px 16px; overflow-y: auto; flex: 1;">
+      <div id="mkt-painel-lista">
+        <div style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap;">
+          <button type="button" class="tool-btn" onclick="filtrarStatusMarketing('TODOS')" style="font-size:11px;padding:4px 10px;">Todos</button>
+          <button type="button" class="tool-btn" onclick="filtrarStatusMarketing('AGUARDANDO_APROVACAO')" style="font-size:11px;padding:4px 10px;background:#fef3c7;color:#92400e;">⏳ Aguardando Coordenador</button>
+          <button type="button" class="tool-btn" onclick="filtrarStatusMarketing('APROVADO_COORDENADOR')" style="font-size:11px;padding:4px 10px;background:#dcfce7;color:#166534;">✅ Aprovadas p/ Lançar</button>
+          <button type="button" class="tool-btn" onclick="filtrarStatusMarketing('LANCADO')" style="font-size:11px;padding:4px 10px;background:#dbeafe;color:#1e40af;">🚀 Lançadas</button>
+          <button type="button" class="tool-btn" onclick="filtrarStatusMarketing('REPROVADO_COORDENADOR')" style="font-size:11px;padding:4px 10px;background:#fee2e2;color:#991b1b;">❌ Reprovadas</button>
+        </div>
+        <div id="mkt-lista-cards"></div>
+      </div>
+
+      <div id="mkt-painel-config" style="display:none;">
+        <div id="mkt-cfg-status" style="margin-bottom:10px;padding:8px 10px;background:#f1f5f9;border-radius:5px;font-size:11.5px;color:#334155;"></div>
+        <div style="display:grid;grid-template-columns:2fr 1fr 2fr 2fr;gap:10px;">
+          <div><label style="font-size:11px;font-weight:700;display:block;margin-bottom:3px;">Servidor IMAP</label><input type="text" id="mkt-cfg-host" value="mail.boah.com.br" style="width:100%;padding:6px;border:1px solid #cbd5e1;border-radius:4px;font-size:12px;"></div>
+          <div><label style="font-size:11px;font-weight:700;display:block;margin-bottom:3px;">Porta</label><input type="number" id="mkt-cfg-port" value="993" style="width:100%;padding:6px;border:1px solid #cbd5e1;border-radius:4px;font-size:12px;"></div>
+          <div><label style="font-size:11px;font-weight:700;display:block;margin-bottom:3px;">E-mail (Outlook)</label><input type="email" id="mkt-cfg-user" value="contasapagar@boah.com.br" style="width:100%;padding:6px;border:1px solid #cbd5e1;border-radius:4px;font-size:12px;"></div>
+          <div><label style="font-size:11px;font-weight:700;display:block;margin-bottom:3px;">Senha / App Password</label><input type="password" id="mkt-cfg-pass" style="width:100%;padding:6px;border:1px solid #cbd5e1;border-radius:4px;font-size:12px;"></div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 2fr 2fr 1fr;gap:10px;margin-top:10px;">
+          <div><label style="font-size:11px;font-weight:700;display:block;margin-bottom:3px;">Pasta do Outlook</label><input type="text" id="mkt-cfg-pasta" value="INBOX" placeholder="Ex: INBOX ou Marketing" style="width:100%;padding:6px;border:1px solid #cbd5e1;border-radius:4px;font-size:12px;"></div>
+          <div><label style="font-size:11px;font-weight:700;display:block;margin-bottom:3px;">E-mail(s) do Coordenador Aprovador</label><input type="text" id="mkt-cfg-coord" placeholder="marceloladeiro@gmail.com" style="width:100%;padding:6px;border:1px solid #cbd5e1;border-radius:4px;font-size:12px;"></div>
+          <div><label style="font-size:11px;font-weight:700;display:block;margin-bottom:3px;">Remetentes do Marketing (filtro se usar INBOX)</label><input type="text" id="mkt-cfg-remet" placeholder="srhfnd@gmail.com, agencia@..." style="width:100%;padding:6px;border:1px solid #cbd5e1;border-radius:4px;font-size:12px;"></div>
+          <div><label style="font-size:11px;font-weight:700;display:block;margin-bottom:3px;">Orçamento Mensal (R$)</label><input type="number" step="0.01" id="mkt-cfg-orcamento" value="0" style="width:100%;padding:6px;border:1px solid #cbd5e1;border-radius:4px;font-size:12px;"></div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px;">
+          <div><label style="font-size:11px;font-weight:700;display:block;margin-bottom:3px;">Palavras que indicam Aprovação na resposta</label><input type="text" id="mkt-cfg-kw-ok" style="width:100%;padding:6px;border:1px solid #cbd5e1;border-radius:4px;font-size:12px;"></div>
+          <div><label style="font-size:11px;font-weight:700;display:block;margin-bottom:3px;">Palavras que indicam Reprovação</label><input type="text" id="mkt-cfg-kw-no" style="width:100%;padding:6px;border:1px solid #cbd5e1;border-radius:4px;font-size:12px;"></div>
+        </div>
+        <div style="margin-top:12px;display:flex;justify-content:flex-end;">
+          <button type="button" class="tool-btn" onclick="salvarConfigMarketing()" style="background:#be185d;color:#fff;border-color:#9d174d;font-weight:700;padding:7px 16px;">💾 Salvar Configuração</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
 
 <!-- BACKDROP & PAINEL DE BUSCA RÁPIDA BIMER (CATEGORIAS, CNAE, CFOP) -->
 <div id="bimer-busca-modal-backdrop" class="bimer-busca-modal-backdrop" onclick="fecharBuscaRapida()"></div>
