@@ -15377,9 +15377,24 @@
 
   // extratoBancario mantido exclusivamente em memória (sem localStorage)
 
-  function carregarExtratoSalvo() {
+  async function carregarExtratoSalvo() {
     if (!Array.isArray(extratoBancario)) {
       extratoBancario = [];
+    }
+    if (typeof isBackendOnline !== 'undefined' && isBackendOnline && obterToken()) {
+      try {
+        const resp = await apiFetch(`${API_BASE}/extrato-transacoes`);
+        if (resp && resp.ok) {
+          const data = await resp.json().catch(() => ({}));
+          if (Array.isArray(data.itens)) {
+            extratoBancario = data.itens;
+            renderizarTelasConciliacao();
+            atualizarBarraRodape();
+          }
+        }
+      } catch (e) {
+        console.warn('Aviso ao carregar extrato salvo da nuvem:', e);
+      }
     }
   }
 
@@ -15511,6 +15526,8 @@
           if (res && res.total_conciliados > 0) {
             console.log('[OFX Cloud] ' + res.total_conciliados + ' titulos baixados no banco de dados.');
           }
+          carregarExtratoSalvo();
+          if (typeof carregarDadosIniciais === 'function') carregarDadosIniciais();
         })
         .catch(err => console.warn('Erro ao sincronizar conciliacao OFX com a nuvem:', err));
     }
@@ -15929,8 +15946,15 @@
     abrirModalVincular(extId, true);
   }
 
-  function limparExtratoConciliacao() {
+  async function limparExtratoConciliacao() {
     if (confirm('Deseja realmente limpar o extrato bancário carregado?')) {
+      if (typeof isBackendOnline !== 'undefined' && isBackendOnline && obterToken()) {
+        try {
+          await apiFetch(`${API_BASE}/extrato-transacoes`, { method: 'DELETE' });
+        } catch (e) {
+          console.warn('Erro ao limpar extrato na nuvem:', e);
+        }
+      }
       extratoBancario = [];
       salvarExtratoConciliacao();
     }

@@ -2547,6 +2547,64 @@ async def compat_conciliar_ofx(
     }
 
 
+@router.get("/extrato-transacoes")
+def compat_listar_extrato_transacoes(
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    rows = (
+        db.query(ExtratoTransacao)
+        .filter(ExtratoTransacao.tenant_id == ctx.tenant_id)
+        .order_by(ExtratoTransacao.data_movimento.desc(), ExtratoTransacao.criado_em.desc())
+        .limit(300)
+        .all()
+    )
+    tx_ids = [r.id for r in rows]
+    vinculos_por_tx: dict[str, list[str]] = {tid: [] for tid in tx_ids}
+    if tx_ids:
+        for ci in (
+            db.query(ConciliacaoItem)
+            .filter(
+                ConciliacaoItem.tenant_id == ctx.tenant_id,
+                ConciliacaoItem.extrato_transacao_id.in_(tx_ids),
+            )
+            .all()
+        ):
+            vinculos_por_tx.setdefault(ci.extrato_transacao_id, []).append(ci.titulo_id)
+
+    itens = []
+    for tx in rows:
+        memo = tx.memo or ""
+        is_tarifa = bool(
+            re.search(r"\b(tar|tarifa|tarifas|iof|cesta|pacote)\b", memo, re.IGNORECASE)
+            and not re.search(r"boleto\s+pago|pix\s+enviado", memo, re.IGNORECASE)
+        )
+        gids = vinculos_por_tx.get(tx.id, [])
+        itens.append({
+            "id": tx.id,
+            "fitid": tx.fitid,
+            "data": tx.data_movimento.isoformat() if tx.data_movimento else "",
+            "memo": memo,
+            "valor": float(tx.valor or 0),
+            "conciliado": bool(tx.conciliado),
+            "titulo_id": gids[0] if gids else None,
+            "grupo_ids": gids,
+            "tipo": "TARIFA" if is_tarifa else "DEBITO",
+        })
+    return {"itens": itens}
+
+
+@router.delete("/extrato-transacoes")
+def compat_limpar_extrato_transacoes(
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    db.query(ExtratoTransacao).filter(ExtratoTransacao.tenant_id == ctx.tenant_id).delete(synchronize_session=False)
+    db.query(ExtratoBancario).filter(ExtratoBancario.tenant_id == ctx.tenant_id).delete(synchronize_session=False)
+    db.commit()
+    return {"ok": True}
+
+
 # ---------------------------------------------------------------------------
 # CNAB 240 ITAÚ & WHATSAPP DIRETORIA
 # ---------------------------------------------------------------------------
