@@ -28,6 +28,7 @@ from ...core.cnab240_multibanco import (
     gerar_cnab240_multibanco,
     obter_perfil_banco,
     parse_dados_conta_bancaria,
+    parse_pdf_consulta_pagamentos_itau,
 )
 from ...core.colaboradores_filial import resolver_filial_colaborador
 from ...core.folha_dp_parser import parse_pacote_folha_dp
@@ -4075,6 +4076,148 @@ def compat_gerar_remessa_multibanco(
             "Access-Control-Expose-Headers": "Content-Disposition",
         },
     )
+
+
+@router.post("/remessa/conferir-pdf-itau")
+async def compat_conferir_pdf_itau(
+    arquivo: UploadFile = File(...),
+    data_pagamento: Optional[str] = Query(None),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    """Cruza o PDF 'consulta de pagamentos, transferências e Pix' do Itaú com os títulos em aberto no sistema."""
+    raw = await arquivo.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Arquivo PDF vazio.")
+    try:
+        parsed = parse_pdf_consulta_pagamentos_itau(raw)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Erro ao ler PDF do Itaú: {exc}")
+
+    itens_itau = parsed.get("itens") or []
+    if not itens_itau:
+        raise HTTPException(status_code=400, detail="Nenhum pagamento reconhecido no PDF do Itaú.")
+
+    dt_ini = parsed.get("periodo_ini") or (data_pagamento or date.today().isoformat())[:10]
+    dt_fim = parsed.get("periodo_fim") or dt_ini
+
+    abertos = (
+        db.query(Titulo)
+        .filter(
+            Titulo.tenant_id == ctx.tenant_id,
+            Titulo.tipo_movimento == "PAGAR",
+            Titulo.conciliado.is_(False),
+            ~Titulo.status.in_(["PAGO", "CONCILIADO", "CANCELADO"]),
+        )
+        .order_by(Titulo.dt_vencimento.asc(), Titulo.valor_liquido.desc())
+        .all()
+    )
+
+    def _norm_txt(s: str) -> str:
+        return re.sub(r"[^A-Z0-9]+", " ", (s or "").upper()).strip()
+
+    def _doc_bate(doc_itau_raw: str, doc_sis: str) -> bool:
+        d_sis = re.sub(r"\D", "", doc_sis or "")
+        if not d_sis:
+            return False
+        # CPF mascarado do Itaú: ***.144.215-** -> compara os 6 dígitos centrais!
+        if "*" in (doc_itau_raw or "") and len(d_sis) == 11:
+            miolo = re.sub(r"\D", "", doc_itau_raw)
+            return len(miolo) == 6 and d_sis[3:9] == miolo
+        d_itau = re.sub(r"\D", "", doc_itau_raw or "")
+        return bool(d_itau and d_itau == d_sis)
+
+    def _nome_bate(fav_itau: str, fav_sis: str) -> bool:
+        a = set(_norm_txt(fav_itau).split())
+        b = set(_norm_txt(fav_sis).split())
+        comuns = {w for w in (a & b) if len(w) >= 3}
+        return len(comuns) >= 1
+
+    usados_sis: set[str] = set()
+    batidos: list[dict[str, Any]] = []
+    so_itau: list[dict[str, Any]] = []
+
+    for it in itens_itau:
+        val_it = round(float(it["valor"]), 2)
+        cands = [
+            t for t in abertos
+            if t.id not in usados_sis and abs(round(float(t.valor_liquido or 0), 2) - val_it) < 0.02
+        ]
+        escolhido = None
+        if cands:
+            # Prioridade: (mesmo CNPJ/CPF ou nome) + (vencimento no período)
+            def _score(t: Titulo) -> tuple[int, int, int]:
+                s_doc = 1 if _doc_bate(it["doc"], t.favorecido_doc or "") else 0
+                s_nome = 1 if _nome_bate(it["favorecido"], t.favorecido_nome or "") else 0
+                dt_s = t.dt_vencimento.isoformat() if t.dt_vencimento else ""
+                s_dt = 1 if (dt_ini <= dt_s <= dt_fim) else 0
+                return (s_doc, s_nome, s_dt)
+
+            cands.sort(key=_score, reverse=True)
+            best = cands[0]
+            if _doc_bate(it["doc"], best.favorecido_doc or "") or _nome_bate(it["favorecido"], best.favorecido_nome or ""):
+                escolhido = best
+            elif len(cands) == 1:
+                escolhido = best
+
+        if escolhido:
+            usados_sis.add(escolhido.id)
+            batidos.append({
+                "itau": it,
+                "sistema": {
+                    "id": escolhido.id,
+                    "numero_doc": escolhido.numero_documento,
+                    "fornecedor": escolhido.favorecido_nome,
+                    "cnpj": escolhido.favorecido_doc or "",
+                    "dt_vencimento": escolhido.dt_vencimento.isoformat() if escolhido.dt_vencimento else "",
+                    "valor": round(float(escolhido.valor_liquido or 0), 2),
+                    "forma_pgto": escolhido.forma_pgto,
+                },
+            })
+        else:
+            so_itau.append(it)
+
+    so_sistema = []
+    for t in abertos:
+        if t.id in usados_sis:
+            continue
+        dt_s = t.dt_vencimento.isoformat() if t.dt_vencimento else ""
+        if dt_ini <= dt_s <= dt_fim:
+            so_sistema.append({
+                "id": t.id,
+                "numero_doc": t.numero_documento,
+                "fornecedor": t.favorecido_nome,
+                "cnpj": t.favorecido_doc or "",
+                "dt_vencimento": dt_s,
+                "valor": round(float(t.valor_liquido or 0), 2),
+                "forma_pgto": t.forma_pgto,
+            })
+
+    total_itau = round(sum(x["valor"] for x in itens_itau), 2)
+    total_batidos = round(sum(x["itau"]["valor"] for x in batidos), 2)
+    total_so_itau = round(sum(x["valor"] for x in so_itau), 2)
+    total_so_sistema = round(sum(x["valor"] for x in so_sistema), 2)
+
+    return {
+        "resumo": {
+            "agencia_conta": parsed.get("agencia_conta") or "",
+            "periodo_ini": dt_ini,
+            "periodo_fim": dt_fim,
+            "qtd_itau": len(itens_itau),
+            "qtd_declarada_pdf": parsed.get("qtd_declarada") or len(itens_itau),
+            "total_itau": total_itau,
+            "total_declarado_pdf": parsed.get("total_declarado") or total_itau,
+            "qtd_batidos": len(batidos),
+            "total_batidos": total_batidos,
+            "qtd_so_itau": len(so_itau),
+            "total_so_itau": total_so_itau,
+            "qtd_so_sistema": len(so_sistema),
+            "total_so_sistema": total_so_sistema,
+        },
+        "batidos": batidos,
+        "so_itau": so_itau,
+        "so_sistema": so_sistema,
+    }
 
 
 @router.post("/remessa/itau-planilha-salarios")

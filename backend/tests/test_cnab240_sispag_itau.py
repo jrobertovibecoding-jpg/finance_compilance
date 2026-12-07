@@ -273,3 +273,41 @@ def test_parse_dados_conta_bancaria_formatos_itau_csv_e_folha():
     assert validos[0]["_conta_fav"]["agencia"] == "8601"
     assert validos[0]["_conta_fav"]["conta"] == "55157"
     assert validos[0]["_conta_fav"]["dac"] == "8"
+
+
+def test_parse_pdf_consulta_pagamentos_itau(monkeypatch):
+    import pypdf
+    from app.core.cnab240_multibanco import parse_pdf_consulta_pagamentos_itau
+
+    texto_pagina = """
+    LALUA COMERCIO DE MODAS LTDA CNPJ 10.436.619/0001-05 agência 0334 conta 00987757
+    consulta de pagamentos, transferências e Pix
+    período: 07/12/2026 a 07/12/2026 • status: todos • tipo de pagamento: todos
+    favorecido/beneficiário CPF/CNPJ tipo de pagamento referência da empresa data do pagamento valor (R$) status
+    COND SHOPPING BARRA 16.188.955/0001-54 Boleto outros bancos - 07/12/2026 19.829,69 pendente de autorização
+    JUVANICE DA CONCEICAO SOUSA ***.144.215-** PIX Transferências - 07/12/2026 2.560,00 pendente de autorização
+    PREF MUN SALVADOR 13.927.801/0004-91 IPTU/ISS e outros tributos - 07/12/2026 1.303,74 pendente de autorização
+    total R$ 23.693,43 3 pagamentos
+    """
+
+    class _FakePage:
+        def extract_text(self):
+            return texto_pagina
+
+    class _FakeReader:
+        def __init__(self, _stream):
+            self.pages = [_FakePage()]
+
+    monkeypatch.setattr(pypdf, "PdfReader", _FakeReader)
+    res = parse_pdf_consulta_pagamentos_itau(b"%PDF-1.4")
+    assert res["agencia_conta"] == "Ag 0334 Cc 00987757"
+    assert res["periodo_ini"] == "2026-12-07"
+    assert res["qtd_declarada"] == 3
+    assert res["total_declarado"] == 23693.43
+    assert len(res["itens"]) == 3
+    assert res["itens"][0]["favorecido"] == "COND SHOPPING BARRA"
+    assert res["itens"][0]["valor"] == 19829.69
+    assert res["itens"][1]["doc"] == "***.144.215-**"
+    assert res["itens"][1]["valor"] == 2560.00
+    assert res["itens"][2]["tipo"] == "IPTU/ISS e outros tributos"
+    assert res["itens"][2]["valor"] == 1303.74

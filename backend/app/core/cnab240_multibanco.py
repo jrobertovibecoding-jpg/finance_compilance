@@ -975,3 +975,83 @@ def gerar_cnab240_multibanco(
         "lotes": resumo_lotes,
     }
     return "\r\n".join(linhas) + "\r\n", resumo
+
+
+def parse_pdf_consulta_pagamentos_itau(pdf_bytes: bytes) -> dict:
+    """
+    Extrai os lançamentos do PDF oficial do Itaú Empresas
+    ('consulta de pagamentos, transferências e Pix').
+    Retorna {'periodo': ..., 'agencia_conta': ..., 'itens': [...], 'total_declarado': ..., 'qtd_declarada': ...}.
+    """
+    import io
+    from pypdf import PdfReader
+
+    reader = PdfReader(io.BytesIO(pdf_bytes))
+    texto_paginas = [pg.extract_text() or "" for pg in reader.pages]
+    texto = "\n".join(texto_paginas)
+    if not texto.strip():
+        raise ValueError("Não foi possível extrair texto do PDF do Itaú.")
+
+    m_ag_cc = re.search(r"ag[êe]ncia\s+(\d{3,5})\s+conta\s+([\d\-]+)", texto, re.IGNORECASE)
+    agencia_conta = f"Ag {m_ag_cc.group(1)} Cc {m_ag_cc.group(2)}" if m_ag_cc else ""
+
+    m_per = re.search(r"per[ií]odo\s*:\s*(\d{2}/\d{2}/\d{4})\s*a\s*(\d{2}/\d{2}/\d{4})", texto, re.IGNORECASE)
+    periodo_ini = f"{m_per.group(1)[6:10]}-{m_per.group(1)[3:5]}-{m_per.group(1)[0:2]}" if m_per else ""
+    periodo_fim = f"{m_per.group(2)[6:10]}-{m_per.group(2)[3:5]}-{m_per.group(2)[0:2]}" if m_per else ""
+
+    m_tot = re.search(r"total\s+R\$\s*(\d{1,3}(?:\.\d{3})*,\d{2})\s+(\d+)\s+pagamentos?", texto, re.IGNORECASE)
+    total_declarado = float(m_tot.group(1).replace(".", "").replace(",", ".")) if m_tot else 0.0
+    qtd_declarada = int(m_tot.group(2)) if m_tot else 0
+
+    # Remove cabeçalhos e rodapé institucional para isolar apenas as linhas da tabela
+    texto_limpo = re.sub(
+        r"(?:favorecido/benefici[aá]rio|LALUA|[A-Z0-9\s]+CNPJ\s+\d{2}\.\d{3})[\s\S]*?valor\s*\(R\$\)\s*status\b",
+        "\n",
+        texto,
+        flags=re.IGNORECASE,
+    )
+    texto_limpo = re.split(r"\btotal\s+R\$|\bEm caso de d", texto_limpo, maxsplit=1, flags=re.IGNORECASE)[0]
+    texto_flat = re.sub(r"\s+", " ", texto_limpo).strip()
+
+    row_re = re.compile(
+        r"(?P<fav>[A-Za-zÀ-ÿ0-9\.\-/\s,&'\(\)]+?)\s+"
+        r"(?P<doc>(?:\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}|\d{3}\.\d{3}\.\d{3}-\d{2}|\*{3}\.\d{3}\.\d{3}-\*{2}))\s+"
+        r"(?P<tipo>.+?)\s+"
+        r"(?P<data>\d{2}/\d{2}/\d{4})\s+"
+        r"(?P<valor>\d{1,3}(?:\.\d{3})*,\d{2})\s+"
+        r"(?P<status>pendente de autoriza[çc][ãa]o|pendente de efetiva[çc][ãa]o|agendad[oa]|efetuad[oa]|pago|rejeitad[oa]|cancelad[oa])",
+        re.IGNORECASE,
+    )
+
+    itens: list[dict] = []
+    for m in row_re.finditer(texto_flat):
+        fav = re.sub(
+            r"^(?:pendente de autoriza[çc][ãa]o|pendente de efetiva[çc][ãa]o|agendad[oa]|efetuad[oa]|pago|rejeitad[oa]|cancelad[oa])\s*",
+            "",
+            m.group("fav").strip(),
+            flags=re.IGNORECASE,
+        ).strip()
+        # Remove possível cabeçalho residual no início da página
+        fav = re.sub(r"^.*?valor\s*\(R\$\)\s*status\s*", "", fav, flags=re.IGNORECASE).strip()
+        dt_br = m.group("data")
+        dt_iso = f"{dt_br[6:10]}-{dt_br[3:5]}-{dt_br[0:2]}"
+        val = float(m.group("valor").replace(".", "").replace(",", "."))
+        tipo = re.sub(r"\s+-\s*$", "", m.group("tipo").strip()).strip()
+        itens.append({
+            "favorecido": fav[:180],
+            "doc": m.group("doc"),
+            "doc_digitos": re.sub(r"\D", "", m.group("doc")),
+            "tipo": tipo[:80],
+            "data": dt_iso,
+            "valor": round(val, 2),
+            "status": m.group("status").lower(),
+        })
+
+    return {
+        "agencia_conta": agencia_conta,
+        "periodo_ini": periodo_ini,
+        "periodo_fim": periodo_fim,
+        "total_declarado": round(total_declarado, 2),
+        "qtd_declarada": qtd_declarada,
+        "itens": itens,
+    }
