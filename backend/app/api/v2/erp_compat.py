@@ -2669,7 +2669,7 @@ def compat_listar_extrato_transacoes(
     rows = (
         db.query(ExtratoTransacao)
         .filter(ExtratoTransacao.tenant_id == ctx.tenant_id)
-        .order_by(ExtratoTransacao.data_movimento.desc(), ExtratoTransacao.criado_em.desc())
+        .order_by(ExtratoTransacao.data_movimento.desc(), ExtratoTransacao.id.desc())
         .limit(300)
         .all()
     )

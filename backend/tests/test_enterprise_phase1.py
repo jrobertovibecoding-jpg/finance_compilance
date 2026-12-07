@@ -749,3 +749,10 @@ def test_alterar_titulos_em_lote(client):
             assert t["forma_pgto"] == "PIX"
             assert t["solicitante"] == "Roberto"
             assert "Prorrogado em lote" in (t.get("historico") or "")
+
+    r_ext = client.get("/api/v2/erp/extrato-transacoes", headers=hdr)
+    assert r_ext.status_code == 200, r_ext.text
+    assert r_ext.json()["itens"] == []
+
+    r_ext_del = client.delete("/api/v2/erp/extrato-transacoes", headers=hdr)
+    assert r_ext_del.status_code == 200, r_ext_del.text
