@@ -8417,10 +8417,13 @@
     const resumoEl = document.getElementById('dup-resumo-topo');
     const btnRem = document.getElementById('btn-remover-duplicados');
     const dt = (document.getElementById('dup-filtro-data')?.value || '').trim();
+    const flex = Boolean(document.getElementById('dup-modo-flexivel')?.checked);
     if (listaEl) listaEl.innerHTML = '<div style="padding:18px;text-align:center;color:#64748b;">Buscando duplicidades...</div>';
     try {
-      const qs = dt ? `?dt_vencimento=${encodeURIComponent(dt)}` : '';
-      const resp = await apiFetch(`${API_BASE}/titulos/duplicados${qs}`);
+      const params = new URLSearchParams();
+      if (dt) params.set('dt_vencimento', dt);
+      params.set('modo', flex ? 'FLEXIVEL' : 'EXATO');
+      const resp = await apiFetch(`${API_BASE}/titulos/duplicados?${params.toString()}`);
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(data.detail || 'Erro ao buscar duplicados.');
 
@@ -24379,6 +24382,9 @@
       <input type="date" id="dup-filtro-data" style="padding: 4px 7px; font-size: 11.5px; border: 1px solid #cbd5e1; border-radius: 4px;">
       <button type="button" class="tool-btn" onclick="carregarDuplicadosTitulos()" style="font-size: 11px; padding: 4px 10px;">🔍 Buscar</button>
       <button type="button" class="tool-btn" onclick="document.getElementById('dup-filtro-data').value=''; carregarDuplicadosTitulos();" style="font-size: 11px; padding: 4px 10px;">Todos em Aberto</button>
+      <label style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:#334155;cursor:pointer;">
+        <input type="checkbox" id="dup-modo-flexivel" checked onchange="carregarDuplicadosTitulos()"> Ignorar Nº Doc diferente (Fornecedor + Data + Valor)
+      </label>
       <button type="button" id="btn-remover-duplicados" class="tool-btn" onclick="confirmarRemoverDuplicadosTitulos()" style="display: none; margin-left: auto; background: #dc2626; color: #fff; border-color: #b91c1c; font-weight: 700; font-size: 11px; padding: 5px 12px;"></button>
     </div>
     <div id="dup-lista-grupos" style="padding: 12px 16px; overflow-y: auto; flex: 1;"></div>

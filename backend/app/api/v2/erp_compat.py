@@ -1607,6 +1607,7 @@ def compat_alterar_titulos_lote(
 @router.get("/titulos/duplicados")
 def compat_listar_titulos_duplicados(
     dt_vencimento: Optional[str] = Query(None),
+    modo: str = Query(default="EXATO"),
     ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
     db: Session = Depends(get_db),
 ):
@@ -1622,12 +1623,23 @@ def compat_listar_titulos_duplicados(
             q = q.filter(Titulo.dt_vencimento == dt_f)
 
     rows = q.order_by(Titulo.dt_vencimento.asc(), Titulo.criado_em.asc(), Titulo.id.asc()).all()
+
+    def _norm_fav(nome: str, doc: str) -> str:
+        n = re.sub(r"[^A-Z0-9]+", " ", (nome or "").upper()).strip()
+        if n:
+            return " ".join(n.split()[:3])
+        return limpar_documento(doc or "")
+
+    def _norm_doc(num: str) -> str:
+        s = re.sub(r"\(\s*1\s*/\s*1\s*\)", "", (num or "").upper())
+        return re.sub(r"[^A-Z0-9]+", "", s)
+
+    modo_flex = (modo or "EXATO").strip().upper() == "FLEXIVEL"
     grupos_map: dict[tuple, list[Titulo]] = {}
     for t in rows:
-        doc_fav = limpar_documento(t.favorecido_doc or "")
-        fav_key = doc_fav or re.sub(r"\s+", " ", (t.favorecido_nome or "").upper()).strip()
-        num_key = re.sub(r"\s+", " ", (t.numero_documento or "").upper()).strip()
-        if not fav_key or not num_key:
+        fav_key = _norm_fav(t.favorecido_nome or "", t.favorecido_doc or "")
+        num_key = "*" if modo_flex else _norm_doc(t.numero_documento or "")
+        if not fav_key or (not modo_flex and not num_key):
             continue
         chave = (fav_key, num_key, t.dt_vencimento.isoformat() if t.dt_vencimento else "", round(float(t.valor_liquido or 0), 2))
         grupos_map.setdefault(chave, []).append(t)
@@ -1643,10 +1655,11 @@ def compat_listar_titulos_duplicados(
         for ex in extras:
             ids_remover.append(f"NOTA_{ex.id}")
             total_remover += val_num
+        docs_list = [str(x.numero_documento or "-") for x in lista]
         grupos_out.append({
             "fornecedor": manter.favorecido_nome,
             "cnpj": manter.favorecido_doc or "",
-            "numero_doc": manter.numero_documento,
+            "numero_doc": " | ".join(dict.fromkeys(docs_list)),
             "dt_vencimento": dt_iso,
             "valor": val_num,
             "qtd_total": len(lista),
