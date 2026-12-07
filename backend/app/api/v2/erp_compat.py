@@ -2239,17 +2239,16 @@ def compat_conciliar_grupo(
     fitid = (req.extrato_fitid or "").strip()[:120]
     tx_db = None
     if fitid:
-        conta = _obter_ou_criar_conta_ofx(db, ctx.tenant_id)
         tx_db = (
             db.query(ExtratoTransacao)
             .filter(
                 ExtratoTransacao.tenant_id == ctx.tenant_id,
-                ExtratoTransacao.conta_bancaria_id == conta.id,
                 ExtratoTransacao.fitid == fitid,
             )
             .first()
         )
         if not tx_db:
+            conta = _obter_ou_criar_conta_ofx(db, ctx.tenant_id)
             extrato = ExtratoBancario(
                 tenant_id=ctx.tenant_id,
                 conta_bancaria_id=conta.id,

@@ -16265,7 +16265,7 @@
     let soma = 0;
     checks.forEach(cb => { soma += Number(cb.dataset.valor || 0); });
 
-    const ext = extratoBancario.find(e => e.id === modalVincExtId);
+    const ext = (extratoBancario || []).find(e => String(e.id) === String(modalVincExtId));
     const valExt = ext ? Number(ext.valor) : 0;
     const dif = valExt - soma;
 
@@ -16307,8 +16307,11 @@
     const checks = document.querySelectorAll('.modal-vinc-check:checked');
     if (checks.length === 0) return;
 
-    const ext = extratoBancario.find(e => e.id === modalVincExtId);
-    if (!ext) return;
+    const ext = (extratoBancario || []).find(e => String(e.id) === String(modalVincExtId));
+    if (!ext) {
+      alert('Item do extrato não encontrado. Feche e abra a janela novamente.');
+      return;
+    }
 
     const tituloIds = [];
     const titulosRef = [];
@@ -16319,39 +16322,26 @@
       const val = Number(cb.dataset.valor || 0);
       tituloIds.push(id);
       soma += val;
-      const tit = titulos.find(t => String(t.id) === String(id));
+      const tit = titulos.find(t => String(t.id) === String(id) || String(t.db_id || '') === String(id));
       if (tit) titulosRef.push(tit);
     });
 
     const dif = Number(ext.valor) - soma;
-    const tipoDif = document.getElementById('modal-vinc-tipo-dif').value;
+    const selDifEl = document.getElementById('modal-vinc-tipo-dif');
+    const tipoDif = selDifEl ? selDifEl.value : 'JUROS';
     const grupoId = 'GRP_' + Date.now() + '_' + (ext.fitid || '');
 
-    // Efetivar baixa em todos os títulos
-    titulosRef.forEach(t => {
-      efetivarBaixaTitulo(t, ext);
-      t.grupo_conciliacao = grupoId;
-      t.valor_pago = ext.valor;
-      if (dif > 0.05) {
-        t.juros_multa = Math.round(dif * 100) / 100;
-      } else if (dif < -0.05) {
-        t.desconto = Math.round(Math.abs(dif) * 100) / 100;
-      }
-    });
+    const btnConfirmar = document.getElementById('modal-vinc-btn-confirmar');
+    if (btnConfirmar) {
+      btnConfirmar.disabled = true;
+      btnConfirmar.textContent = '⏳ Vinculando...';
+    }
 
-    ext.grupo_ids = tituloIds;
-    if (dif > 0.05) ext.juros_valor = Math.round(dif * 100) / 100;
-    if (dif < -0.05) ext.desconto_valor = Math.round(Math.abs(dif) * 100) / 100;
-    ext.tipo_diferenca = Math.abs(dif) > 0.05 ? tipoDif : null;
-
-    salvarExtratoConciliacao();
-
-    // Persistir no backend se online
-    if (typeof isBackendOnline !== 'undefined' && isBackendOnline) {
-      try {
-        const dbIds = titulosRef.map(t => t.db_id).filter(Boolean);
+    try {
+      if (typeof isBackendOnline !== 'undefined' && isBackendOnline) {
+        const dbIds = titulosRef.map(t => t.db_id || t.id).filter(Boolean);
         if (dbIds.length > 0) {
-          await apiFetch(`${API_BASE}/conciliar-grupo`, {
+          const resp = await apiFetch(`${API_BASE}/conciliar-grupo`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -16363,16 +16353,55 @@
               tipo_diferenca: Math.abs(dif) > 0.05 ? tipoDif : null
             })
           });
+          if (!resp || !resp.ok) {
+            const errData = resp ? await resp.json().catch(() => ({})) : {};
+            alert(errData.detail || 'Erro ao vincular títulos no servidor. Tente novamente.');
+            return;
+          }
           console.log('[OK] Grupo de conciliação persistido no backend:', grupoId);
         }
-      } catch (e) {
-        console.warn('Erro ao persistir grupo no backend:', e);
+      }
+
+      ext.conciliado = true;
+      ext.titulo_id = titulosRef[0] ? titulosRef[0].id : null;
+      ext.titulo_numero_id = titulosRef[0] ? (titulosRef[0].numero_id || titulosRef[0].numero_doc) : null;
+      titulosRef.forEach(t => {
+        t.situacao = 'BAIXADO';
+        t.status = 'CONCILIADO';
+        t.conciliada = true;
+        t.conciliado = true;
+        t.conciliado_com_extrato = ext.id;
+        t.data_baixa = ext.data;
+        t.banco_baixa = 'Banco Itaú (341)';
+        t.grupo_conciliacao = grupoId;
+        t.valor_pago = ext.valor;
+        if (dif > 0.05) {
+          t.juros_multa = Math.round(dif * 100) / 100;
+        } else if (dif < -0.05) {
+          t.desconto = Math.round(Math.abs(dif) * 100) / 100;
+        }
+      });
+
+      ext.grupo_ids = tituloIds;
+      if (dif > 0.05) ext.juros_valor = Math.round(dif * 100) / 100;
+      if (dif < -0.05) ext.desconto_valor = Math.round(Math.abs(dif) * 100) / 100;
+      ext.tipo_diferenca = Math.abs(dif) > 0.05 ? tipoDif : null;
+
+      try { salvarExtratoConciliacao(); } catch (e) { console.warn('Aviso localStorage:', e); }
+
+      fecharModalVincular();
+      renderizarGridTitulos();
+      renderizarTelasConciliacao();
+    } catch (e) {
+      console.error('Erro ao persistir grupo no backend:', e);
+      alert('Falha de conexão ao confirmar vinculação.');
+      return;
+    } finally {
+      if (btnConfirmar) {
+        btnConfirmar.disabled = false;
+        btnConfirmar.innerHTML = '<svg class="bimer-svg" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg> Confirmar Vinculação';
       }
     }
-
-    fecharModalVincular();
-    renderizarGridTitulos();
-    renderizarTelasConciliacao();
     atualizarAgendaFinanceira();
     atualizarBarraRodape();
     atualizarTotaisGerais();
