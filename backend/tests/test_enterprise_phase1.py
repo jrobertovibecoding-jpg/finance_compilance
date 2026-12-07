@@ -703,3 +703,49 @@ def test_exportar_titulos_linx_microvix_xlsx(client):
     assert sorted(vals2) == [300.00, 700.00]
     cats2 = {ws2.cell(row=r, column=18).value for r in (2, 3)}
     assert cats2 == {"21101 - Aluguel", "21102 - Condominio"}
+
+
+def test_alterar_titulos_em_lote(client):
+    reg = _criar_tenant(client, "Empresa Lote Edit", "11.222.333/0001-81", "lote_edit@empresa.com.br")
+    hdr = {"Authorization": f"Bearer {reg['access_token']}"}
+
+    ids = []
+    for i in (1, 2):
+        r = client.post(
+            "/api/v2/titulos",
+            headers=hdr,
+            json={
+                "empresa_id": reg["empresa_padrao_id"],
+                "numero_documento": f"LT-{i}",
+                "favorecido_nome": f"FORNECEDOR {i}",
+                "favorecido_doc": "11222333000181",
+                "dt_emissao": "2026-12-01",
+                "dt_vencimento": "2026-12-05",
+                "valor_bruto": str(100.0 * i),
+                "forma_pgto": "BOLETO",
+            },
+        )
+        assert r.status_code == 201, r.text
+        ids.append(r.json()["id"])
+
+    r_alt = client.post(
+        "/api/v2/erp/titulos/alterar-lote",
+        headers=hdr,
+        json={
+            "ids": ids,
+            "dt_vencimento": "2026-12-10",
+            "forma_pgto": "PIX",
+            "solicitante": "Roberto",
+            "observacao_anexar": "Prorrogado em lote",
+        },
+    )
+    assert r_alt.status_code == 200, r_alt.text
+    assert r_alt.json()["alterados"] == 2
+
+    lst = client.get("/api/v2/erp/titulos", headers=hdr).json()["titulos"]
+    for t in lst:
+        if t["numero_doc"] in ("LT-1", "LT-2"):
+            assert t["vencimento"] == "2026-12-10"
+            assert t["forma_pgto"] == "PIX"
+            assert t["solicitante"] == "Roberto"
+            assert "Prorrogado em lote" in (t.get("historico") or "")

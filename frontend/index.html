@@ -1525,6 +1525,9 @@
             <button type="button" class="tool-btn primary" onclick="baixarTitulosSelecionados()" style="background: #16a34a; border-color: #15803d; color: #ffffff; font-weight: 700; padding: 4px 12px; font-size: 11px;">
               ✓ Baixar Selecionados
             </button>
+            <button type="button" id="btn-alterar-lote-selecionados" class="tool-btn" onclick="abrirModalAlterarLote()" style="background: #0284c7; border-color: #0369a1; color: #ffffff; font-weight: 700; padding: 4px 12px; font-size: 11px;">
+              ✏️ Alterar em Lote
+            </button>
             <button type="button" class="tool-btn" onclick="abrirModalExportarMicrovix('SELECIONADOS')" style="background: #6d28d9; border-color: #5b21b6; color: #ffffff; font-weight: 700; padding: 4px 12px; font-size: 11px;">
               📥 Exportar Microvix (.xlsx)
             </button>
@@ -8317,6 +8320,75 @@
         btn.disabled = false;
         btn.innerHTML = txtOriginal;
       }
+    }
+  }
+
+  function abrirModalAlterarLote() {
+    const selecionados = (titulos || []).filter(t => window._titulosSelecionadosIds.has(String(t.id)));
+    if (selecionados.length === 0) {
+      alert('Selecione ao menos 1 título na grade para alterar em lote.');
+      return;
+    }
+    const total = selecionados.reduce((acc, t) => acc + (Number(t.valor) || 0), 0);
+    const resEl = document.getElementById('alt-lote-resumo');
+    if (resEl) {
+      resEl.textContent = `${selecionados.length} título(s) selecionado(s) • Total: ${formatarMoeda(total)}`;
+    }
+    ['alt-lote-vencimento', 'alt-lote-emissao', 'alt-lote-forma', 'alt-lote-ccusto', 'alt-lote-solicitante', 'alt-lote-obs'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    });
+    const modal = document.getElementById('modal-alterar-lote-titulos');
+    if (modal) modal.style.display = 'flex';
+  }
+
+  function fecharModalAlterarLote() {
+    const modal = document.getElementById('modal-alterar-lote-titulos');
+    if (modal) modal.style.display = 'none';
+  }
+
+  async function confirmarAlterarLoteTitulos() {
+    const selecionados = (titulos || []).filter(t => window._titulosSelecionadosIds.has(String(t.id)));
+    if (selecionados.length === 0) return;
+
+    const payload = {
+      ids: selecionados.map(t => String(t.id)),
+      dt_vencimento: (document.getElementById('alt-lote-vencimento')?.value || '').trim() || null,
+      dt_emissao: (document.getElementById('alt-lote-emissao')?.value || '').trim() || null,
+      forma_pgto: (document.getElementById('alt-lote-forma')?.value || '').trim() || null,
+      centro_custo: (document.getElementById('alt-lote-ccusto')?.value || '').trim() || null,
+      solicitante: (document.getElementById('alt-lote-solicitante')?.value || '').trim() || null,
+      observacao_anexar: (document.getElementById('alt-lote-obs')?.value || '').trim() || null,
+    };
+
+    if (!payload.dt_vencimento && !payload.dt_emissao && !payload.forma_pgto && !payload.centro_custo && !payload.solicitante && !payload.observacao_anexar) {
+      alert('Preencha ao menos um campo para aplicar aos títulos selecionados.');
+      return;
+    }
+
+    const btn = document.getElementById('btn-confirmar-alterar-lote');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ Salvando...'; }
+    try {
+      const resp = await apiFetch(`${API_BASE}/titulos/alterar-lote`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        alert(data.detail || 'Erro ao alterar títulos em lote.');
+        return;
+      }
+      fecharModalAlterarLote();
+      window._titulosSelecionadosIds.clear();
+      if (typeof carregarDadosIniciais === 'function') await carregarDadosIniciais();
+      atualizarBarraLoteSelecionados();
+      mostrarToastSucesso(`${data.alterados || selecionados.length} título(s) alterado(s) com sucesso!`);
+    } catch (e) {
+      console.error('Erro alterar lote:', e);
+      alert('Falha de comunicação ao alterar títulos em lote.');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '💾 Aplicar Alterações'; }
     }
   }
 
@@ -24140,6 +24212,63 @@
         <div style="margin-top:12px;display:flex;justify-content:flex-end;">
           <button type="button" class="tool-btn" onclick="salvarConfigMarketing()" style="background:#be185d;color:#fff;border-color:#9d174d;font-weight:700;padding:7px 16px;">💾 Salvar Configuração</button>
         </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL ALTERAR TÍTULOS EM LOTE -->
+<div id="modal-alterar-lote-titulos" style="display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, 0.58); z-index: 9999; align-items: center; justify-content: center; padding: 16px;">
+  <div style="background: #ffffff; width: 100%; max-width: 560px; border-radius: 8px; box-shadow: 0 20px 50px rgba(0,0,0,0.3); overflow: hidden;">
+    <div style="background: #0284c7; color: #ffffff; padding: 11px 16px; display: flex; justify-content: space-between; align-items: center;">
+      <div>
+        <div style="font-size: 14px; font-weight: 800;">✏️ Alterar Títulos em Lote</div>
+        <div id="alt-lote-resumo" style="font-size: 11px; opacity: 0.92;">0 título(s) selecionado(s)</div>
+      </div>
+      <button type="button" onclick="fecharModalAlterarLote()" style="background: rgba(255,255,255,0.2); border: none; color: #fff; font-size: 15px; width: 26px; height: 26px; border-radius: 50%; cursor: pointer;">✕</button>
+    </div>
+    <div style="padding: 14px 16px;">
+      <div style="font-size: 11px; color: #475569; margin-bottom: 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; padding: 7px 9px;">
+        Preencha <b>somente os campos que deseja alterar</b>. Os campos em branco permanecem como estão em cada título.
+      </div>
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+        <div>
+          <label style="display: block; font-size: 11px; font-weight: 700; margin-bottom: 3px;">Novo Vencimento</label>
+          <input type="date" id="alt-lote-vencimento" style="width: 100%; padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 12px;">
+        </div>
+        <div>
+          <label style="display: block; font-size: 11px; font-weight: 700; margin-bottom: 3px;">Nova Data de Emissão</label>
+          <input type="date" id="alt-lote-emissao" style="width: 100%; padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 12px;">
+        </div>
+        <div>
+          <label style="display: block; font-size: 11px; font-weight: 700; margin-bottom: 3px;">Nova Forma de Pagamento</label>
+          <select id="alt-lote-forma" style="width: 100%; padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 12px;">
+            <option value="">-- Não alterar --</option>
+            <option value="PIX">PIX</option>
+            <option value="BOLETO">Boleto</option>
+            <option value="FOLHA_CC">Folha (C/C)</option>
+            <option value="TED">TED / Transferência</option>
+            <option value="DEBITO_AUTOMATICO">Débito Automático</option>
+            <option value="DINHEIRO">Dinheiro</option>
+            <option value="CARTAO">Cartão</option>
+          </select>
+        </div>
+        <div>
+          <label style="display: block; font-size: 11px; font-weight: 700; margin-bottom: 3px;">Novo Solicitante</label>
+          <input type="text" id="alt-lote-solicitante" placeholder="Deixe vazio para não alterar" style="width: 100%; padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 12px;">
+        </div>
+      </div>
+      <div style="margin-top: 10px;">
+        <label style="display: block; font-size: 11px; font-weight: 700; margin-bottom: 3px;">Nova Categoria / Centro de Custo</label>
+        <input type="text" id="alt-lote-ccusto" placeholder="Ex: 21401 - Salários | Barra (vazio = não alterar)" style="width: 100%; padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 12px;">
+      </div>
+      <div style="margin-top: 10px;">
+        <label style="display: block; font-size: 11px; font-weight: 700; margin-bottom: 3px;">Acrescentar Observação</label>
+        <input type="text" id="alt-lote-obs" placeholder="Texto adicionado ao histórico/observação (opcional)" style="width: 100%; padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 12px;">
+      </div>
+      <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px;">
+        <button type="button" class="tool-btn" onclick="fecharModalAlterarLote()" style="padding: 6px 12px;">Cancelar</button>
+        <button type="button" id="btn-confirmar-alterar-lote" class="tool-btn primary" onclick="confirmarAlterarLoteTitulos()" style="background: #0284c7; border-color: #0369a1; color: #fff; font-weight: 700; padding: 6px 14px;">💾 Aplicar Alterações</button>
       </div>
     </div>
   </div>

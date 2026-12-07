@@ -1491,6 +1491,119 @@ def compat_excluir_titulos_lote(
     }
 
 
+@router.post("/titulos/alterar-lote")
+def compat_alterar_titulos_lote(
+    payload: dict[str, Any],
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    raw_ids = payload.get("ids") or payload.get("id_refs") or []
+    if not isinstance(raw_ids, list):
+        raise HTTPException(status_code=400, detail="Lista de IDs inválida.")
+
+    ids_unicos: list[str] = []
+    vistos: set[str] = set()
+    for item in raw_ids:
+        val = str(item or "").strip()
+        if val and val not in vistos:
+            vistos.add(val)
+            ids_unicos.append(val)
+
+    if not ids_unicos:
+        raise HTTPException(status_code=400, detail="Selecione ao menos 1 título para alterar em lote.")
+    if len(ids_unicos) > 500:
+        raise HTTPException(status_code=400, detail="Limite máximo de 500 títulos por alteração em lote.")
+
+    dt_venc_raw = str(payload.get("dt_vencimento") or "").strip()
+    dt_emis_raw = str(payload.get("dt_emissao") or "").strip()
+    forma_pgto = str(payload.get("forma_pgto") or "").strip().upper()[:30]
+    ccusto_raw = str(payload.get("centro_custo") or "").strip()
+    solicitante = str(payload.get("solicitante") or "").strip()[:120]
+    obs_anexar = str(payload.get("observacao_anexar") or "").strip()
+
+    dt_venc = _parse_date(dt_venc_raw) if dt_venc_raw else None
+    dt_emis = _parse_date(dt_emis_raw) if dt_emis_raw else None
+
+    if not any([dt_venc, dt_emis, forma_pgto, ccusto_raw, solicitante, obs_anexar]):
+        raise HTTPException(status_code=400, detail="Informe ao menos um campo para alterar em lote.")
+
+    alterados = 0
+    nao_encontrados = 0
+    amostra_docs: list[str] = []
+
+    for id_ref in ids_unicos:
+        tipo_ref, obj_id = _strip_ref_id(id_ref)
+        if tipo_ref == "IMPOSTO":
+            imp = (
+                db.query(TituloImposto)
+                .filter(TituloImposto.id == obj_id, TituloImposto.tenant_id == ctx.tenant_id)
+                .first()
+            )
+            if not imp:
+                nao_encontrados += 1
+                continue
+            if dt_venc:
+                imp.dt_vencimento = dt_venc
+            alterados += 1
+            if len(amostra_docs) < 20:
+                amostra_docs.append(f"IMP:{imp.tipo_imposto or imp.numero_documento or imp.id}")
+        else:
+            titulo = (
+                db.query(Titulo)
+                .filter(Titulo.id == obj_id, Titulo.tenant_id == ctx.tenant_id)
+                .first()
+            )
+            if not titulo:
+                nao_encontrados += 1
+                continue
+            if dt_venc:
+                titulo.dt_vencimento = dt_venc
+            if dt_emis:
+                titulo.dt_emissao = dt_emis
+            if forma_pgto:
+                titulo.forma_pgto = forma_pgto
+            if solicitante:
+                titulo.solicitante = solicitante
+            if ccusto_raw:
+                cc_obj, pc_obj = _resolver_plano_e_ccusto(db, ctx.tenant_id, titulo.empresa_id, ccusto_raw)
+                if cc_obj:
+                    titulo.centro_custo_id = cc_obj.id
+                if pc_obj:
+                    titulo.plano_conta_id = pc_obj.id
+            if obs_anexar:
+                titulo.observacao = f"{titulo.observacao} | {obs_anexar}".strip(" |") if titulo.observacao else obs_anexar
+            alterados += 1
+            if len(amostra_docs) < 20:
+                amostra_docs.append(str(titulo.numero_documento or titulo.id))
+
+    if alterados > 0:
+        registrar_audit_v2(
+            db,
+            ctx.tenant_id,
+            ctx.usuario,
+            "ALTERAR_TITULOS_LOTE_ERP",
+            "titulos",
+            f"lote:{alterados}",
+            dados_depois={
+                "alterados": alterados,
+                "dt_vencimento": dt_venc.isoformat() if dt_venc else None,
+                "dt_emissao": dt_emis.isoformat() if dt_emis else None,
+                "forma_pgto": forma_pgto or None,
+                "centro_custo": ccusto_raw or None,
+                "solicitante": solicitante or None,
+                "amostra_docs": amostra_docs,
+            },
+            ip=extrair_ip(request),
+        )
+    db.commit()
+    return {
+        "success": True,
+        "alterados": alterados,
+        "nao_encontrados": nao_encontrados,
+    }
+
+
 MICROVIX_FATURAS_HEADERS = [
     "Empresa",
     "Fornecedor",
