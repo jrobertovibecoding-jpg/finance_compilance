@@ -1475,6 +1475,9 @@
             <button class="tool-btn" onclick="abrirModalExportarMicrovix('FILTRADOS')" style="background: #6d28d9; color: white; font-weight: 700; border-color: #5b21b6; padding: 5px 12px;" title="Gerar planilha Excel pronta para Importação de Faturas (Novo) no Linx Microvix">
               📥 Exportar Microvix (.xlsx)
             </button>
+            <button type="button" class="tool-btn" onclick="abrirModalDuplicadosTitulos()" style="background: #b91c1c; color: white; font-weight: 700; border-color: #991b1b; padding: 5px 12px;" title="Detectar e limpar lançamentos duplicados em aberto com segurança (mantém 1 cópia)">
+              🧹 Duplicados
+            </button>
           </div>
         </div>
 
@@ -8389,6 +8392,93 @@
       alert('Falha de comunicação ao alterar títulos em lote.');
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = '💾 Aplicar Alterações'; }
+    }
+  }
+
+  let _duplicadosIdsRemover = [];
+
+  async function abrirModalDuplicadosTitulos() {
+    const modal = document.getElementById('modal-duplicados-titulos');
+    if (modal) modal.style.display = 'flex';
+    const dtIni = document.getElementById('filtro-dt-inicio')?.value || '';
+    const dtFim = document.getElementById('filtro-dt-fim')?.value || '';
+    const elDt = document.getElementById('dup-filtro-data');
+    if (elDt && dtIni && dtIni === dtFim) elDt.value = dtIni;
+    await carregarDuplicadosTitulos();
+  }
+
+  function fecharModalDuplicadosTitulos() {
+    const modal = document.getElementById('modal-duplicados-titulos');
+    if (modal) modal.style.display = 'none';
+  }
+
+  async function carregarDuplicadosTitulos() {
+    const listaEl = document.getElementById('dup-lista-grupos');
+    const resumoEl = document.getElementById('dup-resumo-topo');
+    const btnRem = document.getElementById('btn-remover-duplicados');
+    const dt = (document.getElementById('dup-filtro-data')?.value || '').trim();
+    if (listaEl) listaEl.innerHTML = '<div style="padding:18px;text-align:center;color:#64748b;">Buscando duplicidades...</div>';
+    try {
+      const qs = dt ? `?dt_vencimento=${encodeURIComponent(dt)}` : '';
+      const resp = await apiFetch(`${API_BASE}/titulos/duplicados${qs}`);
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.detail || 'Erro ao buscar duplicados.');
+
+      const grupos = Array.isArray(data.grupos) ? data.grupos : [];
+      _duplicadosIdsRemover = Array.isArray(data.ids_remover) ? data.ids_remover : [];
+      if (resumoEl) {
+        resumoEl.textContent = grupos.length > 0
+          ? `${data.qtd_grupos} grupo(s) duplicado(s) • ${data.qtd_remover} cópia(s) extra(s) somando ${formatarMoeda(data.total_remover)}`
+          : 'Nenhum lançamento duplicado em aberto encontrado.';
+      }
+      if (btnRem) {
+        btnRem.style.display = _duplicadosIdsRemover.length > 0 ? 'inline-flex' : 'none';
+        btnRem.textContent = `🗑 Remover ${_duplicadosIdsRemover.length} Duplicado(s) (Mantém 1 de cada)`;
+      }
+      if (!listaEl) return;
+      if (grupos.length === 0) {
+        listaEl.innerHTML = '<div style="padding:24px;text-align:center;color:#15803d;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:6px;font-weight:700;">✅ Tudo limpo! Nenhuma duplicidade encontrada.</div>';
+        return;
+      }
+      const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      listaEl.innerHTML = grupos.map(g => `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 10px;border:1px solid #fecaca;background:#fef2f2;border-radius:5px;margin-bottom:6px;font-size:11.5px;">
+          <div>
+            <div style="font-weight:700;color:#0f172a;">${esc(g.fornecedor)} <span style="font-weight:500;color:#64748b;">(${esc(g.cnpj || '-')})</span></div>
+            <div style="font-size:11px;color:#475569;">Doc: <b>${esc(g.numero_doc)}</b> • Venc: <b>${esc(g.dt_vencimento)}</b></div>
+          </div>
+          <div style="text-align:right;white-space:nowrap;">
+            <div style="font-weight:800;color:#991b1b;">${formatarMoeda(g.valor)}</div>
+            <div style="font-size:10.5px;color:#b91c1c;font-weight:700;">${g.qtd_total}x (mantém 1, remove ${g.qtd_remover})</div>
+          </div>
+        </div>
+      `).join('');
+    } catch (e) {
+      if (listaEl) listaEl.innerHTML = `<div style="padding:14px;color:#dc2626;">❌ ${e.message}</div>`;
+    }
+  }
+
+  async function confirmarRemoverDuplicadosTitulos() {
+    if (!_duplicadosIdsRemover || _duplicadosIdsRemover.length === 0) return;
+    if (!confirm(`Deseja remover ${_duplicadosIdsRemover.length} lançamento(s) duplicado(s)?\n\nO sistema manterá exatamente 1 cópia original de cada.`)) return;
+    const btn = document.getElementById('btn-remover-duplicados');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ Removendo...'; }
+    try {
+      const resp = await apiFetch(`${API_BASE}/titulos/excluir-lote`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: _duplicadosIdsRemover }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        alert(data.detail || 'Erro ao remover duplicados.');
+        return;
+      }
+      fecharModalDuplicadosTitulos();
+      if (typeof carregarDadosIniciais === 'function') await carregarDadosIniciais();
+      mostrarToastSucesso(`${data.excluidos || _duplicadosIdsRemover.length} duplicado(s) removido(s) com segurança!`);
+    } finally {
+      if (btn) { btn.disabled = false; }
     }
   }
 
@@ -24271,6 +24361,27 @@
         <button type="button" id="btn-confirmar-alterar-lote" class="tool-btn primary" onclick="confirmarAlterarLoteTitulos()" style="background: #0284c7; border-color: #0369a1; color: #fff; font-weight: 700; padding: 6px 14px;">💾 Aplicar Alterações</button>
       </div>
     </div>
+  </div>
+</div>
+
+<!-- MODAL DETECTAR E REMOVER DUPLICADOS -->
+<div id="modal-duplicados-titulos" style="display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, 0.58); z-index: 9999; align-items: center; justify-content: center; padding: 16px;">
+  <div style="background: #ffffff; width: 100%; max-width: 760px; max-height: 88vh; border-radius: 8px; box-shadow: 0 20px 50px rgba(0,0,0,0.3); display: flex; flex-direction: column; overflow: hidden;">
+    <div style="background: #b91c1c; color: #ffffff; padding: 11px 16px; display: flex; justify-content: space-between; align-items: center;">
+      <div>
+        <div style="font-size: 14px; font-weight: 800;">🧹 Limpar Lançamentos Duplicados (Seguro)</div>
+        <div id="dup-resumo-topo" style="font-size: 11px; opacity: 0.92;">Agrupa por mesmo Fornecedor/CNPJ + Nº Documento + Vencimento + Valor</div>
+      </div>
+      <button type="button" onclick="fecharModalDuplicadosTitulos()" style="background: rgba(255,255,255,0.2); border: none; color: #fff; font-size: 15px; width: 26px; height: 26px; border-radius: 50%; cursor: pointer;">✕</button>
+    </div>
+    <div style="padding: 10px 16px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+      <label style="font-size: 11px; font-weight: 700; color: #334155;">Filtrar Vencimento (opcional):</label>
+      <input type="date" id="dup-filtro-data" style="padding: 4px 7px; font-size: 11.5px; border: 1px solid #cbd5e1; border-radius: 4px;">
+      <button type="button" class="tool-btn" onclick="carregarDuplicadosTitulos()" style="font-size: 11px; padding: 4px 10px;">🔍 Buscar</button>
+      <button type="button" class="tool-btn" onclick="document.getElementById('dup-filtro-data').value=''; carregarDuplicadosTitulos();" style="font-size: 11px; padding: 4px 10px;">Todos em Aberto</button>
+      <button type="button" id="btn-remover-duplicados" class="tool-btn" onclick="confirmarRemoverDuplicadosTitulos()" style="display: none; margin-left: auto; background: #dc2626; color: #fff; border-color: #b91c1c; font-weight: 700; font-size: 11px; padding: 5px 12px;"></button>
+    </div>
+    <div id="dup-lista-grupos" style="padding: 12px 16px; overflow-y: auto; flex: 1;"></div>
   </div>
 </div>
 

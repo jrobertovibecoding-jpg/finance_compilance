@@ -1604,6 +1604,66 @@ def compat_alterar_titulos_lote(
     }
 
 
+@router.get("/titulos/duplicados")
+def compat_listar_titulos_duplicados(
+    dt_vencimento: Optional[str] = Query(None),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    q = db.query(Titulo).filter(
+        Titulo.tenant_id == ctx.tenant_id,
+        Titulo.tipo_movimento == "PAGAR",
+        Titulo.conciliado.is_(False),
+        ~Titulo.status.in_(["PAGO", "CONCILIADO", "CANCELADO"]),
+    )
+    if dt_vencimento:
+        dt_f = _parse_date(dt_vencimento)
+        if dt_f:
+            q = q.filter(Titulo.dt_vencimento == dt_f)
+
+    rows = q.order_by(Titulo.dt_vencimento.asc(), Titulo.criado_em.asc(), Titulo.id.asc()).all()
+    grupos_map: dict[tuple, list[Titulo]] = {}
+    for t in rows:
+        doc_fav = limpar_documento(t.favorecido_doc or "")
+        fav_key = doc_fav or re.sub(r"\s+", " ", (t.favorecido_nome or "").upper()).strip()
+        num_key = re.sub(r"\s+", " ", (t.numero_documento or "").upper()).strip()
+        if not fav_key or not num_key:
+            continue
+        chave = (fav_key, num_key, t.dt_vencimento.isoformat() if t.dt_vencimento else "", round(float(t.valor_liquido or 0), 2))
+        grupos_map.setdefault(chave, []).append(t)
+
+    grupos_out = []
+    ids_remover: list[str] = []
+    total_remover = 0.0
+    for (_, _, dt_iso, val_num), lista in grupos_map.items():
+        if len(lista) < 2:
+            continue
+        manter = lista[0]
+        extras = lista[1:]
+        for ex in extras:
+            ids_remover.append(f"NOTA_{ex.id}")
+            total_remover += val_num
+        grupos_out.append({
+            "fornecedor": manter.favorecido_nome,
+            "cnpj": manter.favorecido_doc or "",
+            "numero_doc": manter.numero_documento,
+            "dt_vencimento": dt_iso,
+            "valor": val_num,
+            "qtd_total": len(lista),
+            "qtd_remover": len(extras),
+            "manter_id": f"NOTA_{manter.id}",
+            "remover_ids": [f"NOTA_{x.id}" for x in extras],
+        })
+
+    return {
+        "grupos": grupos_out,
+        "qtd_grupos": len(grupos_out),
+        "qtd_remover": len(ids_remover),
+        "total_remover": round(total_remover, 2),
+        "ids_remover": ids_remover,
+    }
+
+
 MICROVIX_FATURAS_HEADERS = [
     "Empresa",
     "Fornecedor",

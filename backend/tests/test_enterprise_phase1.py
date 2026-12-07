@@ -756,3 +756,43 @@ def test_alterar_titulos_em_lote(client):
 
     r_ext_del = client.delete("/api/v2/erp/extrato-transacoes", headers=hdr)
     assert r_ext_del.status_code == 200, r_ext_del.text
+
+
+def test_detectar_e_limpar_titulos_duplicados(client):
+    reg = _criar_tenant(client, "Empresa Dup Clean", "11.222.333/0001-81", "dup_clean@empresa.com.br")
+    hdr = {"Authorization": f"Bearer {reg['access_token']}"}
+
+    for _ in range(2):
+        r = client.post(
+            "/api/v2/titulos",
+            headers=hdr,
+            json={
+                "empresa_id": reg["empresa_padrao_id"],
+                "numero_documento": "NF-DUP-10",
+                "favorecido_nome": "FORNECEDOR DUPLICADO",
+                "favorecido_doc": "11222333000181",
+                "dt_emissao": "2026-12-01",
+                "dt_vencimento": "2026-12-10",
+                "valor_bruto": "250.00",
+                "forma_pgto": "BOLETO",
+            },
+        )
+        assert r.status_code == 201, r.text
+
+    r_dup = client.get("/api/v2/erp/titulos/duplicados?dt_vencimento=2026-12-10", headers=hdr)
+    assert r_dup.status_code == 200, r_dup.text
+    body = r_dup.json()
+    assert body["qtd_grupos"] == 1
+    assert body["qtd_remover"] == 1
+    assert body["total_remover"] == 250.0
+
+    r_del = client.post(
+        "/api/v2/erp/titulos/excluir-lote",
+        headers=hdr,
+        json={"ids": body["ids_remover"]},
+    )
+    assert r_del.status_code == 200, r_del.text
+    assert r_del.json()["excluidos"] == 1
+
+    r_dup2 = client.get("/api/v2/erp/titulos/duplicados?dt_vencimento=2026-12-10", headers=hdr)
+    assert r_dup2.json()["qtd_grupos"] == 0
