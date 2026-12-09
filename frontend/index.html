@@ -23984,7 +23984,7 @@
 
   async function carregarMarketingInbox() {
     try {
-      const resp = await fetch(`/api/v2/marketing/solicitacoes?status=${encodeURIComponent(_mktStatusFiltro)}`);
+      const resp = await apiFetch(`/api/v2/marketing/solicitacoes?status=${encodeURIComponent(_mktStatusFiltro)}`);
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) {
         alert(data.detail || 'Erro ao carregar caixa de Marketing.');
@@ -24136,7 +24136,7 @@
       palavras_aprovacao: (document.getElementById('mkt-cfg-kw-ok')?.value || '').trim(),
       palavras_reprovacao: (document.getElementById('mkt-cfg-kw-no')?.value || '').trim(),
     };
-    const resp = await fetch('/api/v2/marketing/config', {
+    const resp = await apiFetch('/api/v2/marketing/config', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -24155,7 +24155,7 @@
     const btn = document.getElementById('mkt-btn-sync');
     if (btn) { btn.disabled = true; btn.textContent = '⏳ Sincronizando...'; }
     try {
-      const resp = await fetch('/api/v2/marketing/sincronizar?dias=30', { method: 'POST' });
+      const resp = await apiFetch('/api/v2/marketing/sincronizar?dias=30', { method: 'POST' });
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) {
         alert(data.detail || 'Não foi possível sincronizar o Outlook.');
@@ -24173,7 +24173,7 @@
     if (!files || files.length === 0) return;
     const fd = new FormData();
     for (const f of files) fd.append('files', f);
-    const resp = await fetch('/api/v2/marketing/importar-eml', { method: 'POST', body: fd });
+    const resp = await apiFetch('/api/v2/marketing/importar-eml', { method: 'POST', body: fd });
     const data = await resp.json().catch(() => ({}));
     if (ev.target) ev.target.value = '';
     if (!resp.ok) {
@@ -24184,7 +24184,7 @@
   }
 
   async function baixarAnexoMarketing(anexoId, nome) {
-    const resp = await fetch(`/api/v2/marketing/anexos/${anexoId}/download`);
+    const resp = await apiFetch(`/api/v2/marketing/anexos/${anexoId}/download`);
     if (!resp.ok) { alert('Erro ao baixar anexo.'); return; }
     const blob = await resp.blob();
     const url = URL.createObjectURL(blob);
@@ -24198,7 +24198,7 @@
   }
 
   async function decidirSolicitacaoMarketing(solId, acao) {
-    const resp = await fetch(`/api/v2/marketing/solicitacoes/${solId}/decisao`, {
+    const resp = await apiFetch(`/api/v2/marketing/solicitacoes/${solId}/decisao`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ acao }),
@@ -24226,7 +24226,7 @@
       cod_barras: forma_pgto === 'BOLETO' ? pgtoStr : null,
       pix_chave: forma_pgto !== 'BOLETO' ? pgtoStr : null,
     };
-    const resp = await fetch(`/api/v2/marketing/solicitacoes/${solId}/lancar`, {
+    const resp = await apiFetch(`/api/v2/marketing/solicitacoes/${solId}/lancar`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
