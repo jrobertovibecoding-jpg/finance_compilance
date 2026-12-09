@@ -49,6 +49,8 @@ def test_parse_fatura_soc_exames_e_vinculo_nf():
     assert parsed["vencimento"] == "2026-12-11"
     assert parsed["total_liquido"] == 97.0
     assert parsed["categoria"] == "21414 - Exames Clínicos (Dem/Adm/Per)"
+    assert parsed["forma_pgto"] == "PIX Chave CNPJ"
+    assert parsed["pix_chave"] == "48618124000161"
     assert parsed["competencia"] == "11/2026"
     por_nome = {c["nome"]: c["liquido"] for c in parsed["colaboradores"]}
     assert por_nome["NAIARA LANDIM RAPÔSO"] == 30.0

@@ -142,7 +142,13 @@
                   <label class="gnre-lbl" style="color:#0f766e;">Data Final</label>
                   <input type="date" id="gnre-b2c-dt-fim" class="gnre-inp" value="${hojeISO()}">
                 </div>
+                <div>
+                  <label class="gnre-lbl" style="color:#0f766e;">Somente NFs (opcional)</label>
+                  <input type="text" id="gnre-b2c-nfs-filtro" class="gnre-inp" placeholder="Ex: 53336, 53500" style="width:155px;">
+                </div>
                 <button type="button" id="gnre-btn-b2c-sync" class="gnre-btn" style="background:#0f766e;color:#fff;">🔄 Buscar NF-es Linx B2C</button>
+                <button type="button" id="gnre-btn-b2c-pdf-aberto" class="gnre-btn" style="background:#0369a1;color:#fff;" title="Leia o PDF 'Pesquisa de contas a pagar' (Em Aberto) do Microvix para buscar SOMENTE as NFs em aberto sem risco de trazer notas já pagas">📋 Buscar pelo PDF Em Aberto (Microvix)</button>
+                <input type="file" id="gnre-input-b2c-pdf-aberto" accept=".pdf" style="display:none;">
                 <button type="button" id="gnre-btn-b2c-config-toggle" class="gnre-btn" style="background:#fff;border-color:#0f766e;color:#0f766e;">⚙️ Config. Linx B2C</button>
               </div>
               <div id="gnre-b2c-status-badge" style="font-size:11px;color:#115e59;font-weight:600;">Credenciais B2C: não configuradas</div>
@@ -221,6 +227,10 @@
 
     document.getElementById("gnre-btn-importar").addEventListener("click", importarNfes);
     document.getElementById("gnre-btn-b2c-sync").addEventListener("click", sincronizarMicrovixB2C);
+    document.getElementById("gnre-btn-b2c-pdf-aberto").addEventListener("click", function () {
+      document.getElementById("gnre-input-b2c-pdf-aberto").click();
+    });
+    document.getElementById("gnre-input-b2c-pdf-aberto").addEventListener("change", sincronizarMicrovixPdfAberto);
     document.getElementById("gnre-btn-b2c-config-toggle").addEventListener("click", function () {
       const p = document.getElementById("gnre-b2c-config-painel");
       if (p) p.style.display = p.style.display === "none" ? "flex" : "none";
@@ -646,6 +656,8 @@
     const dtIni = document.getElementById("gnre-b2c-dt-ini").value || diasAtrasISO(3);
     const dtFim = document.getElementById("gnre-b2c-dt-fim").value || hojeISO();
     const dtVenc = document.getElementById("gnre-dt-vencimento").value || hojeISO();
+    const nfsRaw = (document.getElementById("gnre-b2c-nfs-filtro")?.value || "").trim();
+    const nfsPermitidas = nfsRaw ? nfsRaw.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean) : [];
     const btn = document.getElementById("gnre-btn-b2c-sync");
     if (btn) btn.disabled = true;
 
@@ -658,6 +670,8 @@
           data_inicial: dtIni,
           data_fim: dtFim,
           dt_vencimento: dtVenc,
+          nfs_permitidas: nfsPermitidas,
+          ignorar_ja_no_cp: true,
         }),
       });
       const data = await resp.json().catch(() => ({}));
@@ -671,6 +685,41 @@
       setStatusMsg(`Falha B2C Microvix: ${e.message}`, "erro");
     } finally {
       if (btn) btn.disabled = false;
+    }
+  }
+
+  async function sincronizarMicrovixPdfAberto(ev) {
+    const input = ev.target;
+    if (!input.files || !input.files.length) return;
+    const dtVenc = document.getElementById("gnre-dt-vencimento").value || hojeISO();
+    const fd = new FormData();
+    fd.append("arquivo", input.files[0]);
+    if (dtVenc) fd.append("dt_vencimento", dtVenc);
+
+    const btn = document.getElementById("gnre-btn-b2c-pdf-aberto");
+    if (btn) btn.disabled = true;
+    setStatusMsg("Lendo PDF 'Em Aberto' do Microvix e buscando SOMENTE essas NFs na Linx B2C...", "info");
+
+    try {
+      const resp = await reqAuth(`${GNRE_API}/microvix/sincronizar-pdf-aberto`, {
+        method: "POST",
+        body: fd,
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.detail || `Erro HTTP ${resp.status}`);
+
+      (data.importadas || []).forEach((g) => _selecionadas.add(g.id));
+      let msg = data.mensagem || `${(data.importadas || []).length} guia(s) carregada(s) do PDF em aberto.`;
+      if ((data.nao_encontradas_linx || []).length) {
+        msg += ` NFs sem XML retornado na Linx: ${data.nao_encontradas_linx.slice(0, 10).join(", ")}${(data.nao_encontradas_linx.length > 10 ? "..." : "")}`;
+      }
+      setStatusMsg(msg, (data.importadas || []).length || (data.ignoradas || []).length ? "ok" : "info");
+      await Promise.all([carregarGuias(), carregarConfigMicrovixB2C()]);
+    } catch (e) {
+      setStatusMsg(`Falha ao cruzar PDF Em Aberto: ${e.message}`, "erro");
+    } finally {
+      if (btn) btn.disabled = false;
+      input.value = "";
     }
   }
 

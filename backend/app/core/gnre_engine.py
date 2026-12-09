@@ -8,7 +8,7 @@ Motor isolado de emissão de guias interestaduais (DIFAL/FCP):
 """
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 import html
 import io
@@ -1098,3 +1098,91 @@ def consultar_nfe_microvix_b2c(
         })
 
     return resultado
+
+
+def agrupar_datas_em_janelas(
+    datas_iso: list[str],
+    gap_dias: int = 5,
+    max_dias: int = 15,
+) -> list[tuple[str, str]]:
+    """Agrupa datas YYYY-MM-DD em janelas compactas para evitar consultas longas na Linx."""
+    datas_validas: list[date] = []
+    for d_str in datas_iso:
+        try:
+            datas_validas.append(date.fromisoformat(str(d_str or "")[:10]))
+        except ValueError:
+            continue
+    if not datas_validas:
+        return []
+
+    datas_ord = sorted(set(datas_validas))
+    janelas: list[tuple[str, str]] = []
+    ini = datas_ord[0]
+    fim = datas_ord[0]
+
+    for dt in datas_ord[1:]:
+        if (dt - fim) <= timedelta(days=gap_dias) and (dt - ini) <= timedelta(days=max_dias):
+            fim = dt
+        else:
+            janelas.append((ini.isoformat(), fim.isoformat()))
+            ini = dt
+            fim = dt
+    janelas.append((ini.isoformat(), fim.isoformat()))
+    return janelas
+
+
+def extrair_nfs_em_aberto_microvix_pdf(pdf_bytes: bytes) -> dict[str, Any]:
+    """
+    Lê o relatório 'Pesquisa de contas a pagar' do Linx Microvix ERP e extrai
+    somente os números de NF e datas de emissão das faturas em aberto listadas.
+    """
+    if not pdf_bytes:
+        raise ValueError("Arquivo PDF vazio.")
+
+    reader = PdfReader(io.BytesIO(pdf_bytes))
+    texto = "\n".join((p.extract_text() or "") for p in reader.pages)
+
+    pat = re.compile(
+        r"(\d{2}/\d{2}/20\d{2})\s+(\d{4,9})\s*/\s*\d+\s+(\d{3,9})\s*/\s*\d+\s+\d+/\d+\s+(\d{2}/\d{2}/20\d{2})\s+R\$\s*(\d{1,3}(?:\.\d{3})*,\d{2})",
+        re.MULTILINE,
+    )
+
+    itens: list[dict[str, Any]] = []
+    nfs_vistas: set[str] = set()
+    datas_emissao: list[str] = []
+    total_valor = Decimal("0.00")
+
+    for m in pat.finditer(texto):
+        dt_emi_br, fatura, nf_raw, dt_venc_br, val_br = m.groups()
+        nf_norm = str(int(re.sub(r"\D", "", nf_raw)))
+        d, m_, y = dt_emi_br.split("/")
+        dt_emi_iso = f"{y}-{m_}-{d}"
+        dv, mv, yv = dt_venc_br.split("/")
+        dt_venc_iso = f"{yv}-{mv}-{dv}"
+        val_dec = Decimal(val_br.replace(".", "").replace(",", "."))
+
+        if nf_norm in nfs_vistas:
+            continue
+        nfs_vistas.add(nf_norm)
+        datas_emissao.append(dt_emi_iso)
+        total_valor += val_dec
+        itens.append({
+            "numero_nf": nf_norm,
+            "fatura": fatura,
+            "data_emissao": dt_emi_iso,
+            "dt_vencimento": dt_venc_iso,
+            "valor": float(val_dec),
+        })
+
+    if not itens:
+        raise ValueError(
+            "Nenhuma NF/fatura reconhecida no PDF. Envie o relatório 'Pesquisa de contas a pagar' do Microvix."
+        )
+
+    janelas = agrupar_datas_em_janelas(datas_emissao)
+    return {
+        "itens": itens,
+        "nfs": sorted(nfs_vistas, key=lambda x: int(x)),
+        "janelas": janelas,
+        "total_valor": float(total_valor.quantize(Decimal("0.01"))),
+    }

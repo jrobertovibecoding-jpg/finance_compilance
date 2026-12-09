@@ -56,6 +56,8 @@ class SincronizarMicrovixRequest(BaseModel):
     data_inicial: Optional[str] = Field(default=None, max_length=20)
     data_fim: Optional[str] = Field(default=None, max_length=20)
     dt_vencimento: Optional[str] = Field(default=None, max_length=20)
+    nfs_permitidas: list[str] = Field(default_factory=list)
+    ignorar_ja_no_cp: bool = True
 
 
 def _limpar_digitos(valor: Optional[str]) -> str:
@@ -338,6 +340,7 @@ def _importar_xmls_nfe(
     xml_entries: list[tuple[str, str]],
     venc_padrao: str,
     ignorar_sem_difal: bool = False,
+    ignorar_ja_no_cp: bool = False,
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]], list[dict[str, str]], int]:
     importadas: list[dict[str, Any]] = []
     ignoradas: list[dict[str, str]] = []
@@ -356,6 +359,24 @@ def _importar_xmls_nfe(
                 continue
             erros.append({"arquivo": nome_xml, "erro": msg_exc})
             continue
+
+        if ignorar_ja_no_cp and dados.get("chave_nfe"):
+            ja_cp = (
+                db.query(Titulo.id)
+                .filter(
+                    Titulo.tenant_id == tenant_id,
+                    Titulo.observacao.isnot(None),
+                    Titulo.observacao.contains(dados["chave_nfe"]),
+                )
+                .first()
+            )
+            if ja_cp:
+                ignoradas.append({
+                    "arquivo": nome_xml,
+                    "chave_nfe": dados["chave_nfe"],
+                    "motivo": f"NF {dados['numero_nf']} já lançada anteriormente no Contas a Pagar.",
+                })
+                continue
 
         status_ini = "AGUARDANDO_DARE_SP" if dados["uf_favorecida"] == "SP" else "PENDENTE_EMISSAO"
         existente = (
@@ -906,6 +927,15 @@ def salvar_config_microvix_gnre(
     return {"ok": True, "config": _serializar_microvix_cfg(cfg)}
 
 
+def _extrair_num_nf_nota(nota: dict[str, Any]) -> str:
+    doc_raw = str(nota.get("documento") or "").strip()
+    if doc_raw and re.search(r"\d", doc_raw):
+        return _normalizar_num_nf(doc_raw)
+    xml_txt = str(nota.get("xml") or "")
+    m_nnf = re.search(r"<(?:[a-zA-Z0-9_]+:)?nNF>(\d+)</", xml_txt)
+    return _normalizar_num_nf(m_nnf.group(1)) if m_nnf else ""
+
+
 @router.post("/microvix/sincronizar")
 def sincronizar_microvix_b2c_gnre(
     req: SincronizarMicrovixRequest,
@@ -949,9 +979,15 @@ def sincronizar_microvix_b2c_gnre(
         db.commit()
         raise HTTPException(status_code=502, detail=f"Falha ao consultar Linx Microvix B2C: {exc}")
 
+    nfs_set = {_normalizar_num_nf(x) for x in req.nfs_permitidas if _limpar_digitos(x)}
+    if nfs_set:
+        notas_filtradas = [n for n in notas if _extrair_num_nf_nota(n) in nfs_set]
+    else:
+        notas_filtradas = notas
+
     xml_entries = [
         (f"linx_nfe_{n.get('documento') or (n.get('chave_nfe') or '')[:9]}.xml", n["xml"])
-        for n in notas
+        for n in notas_filtradas
     ]
     importadas, ignoradas, erros, sem_difal_ou_internas = _importar_xmls_nfe(
         db=db,
@@ -959,10 +995,11 @@ def sincronizar_microvix_b2c_gnre(
         xml_entries=xml_entries,
         venc_padrao=venc_padrao,
         ignorar_sem_difal=True,
+        ignorar_ja_no_cp=req.ignorar_ja_no_cp,
     )
 
     msg = (
-        f"{len(notas)} NF-e(s) lida(s) na Linx ({dt_ini} a {dt_fim}): "
+        f"{len(notas_filtradas)} NF-e(s) considerada(s) na Linx ({dt_ini} a {dt_fim}): "
         f"{len(importadas)} guia(s) DIFAL carregada(s), "
         f"{sem_difal_ou_internas} interna(s)/sem DIFAL."
     )
@@ -980,6 +1017,7 @@ def sincronizar_microvix_b2c_gnre(
             "data_inicial": dt_ini,
             "data_fim": dt_fim,
             "total_lidas": len(notas),
+            "filtradas_por_nf": len(notas_filtradas),
             "importadas": len(importadas),
             "sem_difal_ou_internas": sem_difal_ou_internas,
         },
@@ -987,11 +1025,133 @@ def sincronizar_microvix_b2c_gnre(
     )
     db.commit()
     return {
-        "total_lidas": len(notas),
+        "total_lidas": len(notas_filtradas),
         "sem_difal_ou_internas": sem_difal_ou_internas,
         "importadas": importadas,
         "ignoradas": ignoradas,
         "erros": erros,
+        "mensagem": msg,
+        "config": _serializar_microvix_cfg(cfg),
+    }
+
+
+@router.post("/microvix/sincronizar-pdf-aberto")
+async def sincronizar_microvix_por_pdf_aberto(
+    request: Request,
+    arquivo: UploadFile = File(...),
+    dt_vencimento: Optional[str] = Form(default=None),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    cfg = (
+        db.query(GnreMicrovixConfig)
+        .filter(GnreMicrovixConfig.tenant_id == ctx.tenant_id)
+        .first()
+    )
+    if not cfg or not cfg.microvix_chave or not cfg.microvix_cnpj or not cfg.microvix_password_enc:
+        raise HTTPException(
+            status_code=400,
+            detail="Configure primeiro Usuário, Senha, Chave e CNPJ da Linx Microvix B2C.",
+        )
+
+    try:
+        senha = descriptografar_texto(cfg.microvix_password_enc)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Falha ao descriptografar senha Linx Microvix: {exc}")
+
+    raw = await arquivo.read()
+    try:
+        resumo_pdf = gnre_engine.extrair_nfs_em_aberto_microvix_pdf(raw)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Falha ao ler PDF do Microvix: {exc}")
+
+    nfs_set = set(resumo_pdf["nfs"])
+    janelas = resumo_pdf["janelas"]
+
+    notas_unicas: list[dict[str, Any]] = []
+    chaves_vistas: set[str] = set()
+    nfs_vistas: set[str] = set()
+
+    try:
+        for dt_ini, dt_fim in janelas:
+            notas_j = gnre_engine.consultar_nfe_microvix_b2c(
+                user=cfg.microvix_user or "linx_b2c",
+                password=senha,
+                chave=cfg.microvix_chave,
+                cnpj_emp=cfg.microvix_cnpj,
+                data_inicial=dt_ini,
+                data_fim=dt_fim,
+            )
+            for n in notas_j:
+                nf_norm = _extrair_num_nf_nota(n)
+                if nf_norm not in nfs_set:
+                    continue
+                ch = str(n.get("chave_nfe") or "").strip()
+                if ch and ch in chaves_vistas:
+                    continue
+                if nf_norm and nf_norm in nfs_vistas:
+                    continue
+                if ch:
+                    chaves_vistas.add(ch)
+                if nf_norm:
+                    nfs_vistas.add(nf_norm)
+                notas_unicas.append(n)
+    except Exception as exc:
+        cfg.ultima_sync = datetime.now(timezone.utc)
+        cfg.ultimo_status = f"Erro PDF Aberto B2C: {str(exc)[:200]}"
+        db.commit()
+        raise HTTPException(status_code=502, detail=f"Falha ao consultar Linx Microvix B2C: {exc}")
+
+    venc_padrao = (dt_vencimento or "").strip()[:10] or date.today().isoformat()
+    xml_entries = [
+        (f"linx_nfe_{_extrair_num_nf_nota(n) or (n.get('chave_nfe') or '')[:9]}.xml", n["xml"])
+        for n in notas_unicas
+    ]
+    importadas, ignoradas, erros, sem_difal_ou_internas = _importar_xmls_nfe(
+        db=db,
+        tenant_id=ctx.tenant_id,
+        xml_entries=xml_entries,
+        venc_padrao=venc_padrao,
+        ignorar_sem_difal=True,
+        ignorar_ja_no_cp=True,
+    )
+
+    nao_encontradas_linx = sorted(nfs_set - nfs_vistas, key=lambda x: int(x))
+    msg = (
+        f"PDF Em Aberto ({len(nfs_set)} NFs em {len(janelas)} janela(s)): "
+        f"{len(importadas)} guia(s) carregada(s), "
+        f"{len(ignoradas)} já lançada(s)/emitida(s)"
+        + (f", {len(nao_encontradas_linx)} não retornada(s) pela Linx" if nao_encontradas_linx else ".")
+    )
+    cfg.ultima_sync = datetime.now(timezone.utc)
+    cfg.ultimo_status = msg[:240]
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "SYNC_MICROVIX_PDF_ABERTO_GNRE",
+        "gnre_microvix_configs",
+        cfg.id,
+        dados_depois={
+            "total_pdf": len(nfs_set),
+            "janelas": len(janelas),
+            "total_lidas_linx": len(notas_unicas),
+            "importadas": len(importadas),
+            "nao_encontradas_linx": len(nao_encontradas_linx),
+        },
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    return {
+        "total_pdf": len(nfs_set),
+        "total_lidas_linx": len(notas_unicas),
+        "janelas_consultadas": len(janelas),
+        "sem_difal_ou_internas": sem_difal_ou_internas,
+        "importadas": importadas,
+        "ignoradas": ignoradas,
+        "erros": erros,
+        "nao_encontradas_linx": nao_encontradas_linx,
         "mensagem": msg,
         "config": _serializar_microvix_cfg(cfg),
     }

@@ -436,3 +436,110 @@ def test_fluxo_microvix_b2c_config_e_sincronizacao(client, monkeypatch):
     assert sync2.status_code == 200, sync2.text
     lista = client.get("/api/v2/gnre/guias", headers=headers).json()["guias"]
     assert len(lista) == 2
+
+
+def _pdf_pesquisa_microvix(linhas: list[str]) -> bytes:
+    from reportlab.pdfgen import canvas
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf)
+    y = 800
+    for ln in linhas:
+        c.drawString(40, y, ln)
+        y -= 14
+    c.save()
+    return buf.getvalue()
+
+
+def test_extrair_nfs_em_aberto_microvix_pdf_e_janelas():
+    pdf_bytes = _pdf_pesquisa_microvix([
+        "Pesquisa de contas a pagar",
+        "17/09/2026 455816 / 1 53336/2 1/1 18/09/2026 R$ 48,90 BAHIA SECRETARIA DA FAZENDA",
+        "24/09/2026 456886 / 1 53500/2 1/1 25/09/2026 R$ 66,75 BAHIA SECRETARIA DA FAZENDA",
+        "28/09/2026 457715 / 1 53567/2 1/1 29/09/2026 R$ 31,49 BAHIA SECRETARIA DA FAZENDA",
+        "13/10/2026 460118 / 1 53801/2 1/1 14/10/2026 R$ 27,06 BAHIA SECRETARIA DA FAZENDA",
+        "07/12/2026 472007 / 1 55305/2 1/1 08/12/2026 R$ 36,24 BAHIA SECRETARIA DA FAZENDA",
+    ])
+    res = gnre_engine.extrair_nfs_em_aberto_microvix_pdf(pdf_bytes)
+    assert res["nfs"] == ["53336", "53500", "53567", "53801", "55305"]
+    assert res["total_valor"] == 210.44
+    assert res["janelas"] == [
+        ("2026-09-17", "2026-09-17"),
+        ("2026-09-24", "2026-09-28"),
+        ("2026-10-13", "2026-10-13"),
+        ("2026-12-07", "2026-12-07"),
+    ]
+
+
+def test_fluxo_microvix_sincronizar_pdf_aberto_nao_traz_pagas(client, monkeypatch):
+    reg = client.post(
+        "/api/v2/auth/register-tenant",
+        json={
+            "nome_empresa": "LALUA Filtro PDF Aberto",
+            "cnpj": "10436619000105",
+            "is_bpo_partner": False,
+            "admin_nome": "Roberto Filtro",
+            "admin_email": "roberto.filtro@boah.com.br",
+            "admin_senha": "SenhaEnterprise@2026",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+
+    client.put(
+        "/api/v2/gnre/microvix/config",
+        headers=headers,
+        json={
+            "microvix_user": "linx_b2c",
+            "microvix_password": "linx_b2c",
+            "microvix_chave": "chave-abc",
+            "microvix_cnpj": "10436619000105",
+        },
+    )
+
+    pdf_aberto = _pdf_pesquisa_microvix([
+        "Pesquisa de contas a pagar",
+        "17/09/2026 455816 / 1 53336/2 1/1 18/09/2026 R$ 48,90 BAHIA SECRETARIA DA FAZENDA",
+        "07/12/2026 472007 / 1 55305/2 1/1 08/12/2026 R$ 36,24 BAHIA SECRETARIA DA FAZENDA",
+    ])
+
+    ch_53336 = "29260910436619000105550020000533361000053336"
+    ch_54000_paga = "29260910436619000105550020000540001000054000"
+    ch_55305 = "29261210436619000105550020000553051000055305"
+
+    # Linx retorna todas as notas da janela, incluindo a 54000 que JÁ FOI PAGA (fora do PDF)
+    monkeypatch.setattr(
+        gnre_engine,
+        "consultar_nfe_microvix_b2c",
+        lambda **kw: [
+            {
+                "documento": "53336",
+                "chave_nfe": ch_53336,
+                "xml": _xml_nfe(ch_53336, "53336", "BA", "SP", mun_dest="SAO PAULO", ibge_dest="3550308", v_difal="48.90", v_fcp="0.00"),
+            },
+            {
+                "documento": "54000",
+                "chave_nfe": ch_54000_paga,
+                "xml": _xml_nfe(ch_54000_paga, "54000", "BA", "RJ", mun_dest="RIO DE JANEIRO", ibge_dest="3304557", v_difal="99.99", v_fcp="0.00"),
+            },
+            {
+                "documento": "55305",
+                "chave_nfe": ch_55305,
+                "xml": _xml_nfe(ch_55305, "55305", "BA", "ES", mun_dest="VITORIA", ibge_dest="3205309", v_difal="36.24", v_fcp="0.00"),
+            },
+        ],
+    )
+
+    resp = client.post(
+        "/api/v2/gnre/microvix/sincronizar-pdf-aberto",
+        headers=headers,
+        data={"dt_vencimento": "2026-12-10"},
+        files={"arquivo": ("em_aberto.pdf", pdf_aberto, "application/pdf")},
+    )
+    assert resp.status_code == 200, resp.text
+    d = resp.json()
+    assert d["total_pdf"] == 2
+    assert d["total_lidas_linx"] == 2
+    nfs_importadas = sorted(g["numero_nf"] for g in d["importadas"])
+    assert nfs_importadas == ["53336", "55305"]
+    assert "54000" not in nfs_importadas

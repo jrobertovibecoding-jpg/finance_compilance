@@ -4857,6 +4857,11 @@ async def compat_parse_folha_dp(
             lote["favorecido"] = forn_exames_soc.razao_social
             if forn_exames_soc.cnpj_cpf:
                 lote["cnpj_favorecido"] = forn_exames_soc.cnpj_cpf
+            lote["pix_chave"] = (
+                forn_exames_soc.pix_chave or forn_exames_soc.cnpj_cpf or lote.get("pix_chave") or ""
+            ).strip()
+            fp_pad = (forn_exames_soc.forma_pgto_padrao or "").strip()
+            lote["forma_pgto"] = fp_pad if ("PIX" in fp_pad.upper()) else "PIX Chave CNPJ"
         com_conta = 0
         fb_fil = "Solar - Geral" if lote.get("eh_solar") else "A Classificar"
         for colab in lote["colaboradores"]:

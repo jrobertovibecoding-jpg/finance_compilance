@@ -22618,8 +22618,12 @@
         const tituloLinha = ehBol
           ? `${l.favorecido || l.arquivo}${l.numero_doc ? ` (${l.numero_doc})` : ''} • ${l.filial}`
           : l.filial;
+        const ehPixBol = String(l.forma_pgto || '').toUpperCase().includes('PIX');
+        const infoPgtoBol = l.linha_dig
+          ? 'Cod. Barras OK (47d)'
+          : (ehPixBol ? `PIX (${l.pix_chave || 'Chave cadastrada'})` : 'Sem barras (Fatura/NF)');
         const subLinha = ehBol
-          ? `${l.categoria || ''} • Venc. ${l.vencimento ? l.vencimento.split('-').reverse().join('/') : '-'} • ${l.linha_dig ? 'Cod. Barras OK (47d)' : 'Sem barras (Fatura/NF)'}`
+          ? `${l.categoria || ''} • Venc. ${l.vencimento ? l.vencimento.split('-').reverse().join('/') : '-'} • ${infoPgtoBol}`
           : `${l.qtd_total} colab. • ${l.qtd_com_conta}/${l.qtd_total} com conta Itaú • Comp. ${l.competencia || '-'}`;
         const borderCor = compDivergente ? '#ef4444' : (l.eh_solar ? '#fde68a' : '#e2e8f0');
         const bgCor = compDivergente ? '#fef2f2' : (l.eh_solar ? '#fffbeb' : '#ffffff');
@@ -22639,7 +22643,7 @@
           <div style="padding:8px 12px;border-top:1px solid #e2e8f0;background:#f8fafc;">
             ${ehBol ? `
               <div style="font-size:11px;color:#334155;margin-bottom:${colabsBol.length ? '6px' : '0'};">
-                <b>Arquivo:</b> ${escapeHtml(l.arquivo)}${l.arquivo_nf ? ` • <b>NF anexa:</b> ${escapeHtml(l.arquivo_nf)}` : ''} | <b>CNPJ Favorecido:</b> ${escapeHtml(l.cnpj_favorecido || '-')} | <b>Linha Digitável:</b> <code>${escapeHtml(l.linha_dig || '-')}</code>
+                <b>Arquivo:</b> ${escapeHtml(l.arquivo)}${l.arquivo_nf ? ` • <b>NF anexa:</b> ${escapeHtml(l.arquivo_nf)}` : ''} | <b>CNPJ Favorecido:</b> ${escapeHtml(l.cnpj_favorecido || '-')} | ${ehPixBol ? `<b>Chave PIX:</b> <code>${escapeHtml(l.pix_chave || l.cnpj_favorecido || '-')}</code>` : `<b>Linha Digitável:</b> <code>${escapeHtml(l.linha_dig || '-')}</code>`}
                 ${l.obs_credito ? `<div style="margin-top:4px;color:#0369a1;font-weight:600;">ℹ️ ${escapeHtml(l.obs_credito)}</div>` : ''}
               </div>
               ${colabsBol.length ? `
@@ -22707,6 +22711,7 @@
         favorecido: l.favorecido || '',
         cnpj_favorecido: l.cnpj_favorecido || '',
         linha_dig: l.linha_dig || '',
+        pix_chave: l.pix_chave || '',
         numero_doc: docPadrao,
         vencimento: (ehBol && l.vencimento) ? l.vencimento : (venc || l.vencimento),
         competencia: l.competencia || '',
