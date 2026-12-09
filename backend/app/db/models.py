@@ -629,6 +629,55 @@ class MarketingAnexo(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     solicitacao = relationship("MarketingSolicitacao", back_populates="anexos")
 
 
+class GnreGuia(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
+    __tablename__ = "gnre_guias"
+
+    chave_nfe: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    numero_nf: Mapped[str] = mapped_column(String(30), nullable=False)
+    serie_nf: Mapped[str] = mapped_column(String(10), default="1", nullable=False)
+    data_emissao_nf: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    uf_favorecida: Mapped[str] = mapped_column(String(2), nullable=False, index=True)
+    tipo_guia: Mapped[str] = mapped_column(String(20), default="GNRE", nullable=False)
+    codigo_receita: Mapped[str] = mapped_column(String(20), default="100102", nullable=False)
+
+    emit_cnpj: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    emit_razao: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    emit_endereco: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    emit_municipio: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    emit_uf: Mapped[Optional[str]] = mapped_column(String(2), nullable=True)
+    emit_cep: Mapped[Optional[str]] = mapped_column(String(12), nullable=True)
+
+    dest_nome: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    dest_doc: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    dest_tipo_doc: Mapped[Optional[str]] = mapped_column(String(8), nullable=True)
+    dest_municipio: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    dest_ibge: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
+
+    valor_difal: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0.00"), nullable=False)
+    valor_fcp: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0.00"), nullable=False)
+    valor_total: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0.00"), nullable=False)
+    dt_vencimento: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    dt_pagamento: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+
+    status: Mapped[str] = mapped_column(String(32), default="PENDENTE_EMISSAO", nullable=False, index=True)
+    ambiente: Mapped[str] = mapped_column(String(16), default="PRODUCAO", nullable=False)
+    recibo_lote: Mapped[Optional[str]] = mapped_column(String(60), nullable=True)
+    numero_controle: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    codigo_barras: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    linha_digitavel: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    mensagem_sefaz: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    pdf_b64: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    html_espelho: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    titulo_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("titulos.id", ondelete="SET NULL"), nullable=True
+    )
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "chave_nfe", "codigo_receita", name="uq_gnre_guia_tenant_chave_receita"),
+    )
+
+
 TENANT_SCOPED_TABLES = [
     "empresas",
     "centros_custo",
@@ -656,4 +705,5 @@ TENANT_SCOPED_TABLES = [
     "marketing_configs",
     "marketing_solicitacoes",
     "marketing_anexos",
+    "gnre_guias",
 ]

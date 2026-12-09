@@ -1,0 +1,310 @@
+from __future__ import annotations
+
+import io
+import zipfile
+from decimal import Decimal
+
+import pytest
+
+from app.core import gnre_engine
+
+
+def _xml_nfe(
+    chave: str,
+    nnf: str,
+    uf_emit: str,
+    uf_dest: str,
+    mun_dest: str = "SALVADOR",
+    ibge_dest: str = "3550308",
+    v_difal: str = "120.50",
+    v_fcp: str = "15.00",
+    uf_entrega: str | None = None,
+) -> str:
+    entrega_blk = f"<entrega><UF>{uf_entrega}</UF></entrega>" if uf_entrega else ""
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
+  <NFe>
+    <infNFe Id="NFe{chave}" versao="4.00">
+      <ide>
+        <nNF>{nnf}</nNF>
+        <serie>1</serie>
+        <dhEmi>2026-12-08T10:15:00-03:00</dhEmi>
+      </ide>
+      <emit>
+        <CNPJ>10436619000105</CNPJ>
+        <xNome>LALUA COMERCIO DE MODAS LTDA</xNome>
+        <enderEmit>
+          <xLgr>AV TANCREDO NEVES</xLgr>
+          <nro>100</nro>
+          <cMun>2927408</cMun>
+          <UF>{uf_emit}</UF>
+          <CEP>41820020</CEP>
+        </enderEmit>
+      </emit>
+      <dest>
+        <CPF>12345678909</CPF>
+        <xNome>CLIENTE TESTE {uf_dest}</xNome>
+        <enderDest>
+          <xMun>{mun_dest}</xMun>
+          <cMun>{ibge_dest}</cMun>
+          <UF>{uf_dest}</UF>
+        </enderDest>
+      </dest>
+      {entrega_blk}
+      <total>
+        <ICMSTot>
+          <vICMSUFDest>{v_difal}</vICMSUFDest>
+          <vFCPUFDest>{v_fcp}</vFCPUFDest>
+        </ICMSTot>
+      </total>
+    </infNFe>
+  </NFe>
+</nfeProc>"""
+
+
+def test_extrair_dados_nfe_difal_e_validacoes():
+    chave_sp = "29261210436619000105550010000010011000001001"
+    dados_sp = gnre_engine.extrair_dados_nfe_difal(
+        _xml_nfe(chave_sp, "1001", "BA", "SP", mun_dest="SAO PAULO", ibge_dest="3550308", v_difal="100.00", v_fcp="12.50")
+    )
+    assert dados_sp["tipo_guia"] == "DARE_SP"
+    assert dados_sp["uf_favorecida"] == "SP"
+    assert dados_sp["valor_difal"] == Decimal("100.00")
+    assert dados_sp["valor_fcp"] == Decimal("12.50")
+    assert dados_sp["valor_total"] == Decimal("112.50")
+
+    chave_es = "29261210436619000105550010000010021000001002"
+    dados_es = gnre_engine.extrair_dados_nfe_difal(
+        _xml_nfe(chave_es, "1002", "BA", "ES", mun_dest="VITORIA", ibge_dest="3205309", v_difal="80.00", v_fcp="0.00")
+    )
+    assert dados_es["tipo_guia"] == "DUA_ES"
+    assert dados_es["dest_ibge"] == "3205309"
+
+    chave_rj = "29261210436619000105550010000010031000001003"
+    dados_rj = gnre_engine.extrair_dados_nfe_difal(
+        _xml_nfe(chave_rj, "1003", "BA", "RJ", mun_dest="RIO DE JANEIRO", ibge_dest="3304557", v_difal="50.00", v_fcp="10.00")
+    )
+    assert dados_rj["tipo_guia"] == "GNRE"
+    assert dados_rj["uf_favorecida"] == "RJ"
+
+    # Interna BA -> BA deve ser rejeitada
+    with pytest.raises(ValueError, match="Operação interna"):
+        gnre_engine.extrair_dados_nfe_difal(_xml_nfe(chave_sp, "1004", "BA", "BA"))
+
+    # Divergência entrega != dest deve ser rejeitada
+    with pytest.raises(ValueError, match="difere da UF de Entrega"):
+        gnre_engine.extrair_dados_nfe_difal(_xml_nfe(chave_sp, "1005", "BA", "SP", uf_entrega="MG"))
+
+
+def test_geradores_xml_lote_sp_e_dua_es_e_parser_retorno():
+    chave_sp = "29261210436619000105550010000010011000001001"
+    dados_sp = gnre_engine.extrair_dados_nfe_difal(
+        _xml_nfe(chave_sp, "1001", "BA", "SP", mun_dest="SAO PAULO", ibge_dest="3550308", v_difal="100.00", v_fcp="12.50")
+    )
+    dados_sp["dt_vencimento"] = "2026-12-15"
+    dados_sp["dt_pagamento"] = "2026-12-15"
+    xml_sp = gnre_engine.gerar_xml_lote_sp_raw([dados_sp], {"cnpj": "10436619000105", "razao_social": "LALUA", "uf": "BA"})
+    assert "<TLote_GNRE" in xml_sp
+    assert "<ufFavorecida>SP</ufFavorecida>" in xml_sp
+    assert "<codigo>55</codigo>" in xml_sp
+    assert '<valor tipo="11">112.50</valor>' in xml_sp
+    assert '<valor tipo="21">112.50</valor>' in xml_sp
+
+    dua_xml = gnre_engine.construir_xml_dua_emissao(
+        {
+            "emit_cnpj": "10436619000105",
+            "dest_doc": "12345678909",
+            "data_emissao_nf": "2026-12-08",
+            "dt_vencimento": "2026-12-15",
+            "dt_pagamento": "2026-12-15",
+            "dest_ibge": "3205309",
+            "numero_nf": "1002",
+            "chave_nfe": "29261210436619000105550010000010021000001002",
+            "valor_total": Decimal("80.00"),
+        }
+    )
+    assert "<cMun>57053</cMun>" in dua_xml
+    assert "<cArea>1902</cArea>" in dua_xml
+    assert "<cServ>3867</cServ>" in dua_xml
+    assert "<fPix>true</fPix>" in dua_xml
+
+    proc = gnre_engine.extrair_resultado_lote_gnre(
+        "<TResultLote_GNRE><situacaoProcess><codigo>400</codigo></situacaoProcess></TResultLote_GNRE>"
+    )
+    assert proc["em_processamento"] is True
+
+    ret_ok = gnre_engine.extrair_resultado_lote_gnre(
+        """<TResultLote_GNRE>
+          <situacaoProcess><codigo>402</codigo><descricao>Processado</descricao></situacaoProcess>
+          <resultado>
+            <guia>
+              <ufFavorecida>RJ</ufFavorecida>
+              <situacaoGuia>0</situacaoGuia>
+              <documentoOrigem>1003</documentoOrigem>
+              <codigoBarras>85810000000600000280202612150000000010030001</codigoBarras>
+              <linhaDigitavel>858100000006000002802026121500000000100300010001</linhaDigitavel>
+              <nossoNumero>99887766</nossoNumero>
+              <valorGNRE>60.00</valorGNRE>
+              <dataVencimento>2026-12-15</dataVencimento>
+            </guia>
+          </resultado>
+        </TResultLote_GNRE>"""
+    )
+    assert ret_ok["em_processamento"] is False
+    assert len(ret_ok["guias"]) == 1
+    assert ret_ok["guias"][0]["numero_controle"] == "99887766"
+
+
+def test_fluxo_completo_gnre_dua_es_lote_sp_e_lancamento(client, monkeypatch):
+    reg = client.post(
+        "/api/v2/auth/register-tenant",
+        json={
+            "nome_empresa": "LALUA GNRE Test",
+            "cnpj": "10436619000105",
+            "is_bpo_partner": False,
+            "admin_nome": "Roberto Fiscal",
+            "admin_email": "roberto.gnre@boah.com.br",
+            "admin_senha": "SenhaEnterprise@2026",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+
+    chave_sp = "29261210436619000105550010000020011000002001"
+    chave_es = "29261210436619000105550010000020021000002002"
+    chave_rj = "29261210436619000105550010000020031000002003"
+
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("nf_sp.xml", _xml_nfe(chave_sp, "2001", "BA", "SP", mun_dest="SAO PAULO", ibge_dest="3550308", v_difal="100.00", v_fcp="15.00"))
+        zf.writestr("nf_es.xml", _xml_nfe(chave_es, "2002", "BA", "ES", mun_dest="VITORIA", ibge_dest="3205309", v_difal="85.00", v_fcp="0.00"))
+        zf.writestr("nf_rj.xml", _xml_nfe(chave_rj, "2003", "BA", "RJ", mun_dest="RIO DE JANEIRO", ibge_dest="3304557", v_difal="50.00", v_fcp="10.00"))
+
+    imp = client.post(
+        "/api/v2/gnre/importar-nfe",
+        headers=headers,
+        data={"dt_vencimento": "2026-12-20"},
+        files={"arquivos": ("lote_nfes.zip", zip_buf.getvalue(), "application/zip")},
+    )
+    assert imp.status_code == 200, imp.text
+    imp_data = imp.json()
+    assert len(imp_data["importadas"]) == 3
+    assert len(imp_data["erros"]) == 0
+
+    por_uf = {g["uf_favorecida"]: g for g in imp_data["importadas"]}
+    assert por_uf["SP"]["status"] == "AGUARDANDO_DARE_SP"
+    assert por_uf["ES"]["status"] == "PENDENTE_EMISSAO"
+    assert por_uf["RJ"]["status"] == "PENDENTE_EMISSAO"
+
+    # 1. Exportar Lote XML SP
+    lote_sp = client.post(
+        "/api/v2/gnre/lote-sp-xml",
+        headers=headers,
+        json={"guia_ids": [por_uf["SP"]["id"]], "dt_vencimento": "2026-12-20"},
+    )
+    assert lote_sp.status_code == 200, lote_sp.text
+    assert "<ufFavorecida>SP</ufFavorecida>" in lote_sp.text
+
+    # 2. Mock Certificado A1 e Webservices SEFAZ-ES / GNRE-PE
+    monkeypatch.setattr("app.api.v2.gnre._obter_certificado_a1", lambda db, tid: (b"FAKE_PFX", "1234", None))
+    monkeypatch.setattr(
+        gnre_engine,
+        "emitir_dua_es",
+        lambda dados, pfx, senha, ambiente="PRODUCAO": {
+            "nDua": "202600001234",
+            "nBar": "85890000000850000280202612200000000020020001",
+        },
+    )
+    monkeypatch.setattr(
+        gnre_engine,
+        "obter_pdf_dua_es",
+        lambda n_dua, cnpj, pfx, senha, ambiente="PRODUCAO": b"%PDF-1.4\n%%EOF",
+    )
+    monkeypatch.setattr(
+        gnre_engine,
+        "enviar_lote_gnre",
+        lambda lista, emp, pfx, senha, ambiente="PRODUCAO": "RECIBO-RJ-001",
+    )
+    monkeypatch.setattr(
+        gnre_engine,
+        "consultar_lote_gnre",
+        lambda recibo, pfx, senha, ambiente="PRODUCAO": f"""<TResultLote_GNRE>
+          <situacaoProcess><codigo>402</codigo></situacaoProcess>
+          <resultado>
+            <guia>
+              <ufFavorecida>RJ</ufFavorecida>
+              <situacaoGuia>0</situacaoGuia>
+              <documentoOrigem>2003</documentoOrigem>
+              <codigoBarras>85810000000600000280202612200000000020030001</codigoBarras>
+              <linhaDigitavel>858100000006000002802026122000000000200300010001</linhaDigitavel>
+              <nossoNumero>777888</nossoNumero>
+              <valorGNRE>60.00</valorGNRE>
+              <dataVencimento>2026-12-20</dataVencimento>
+              <chave>{chave_rj}</chave>
+            </guia>
+          </resultado>
+        </TResultLote_GNRE>""",
+    )
+
+    em = client.post(
+        "/api/v2/gnre/emitir",
+        headers=headers,
+        json={
+            "guia_ids": [por_uf["ES"]["id"], por_uf["RJ"]["id"]],
+            "ambiente": "PRODUCAO",
+            "dt_vencimento": "2026-12-20",
+            "lancar_automatico": True,
+        },
+    )
+    assert em.status_code == 200, em.text
+    em_data = em.json()
+    assert len(em_data["emitidas"]) == 2
+    assert len(em_data["erros"]) == 0
+    for g in em_data["emitidas"]:
+        assert g["status"] == "LANCADO"
+        assert g["titulo_id"]
+
+    # Documentos (PDF no ES e Espelho HTML no RJ)
+    doc_es = client.get(f"/api/v2/gnre/guias/{por_uf['ES']['id']}/documento", headers=headers)
+    assert doc_es.status_code == 200
+    assert doc_es.headers["content-type"].startswith("application/pdf")
+
+    doc_rj = client.get(f"/api/v2/gnre/guias/{por_uf['RJ']['id']}/documento", headers=headers)
+    assert doc_rj.status_code == 200
+    assert "text/html" in doc_rj.headers["content-type"]
+    assert "<svg" in doc_rj.text
+
+    # 3. Retorno DARE-SP -> vincula e lança automaticamente no Contas a Pagar
+    monkeypatch.setattr(
+        gnre_engine,
+        "parse_retorno_dare_sp",
+        lambda raw, filename="": [
+            {
+                "arquivo": "DARE_2001.pdf",
+                "linha_digitavel": "858700000011500002802026122000000000200100010001",
+                "codigo_barras": "85870000001150000280202612200000000020010001",
+                "nota_fiscal": "2001",
+                "chave_nfe": chave_sp,
+                "dt_vencimento": "2026-12-20",
+                "valor": 115.0,
+                "pdf_bytes": b"%PDF-1.4\n%%EOF",
+            }
+        ],
+    )
+    ret_sp = client.post(
+        "/api/v2/gnre/importar-retorno-sp",
+        headers=headers,
+        data={"lancar_automatico": "true"},
+        files={"arquivo": ("retorno_sp.zip", b"ZIPDUMMY", "application/zip")},
+    )
+    assert ret_sp.status_code == 200, ret_sp.text
+    assert len(ret_sp.json()["vinculadas"]) == 1
+    assert ret_sp.json()["vinculadas"][0]["status"] == "LANCADO"
+
+    # Confirma todos os 3 títulos gravados no Contas a Pagar com forma_pgto="GUIA"
+    tits_resp = client.get("/api/v2/titulos", headers=headers)
+    assert tits_resp.status_code == 200, tits_resp.text
+    itens = tits_resp.json().get("items") or tits_resp.json().get("titulos") or []
+    guias_cp = [t for t in itens if t.get("forma_pgto") == "GUIA"]
+    assert len(guias_cp) == 3
+    assert any(t.get("cod_barras") == "85890000000850000280202612200000000020020001" for t in guias_cp)

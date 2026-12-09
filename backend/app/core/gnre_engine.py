@@ -1,0 +1,979 @@
+"""
+Motor isolado de emissão de guias interestaduais (DIFAL/FCP):
+  - Parser de XML NF-e (<vICMSUFDest>, <vFCPUFDest>, <entrega>, <emit>, <dest>)
+  - Webservice Nacional GNRE v2.00 (SEFAZ-PE, mTLS com Certificado A1)
+  - Webservice SEFAZ-ES DUA-e v1.01 (SOAP 1.2 + obtenção do PDF oficial)
+  - Gerador de Lote XML SP (<TLote_GNRE>) e leitor de retorno DARE-SP (.zip / .pdf)
+  - Espelho HTML imprimível com código de barras Interleaved 2-of-5 (SVG)
+"""
+from __future__ import annotations
+
+from datetime import date, datetime
+from decimal import Decimal
+import html
+import io
+import os
+import re
+import time
+import unicodedata
+import zipfile
+from typing import Any, Optional
+
+from pypdf import PdfReader, PdfWriter
+import requests
+
+from .sefaz_dfe import _pem_temp_files
+
+UFS_VALIDAS = {
+    "AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO",
+    "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI",
+    "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO",
+}
+
+URLS_GNRE = {
+    "PRODUCAO": {
+        "recepcao": "https://www.gnre.pe.gov.br/gnreWS/services/GnreLoteRecepcao",
+        "consulta": "https://www.gnre.pe.gov.br/gnreWS/services/GnreResultadoLote",
+    },
+    "HOMOLOGACAO": {
+        "recepcao": "https://www.testegnre.pe.gov.br/gnreWS/services/GnreLoteRecepcao",
+        "consulta": "https://www.testegnre.pe.gov.br/gnreWS/services/GnreResultadoLote",
+    },
+}
+
+URLS_SEFAZ_ES = {
+    "PRODUCAO": "https://app.sefaz.es.gov.br/WsDua/DuaService.asmx",
+    "HOMOLOGACAO": "https://homologacao.sefaz.es.gov.br/WsDua/DuaService.asmx",
+}
+
+MUNICIPIOS_ES_MAP: dict[str, str] = {
+    "3200102": "56014", "320010": "56014",
+    "3200169": "57177", "320016": "57177",
+    "3200136": "57339", "320013": "57339",
+    "3200201": "56030", "320020": "56030",
+    "3200300": "56057", "320030": "56057",
+    "3200359": "57193", "320035": "57193",
+    "3200409": "56073", "320040": "56073",
+    "3200508": "56090", "320050": "56090",
+    "3200607": "56111", "320060": "56111",
+    "3200706": "56138", "320070": "56138",
+    "3200805": "56154", "320080": "56154",
+    "3200904": "56170", "320090": "56170",
+    "3201001": "56197", "320100": "56197",
+    "3201100": "56219", "320110": "56219",
+    "3201159": "07587", "320115": "07587",
+    "3201209": "56235", "320120": "56235",
+    "3201308": "56251", "320130": "56251",
+    "3201407": "56278", "320140": "56278",
+    "3201506": "56294", "320150": "56294",
+    "3201605": "56316", "320160": "56316",
+    "3201704": "56332", "320170": "56332",
+    "3201803": "56359", "320180": "56359",
+    "3201902": "56375", "320190": "56375",
+    "3202009": "56391", "320200": "56391",
+    "3202108": "56413", "320210": "56413",
+    "3202207": "56430", "320220": "56430",
+    "3202256": "11142", "320225": "11142",
+    "3202306": "56456", "320230": "56456",
+    "3202405": "56472", "320240": "56472",
+    "3202454": "57096", "320245": "57096",
+    "3202504": "56499", "320250": "56499",
+    "3202553": "60119", "320255": "60119",
+    "3202603": "56510", "320260": "56510",
+    "3202652": "29319", "320265": "29319",
+    "3202702": "56537", "320270": "56537",
+    "3202801": "56553", "320280": "56553",
+    "3202900": "56570", "320290": "56570",
+    "3203007": "56596", "320300": "56596",
+    "3203056": "57134", "320305": "57134",
+    "3203106": "56618", "320310": "56618",
+    "3203130": "57215", "320313": "57215",
+    "3203163": "57231", "320316": "57231",
+    "3203205": "56634", "320320": "56634",
+    "3203304": "56650", "320330": "56650",
+    "3203320": "07609", "320332": "07609",
+    "3203346": "29297", "320334": "29297",
+    "3203353": "57070", "320335": "57070",
+    "3203403": "56677", "320340": "56677",
+    "3203502": "56693", "320350": "56693",
+    "3203601": "56715", "320360": "56715",
+    "3203700": "56731", "320370": "56731",
+    "3203809": "56758", "320380": "56758",
+    "3203908": "56774", "320390": "56774",
+    "3204005": "56790", "320400": "56790",
+    "3204054": "57150", "320405": "57150",
+    "3204104": "56812", "320410": "56812",
+    "3204203": "56839", "320420": "56839",
+    "3204252": "07625", "320425": "07625",
+    "3204302": "56855", "320430": "56855",
+    "3204351": "57118", "320435": "57118",
+    "3204401": "56871", "320440": "56871",
+    "3204500": "56898", "320450": "56898",
+    "3204559": "57258", "320455": "57258",
+    "3204609": "56910", "320460": "56910",
+    "3204658": "29335", "320465": "29335",
+    "3204708": "56936", "320470": "56936",
+    "3204807": "56952", "320480": "56952",
+    "3204906": "56979", "320490": "56979",
+    "3204955": "07641", "320495": "07641",
+    "3205002": "56995", "320500": "56995",
+    "3205010": "07668", "320501": "07668",
+    "3205036": "57274", "320503": "57274",
+    "3205069": "57290", "320506": "57290",
+    "3205101": "57010", "320510": "57010",
+    "3205150": "29351", "320515": "29351",
+    "3205176": "07684", "320517": "07684",
+    "3205200": "57037", "320520": "57037",
+    "3205309": "57053", "320530": "57053",
+}
+
+
+def _escape_xml(val: Any) -> str:
+    if val is None:
+        return ""
+    return (
+        str(val)
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+        .replace("'", "&apos;")
+    )
+
+
+def _limpar_texto_xsd(txt: Any) -> str:
+    s = unicodedata.normalize("NFD", str(txt or ""))
+    s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn")
+    s = re.sub(r"[^A-Za-z0-9 ]", " ", s)
+    return re.sub(r"\s+", " ", s).strip().upper()
+
+
+def _extrair_tag(xml: str, tag_name: str) -> Optional[str]:
+    if not xml or not tag_name:
+        return None
+    padrao = rf"<(?:[a-zA-Z0-9_]+:)?{re.escape(tag_name)}(?:\s[^>]*)?>([\s\S]*?)</(?:[a-zA-Z0-9_]+:)?{re.escape(tag_name)}>"
+    m = re.search(padrao, str(xml), re.IGNORECASE)
+    return html.unescape(m.group(1).strip()) if m else None
+
+
+def extrair_dados_nfe_difal(xml_text: str) -> dict[str, Any]:
+    """
+    Lê XML de NF-e e extrai dados de GNRE/DIFAL (UF destino, valores vICMSUFDest/vFCPUFDest,
+    chave 44 dígitos, emitente e destinatário). Rejeita operações internas e divergência de entrega.
+    """
+    if not xml_text or not isinstance(xml_text, str):
+        raise ValueError("Conteúdo XML da NF-e vazio ou inválido.")
+
+    m_inf = re.search(
+        r"<(?:[a-zA-Z0-9_]+:)?infNFe\b([^>]*)>([\s\S]*?)</(?:[a-zA-Z0-9_]+:)?infNFe>",
+        xml_text,
+        re.IGNORECASE,
+    )
+    inf_attrs = m_inf.group(1) if m_inf else ""
+    inf_body = m_inf.group(2) if m_inf else xml_text
+
+    chave_nfe: Optional[str] = None
+    m_id = re.search(r'\bId\s*=\s*["\'](?:NFe)?(\d{44})["\']', inf_attrs, re.IGNORECASE) or re.search(
+        r'<infNFe\s+[^>]*Id=["\']NFe(\d{44})["\']', xml_text, re.IGNORECASE
+    )
+    if m_id:
+        chave_nfe = m_id.group(1)
+    else:
+        ch_prot = _extrair_tag(xml_text, "chNFe")
+        if ch_prot and re.fullmatch(r"\d{44}", ch_prot):
+            chave_nfe = ch_prot
+
+    ide_blk = _extrair_tag(inf_body, "ide") or inf_body
+    emit_blk = _extrair_tag(inf_body, "emit")
+    dest_blk = _extrair_tag(inf_body, "dest")
+    entrega_blk = _extrair_tag(inf_body, "entrega")
+    icms_tot_blk = _extrair_tag(inf_body, "ICMSTot")
+
+    if not emit_blk or not dest_blk or not icms_tot_blk:
+        raise ValueError("Estrutura obrigatória da NF-e incompleta (<emit>, <dest> ou <ICMSTot> ausentes).")
+
+    numero_nf = _extrair_tag(ide_blk, "nNF") or ""
+    serie_nf = _extrair_tag(ide_blk, "serie") or "1"
+    id_dest = _extrair_tag(ide_blk, "idDest") or ""
+
+    emit_cnpj = re.sub(r"\D", "", _extrair_tag(emit_blk, "CNPJ") or _extrair_tag(emit_blk, "CPF") or "")
+    emit_razao = _extrair_tag(emit_blk, "xNome") or ""
+    ender_emit = _extrair_tag(emit_blk, "enderEmit") or emit_blk
+    uf_emit = (_extrair_tag(ender_emit, "UF") or "").upper().strip()
+    emit_lgr = _extrair_tag(ender_emit, "xLgr") or ""
+    emit_nro = _extrair_tag(ender_emit, "nro") or ""
+    emit_endereco = " ".join(x for x in (emit_lgr, emit_nro) if x).strip()
+    emit_mun = re.sub(r"\D", "", _extrair_tag(ender_emit, "cMun") or "")
+    emit_cep = re.sub(r"\D", "", _extrair_tag(ender_emit, "CEP") or "")
+
+    ender_dest = _extrair_tag(dest_blk, "enderDest")
+    if not ender_dest:
+        raise ValueError("Bloco <enderDest> ausente no XML da NF-e.")
+    uf_dest = (_extrair_tag(ender_dest, "UF") or "").upper().strip()
+    dest_ibge = re.sub(r"\D", "", _extrair_tag(ender_dest, "cMun") or "")
+    dest_mun_nome = _extrair_tag(ender_dest, "xMun") or ""
+
+    dest_cnpj = re.sub(r"\D", "", _extrair_tag(dest_blk, "CNPJ") or "")
+    dest_cpf = re.sub(r"\D", "", _extrair_tag(dest_blk, "CPF") or "")
+    dest_doc = dest_cnpj or dest_cpf
+    dest_tipo_doc = "CNPJ" if dest_cnpj else ("CPF" if dest_cpf else None)
+    dest_nome = _extrair_tag(dest_blk, "xNome") or ""
+
+    if entrega_blk:
+        uf_ent = (_extrair_tag(entrega_blk, "UF") or "").upper().strip()
+        mun_ent = re.sub(r"\D", "", _extrair_tag(entrega_blk, "cMun") or "")
+        if uf_ent and uf_ent != "EX" and uf_ent != uf_dest:
+            raise ValueError(
+                f"Bloqueio preventivo na NF {numero_nf}: UF do Destinatário ({uf_dest}) difere da UF de Entrega ({uf_ent})."
+            )
+        if mun_ent:
+            dest_ibge = mun_ent
+
+    if not chave_nfe or not numero_nf or not emit_cnpj or not uf_dest:
+        raise ValueError("Chave 44 dígitos, número da NF, emitente ou UF destino ausentes no XML.")
+    if uf_dest not in UFS_VALIDAS:
+        raise ValueError(f"UF de destino inválida ou exterior ('{uf_dest}') na NF {numero_nf}.")
+    if (uf_emit and uf_emit == uf_dest) or id_dest == "1":
+        raise ValueError(f"Operação interna ({uf_emit} -> {uf_dest}) na NF {numero_nf}: não gera GNRE DIFAL.")
+
+    v_difal_str = _extrair_tag(icms_tot_blk, "vICMSUFDest")
+    v_fcp_str = _extrair_tag(icms_tot_blk, "vFCPUFDest")
+    valor_difal = Decimal(v_difal_str or "0")
+    valor_fcp = Decimal(v_fcp_str or "0")
+    valor_total = (valor_difal + valor_fcp).quantize(Decimal("0.01"))
+    if valor_total <= 0:
+        raise ValueError(f"NF {numero_nf} ({uf_dest}) sem valor de DIFAL/FCP (<vICMSUFDest> = 0).")
+
+    dh_emi = _extrair_tag(ide_blk, "dhEmi") or _extrair_tag(ide_blk, "dEmi") or date.today().isoformat()
+    data_emissao_nf = dh_emi[:10]
+
+    tipo_guia = "DUA_ES" if uf_dest == "ES" else ("DARE_SP" if uf_dest == "SP" else "GNRE")
+
+    return {
+        "chave_nfe": chave_nfe,
+        "numero_nf": re.sub(r"\D", "", numero_nf) or numero_nf,
+        "serie_nf": serie_nf,
+        "data_emissao_nf": data_emissao_nf,
+        "uf_favorecida": uf_dest,
+        "tipo_guia": tipo_guia,
+        "codigo_receita": "100102",
+        "emit_cnpj": emit_cnpj,
+        "emit_razao": emit_razao[:200],
+        "emit_endereco": emit_endereco[:200],
+        "emit_municipio": emit_mun[-5:] if emit_mun else "",
+        "emit_uf": uf_emit,
+        "emit_cep": emit_cep,
+        "dest_nome": dest_nome[:200],
+        "dest_doc": dest_doc,
+        "dest_tipo_doc": dest_tipo_doc,
+        "dest_municipio": dest_mun_nome[:120],
+        "dest_ibge": dest_ibge,
+        "valor_difal": valor_difal.quantize(Decimal("0.01")),
+        "valor_fcp": valor_fcp.quantize(Decimal("0.01")),
+        "valor_total": valor_total,
+    }
+
+
+def construir_xml_guias_gnre(lista_guias: list[dict[str, Any]], dados_empresa: dict[str, Any]) -> str:
+    """Constrói os nós <TDadosGNRE versao="2.00"> respeitando regras específicas de cada UF."""
+    hoje = date.today().isoformat()
+    primeira = lista_guias[0] if lista_guias else {}
+    raw_mun = re.sub(r"\D", "", str(dados_empresa.get("municipio") or primeira.get("emit_municipio") or ""))
+    emit_cnpj = re.sub(r"\D", "", str(dados_empresa.get("cnpj") or primeira.get("emit_cnpj") or ""))
+    emit_razao = _escape_xml(_limpar_texto_xsd(dados_empresa.get("razao_social") or primeira.get("emit_razao") or "EMPRESA EMITENTE")[:60])
+    emit_end = _escape_xml(_limpar_texto_xsd(dados_empresa.get("endereco") or primeira.get("emit_endereco") or "RUA PRINCIPAL")[:60])
+    emit_mun = _escape_xml(raw_mun[-5:] if raw_mun else "27408")
+    emit_uf = _escape_xml((dados_empresa.get("uf") or primeira.get("emit_uf") or "BA").upper().strip()[:2])
+    emit_cep = _escape_xml(re.sub(r"\D", "", str(dados_empresa.get("cep") or primeira.get("emit_cep") or "")))
+
+    cod_chave_uf = {
+        "MA": 94, "MS": 88, "PR": 107, "SC": 84,
+        "PB": 99, "SE": 77, "GO": 102,
+    }
+
+    blocos: list[str] = []
+    for g in lista_guias:
+        uf_fav = str(g.get("uf_favorecida") or "").upper().strip()
+        if len(uf_fav) != 2:
+            raise ValueError(f"UF Favorecida inválida na NF {g.get('numero_nf')}.")
+
+        chave_nfe = str(g.get("chave_nfe") or "").strip()
+        num_nf = str(g.get("numero_nf") or "").strip()
+        dt_emi_nf = str(g.get("data_emissao_nf") or hoje)[:10]
+        dt_venc = str(g.get("dt_vencimento") or hoje)[:10]
+        dt_pgto = str(g.get("dt_pagamento") or dt_venc or hoje)[:10]
+        receita = str(g.get("codigo_receita") or "100102").strip()
+
+        val_difal = Decimal(str(g.get("valor_difal") or g.get("valor_total") or "0")).quantize(Decimal("0.01"))
+        val_fcp = Decimal(str(g.get("valor_fcp") or "0")).quantize(Decimal("0.01"))
+        val_total = Decimal(str(g.get("valor_total") or (val_difal + val_fcp))).quantize(Decimal("0.01"))
+
+        campos_extras: list[tuple[int, str]] = []
+        if uf_fav not in ("PE", "RN", "DF", "RS") and chave_nfe:
+            campos_extras.append((cod_chave_uf.get(uf_fav, 55), chave_nfe))
+        if uf_fav == "RJ" and dt_emi_nf:
+            campos_extras.append((117, dt_emi_nf))
+
+        xml_extras = ""
+        if campos_extras:
+            itens_ce = "\n".join(
+                f"                  <campoExtra>\n                    <codigo>{c}</codigo>\n                    <valor>{_escape_xml(v)}</valor>\n                  </campoExtra>"
+                for c, v in campos_extras
+            )
+            xml_extras = f"\n                <camposExtras>\n{itens_ce}\n                </camposExtras>"
+
+        tipo_doc = "10"
+        doc_origem = num_nf
+        if uf_fav in ("RJ", "SC", "PE"):
+            tipo_doc = "24"
+            doc_origem = chave_nfe
+        elif uf_fav in ("AL", "RN", "DF", "RS"):
+            tipo_doc = "22"
+            doc_origem = chave_nfe
+
+        xml_doc = (
+            f'\n                <documentoOrigem tipo="{_escape_xml(tipo_doc)}">{_escape_xml(doc_origem)}</documentoOrigem>'
+            if doc_origem
+            else ""
+        )
+        xml_conv = "\n                <convenio>093/15</convenio>" if uf_fav == "AL" else ""
+
+        if uf_fav == "SE":
+            agora = date.today()
+            mes_ap = f"{agora.month:02d}"
+            ano_ap = str(agora.year)
+        else:
+            ano_ap = dt_emi_nf[:4]
+            mes_ap = dt_emi_nf[5:7]
+
+        xml_ref = (
+            f"\n                <referencia>\n                  <periodo>0</periodo>\n                  <mes>{_escape_xml(mes_ap)}</mes>\n                  <ano>{_escape_xml(ano_ap)}</ano>\n                </referencia>"
+        )
+
+        dest_doc = re.sub(r"\D", "", str(g.get("dest_doc") or ""))
+        dest_tipo = str(g.get("dest_tipo_doc") or ("CNPJ" if len(dest_doc) == 14 else ("CPF" if len(dest_doc) == 11 else "")))
+        xml_dest = ""
+        if dest_doc and dest_tipo in ("CNPJ", "CPF"):
+            nome_limpo = _escape_xml(_limpar_texto_xsd(g.get("dest_nome") or "")[:60])
+            mun5 = _escape_xml(re.sub(r"\D", "", str(g.get("dest_ibge") or ""))[-5:])
+            xml_dest = (
+                f"\n                <contribuinteDestinatario>\n"
+                f"                  <identificacao>\n"
+                f"                    <{dest_tipo}>{_escape_xml(dest_doc)}</{dest_tipo}>\n"
+                f"                  </identificacao>\n"
+                f"                  <razaoSocial>{nome_limpo}</razaoSocial>\n"
+                f"                  <municipio>{mun5}</municipio>\n"
+                f"                </contribuinteDestinatario>"
+            )
+
+        xml_fecp = f'\n                <valor tipo="12">{val_fcp:.2f}</valor>' if (uf_fav == "SE" and val_fcp > 0) else ""
+        val_11 = f"{val_difal:.2f}" if (uf_fav == "SE" and val_fcp > 0) else f"{val_total:.2f}"
+
+        blocos.append(
+            f"""          <TDadosGNRE versao="2.00">
+            <ufFavorecida>{_escape_xml(uf_fav)}</ufFavorecida>
+            <tipoGnre>0</tipoGnre>
+            <contribuinteEmitente>
+              <identificacao>
+                <CNPJ>{_escape_xml(emit_cnpj)}</CNPJ>
+              </identificacao>
+              <razaoSocial>{emit_razao}</razaoSocial>
+              <endereco>{emit_end}</endereco>
+              <municipio>{emit_mun}</municipio>
+              <uf>{emit_uf}</uf>
+              <cep>{emit_cep}</cep>
+            </contribuinteEmitente>
+            <itensGNRE>
+              <item>
+                <receita>{_escape_xml(receita)}</receita>{xml_doc}{xml_ref}
+                <dataVencimento>{_escape_xml(dt_venc)}</dataVencimento>
+                <valor tipo="11">{val_11}</valor>{xml_fecp}
+                <valor tipo="21">{val_total:.2f}</valor>{xml_conv}{xml_dest}{xml_extras}
+              </item>
+            </itensGNRE>
+            <valorGNRE>{val_total:.2f}</valorGNRE>
+            <dataPagamento>{_escape_xml(dt_pgto)}</dataPagamento>
+          </TDadosGNRE>"""
+        )
+
+    return "\n".join(blocos)
+
+
+def montar_soap_lote_gnre(lista_guias: list[dict[str, Any]], dados_empresa: dict[str, Any]) -> str:
+    xml_guias = construir_xml_guias_gnre(lista_guias, dados_empresa)
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+<soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:soap12="http://www.w3.org/2003/05/soap-envelope">
+  <soap12:Header>
+    <gnreCabecMsg xmlns="http://www.gnre.pe.gov.br/webservice/GnreLoteRecepcao">
+      <versaoDados>2.00</versaoDados>
+    </gnreCabecMsg>
+  </soap12:Header>
+  <soap12:Body>
+    <gnreDadosMsg xmlns="http://www.gnre.pe.gov.br/webservice/GnreLoteRecepcao">
+      <TLote_GNRE xmlns="http://www.gnre.pe.gov.br" versao="2.00">
+        <guias>
+{xml_guias}
+        </guias>
+      </TLote_GNRE>
+    </gnreDadosMsg>
+  </soap12:Body>
+</soap12:Envelope>""".strip()
+
+
+def gerar_xml_lote_sp_raw(lista_guias: list[dict[str, Any]], dados_empresa: dict[str, Any]) -> str:
+    """Gera o XML <TLote_GNRE> puro para importação no portal DARE-SP (SEFAZ-SP)."""
+    xml_guias = construir_xml_guias_gnre(lista_guias, dados_empresa)
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<TLote_GNRE xmlns="http://www.gnre.pe.gov.br" versao="2.00">
+  <guias>
+{xml_guias}
+  </guias>
+</TLote_GNRE>""".strip()
+
+
+def _post_soap_mtls(
+    url: str,
+    soap_action: str,
+    xml_payload: str,
+    pfx_bytes: bytes,
+    senha: str,
+    content_type_with_action: bool = False,
+    timeout: int = 30,
+) -> tuple[int, str]:
+    ct = (
+        f'application/soap+xml; charset=utf-8; action="{soap_action}"'
+        if content_type_with_action
+        else "application/soap+xml; charset=utf-8;"
+    )
+    headers = {
+        "Content-Type": ct,
+        "SOAPAction": soap_action,
+    }
+    verify_tls = os.getenv("SEFAZ_INSECURE_TLS", "").lower() != "true"
+    with _pem_temp_files(pfx_bytes, senha) as (cert_path, key_path):
+        resp = requests.post(
+            url,
+            data=xml_payload.encode("utf-8"),
+            headers=headers,
+            cert=(cert_path, key_path),
+            timeout=timeout,
+            verify=verify_tls,
+        )
+        return resp.status_code, resp.text
+
+
+def enviar_lote_gnre(
+    lista_guias: list[dict[str, Any]],
+    dados_empresa: dict[str, Any],
+    pfx_bytes: bytes,
+    senha: str,
+    ambiente: str = "PRODUCAO",
+) -> str:
+    amb_key = "PRODUCAO" if str(ambiente).upper() == "PRODUCAO" else "HOMOLOGACAO"
+    url = URLS_GNRE[amb_key]["recepcao"]
+    soap_xml = montar_soap_lote_gnre(lista_guias, dados_empresa)
+
+    status_code, body = 0, ""
+    for tentativa in range(1, 4):
+        status_code, body = _post_soap_mtls(url, "processar", soap_xml, pfx_bytes, senha, timeout=30)
+        transiente_http = status_code in (429, 502, 503, 504)
+        transiente_197 = bool(re.search(r"<(?:[a-zA-Z0-9]+:)?codigo>\s*197\s*</", body))
+        if (transiente_http or transiente_197) and tentativa < 3:
+            time.sleep(2.5)
+            continue
+        break
+
+    if status_code in (502, 503, 504):
+        raise ValueError(f"Portal Nacional GNRE instável no momento (HTTP {status_code}).")
+
+    recibo = _extrair_tag(body, "numero")
+    if not recibo:
+        cod = _extrair_tag(body, "codigo") or "N/A"
+        desc = _extrair_tag(body, "descricao") or "Lote rejeitado pela SEFAZ GNRE."
+        raise ValueError(f"Rejeição GNRE (Código {cod}): {desc}")
+    return recibo.strip()
+
+
+def consultar_lote_gnre(
+    numero_recibo: str,
+    pfx_bytes: bytes,
+    senha: str,
+    ambiente: str = "PRODUCAO",
+) -> str:
+    amb_key = "PRODUCAO" if str(ambiente).upper() == "PRODUCAO" else "HOMOLOGACAO"
+    url = URLS_GNRE[amb_key]["consulta"]
+    tp_amb = "1" if amb_key == "PRODUCAO" else "2"
+    soap_xml = f"""<?xml version="1.0" encoding="utf-8"?>
+<soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:soap12="http://www.w3.org/2003/05/soap-envelope">
+  <soap12:Header>
+    <gnreCabecMsg xmlns="http://www.gnre.pe.gov.br/webservice/GnreResultadoLote">
+      <versaoDados>2.00</versaoDados>
+    </gnreCabecMsg>
+  </soap12:Header>
+  <soap12:Body>
+    <gnreDadosMsg xmlns="http://www.gnre.pe.gov.br/webservice/GnreResultadoLote">
+      <TConsLote_GNRE xmlns="http://www.gnre.pe.gov.br">
+        <ambiente>{tp_amb}</ambiente>
+        <numeroRecibo>{_escape_xml(numero_recibo)}</numeroRecibo>
+      </TConsLote_GNRE>
+    </gnreDadosMsg>
+  </soap12:Body>
+</soap12:Envelope>""".strip()
+
+    status_code, body = 0, ""
+    for tentativa in range(1, 4):
+        status_code, body = _post_soap_mtls(url, "consultar", soap_xml, pfx_bytes, senha, timeout=30)
+        if status_code in (429, 502, 503, 504) and tentativa < 3:
+            time.sleep(2.0)
+            continue
+        break
+    return body
+
+
+def _normalizar_doc_origem(doc_raw: Optional[str]) -> str:
+    if not doc_raw:
+        return "SEM_NUMERO"
+    limpo = re.sub(r"[^A-Za-z0-9]", "", str(doc_raw))
+    if len(limpo) == 44 and limpo.isdigit():
+        return str(int(limpo[25:34]))
+    if limpo.isdigit():
+        return str(int(limpo))
+    return limpo
+
+
+def extrair_resultado_lote_gnre(xml_retorno: str) -> dict[str, Any]:
+    """Interpreta retorno de GnreResultadoLote e retorna guias emitidas ou motivos de rejeição."""
+    sit_proc = _extrair_tag(xml_retorno, "situacaoProcess") or ""
+    cod_sit = _extrair_tag(sit_proc, "codigo") if sit_proc else None
+    desc_sit = _extrair_tag(sit_proc, "descricao") if sit_proc else None
+
+    if cod_sit in ("400", "401"):
+        return {"em_processamento": True, "guias": [], "rejeicoes": []}
+
+    if cod_sit and cod_sit not in ("402", "403"):
+        raise ValueError(f"Lote rejeitado pela SEFAZ GNRE: {desc_sit or 'Erro'} (Código {cod_sit})")
+
+    guias: list[dict[str, Any]] = []
+    rejeicoes: list[dict[str, Any]] = []
+
+    for m in re.finditer(r"<(?:[a-zA-Z0-9_]+:)?guia\b[^>]*>([\s\S]*?)</(?:[a-zA-Z0-9_]+:)?guia>", xml_retorno, re.IGNORECASE):
+        xg = m.group(1)
+        uf = (_extrair_tag(xg, "ufFavorecida") or _extrair_tag(xg, "c01_UfFavorecida") or "").upper()
+        doc_bruto = _extrair_tag(xg, "documentoOrigem") or _extrair_tag(xg, "c04_docOrigem")
+        doc_norm = _normalizar_doc_origem(doc_bruto)
+        sit_guia = _extrair_tag(xg, "situacaoGuia")
+
+        m_chave = re.search(r"\b(\d{44})\b", xg)
+        chave_nfe = m_chave.group(1) if m_chave else None
+        if doc_norm == "SEM_NUMERO" and chave_nfe:
+            doc_norm = _normalizar_doc_origem(chave_nfe)
+
+        if sit_guia and sit_guia != "0":
+            motivos = [
+                html.unescape(mm.group(1).strip())
+                for mm in re.finditer(r"<(?:[a-zA-Z0-9_]+:)?descricao>([^<]+)</", xg, re.IGNORECASE)
+            ]
+            rejeicoes.append({
+                "documento_origem": doc_norm,
+                "chave_nfe": chave_nfe,
+                "uf": uf,
+                "situacao": sit_guia,
+                "motivo": " | ".join(motivos) or f"Guia rejeitada (situação {sit_guia})",
+            })
+            continue
+
+        cod_barras = re.sub(r"\D", "", _extrair_tag(xg, "codigoBarras") or _extrair_tag(xg, "c30_codigoBarras") or "")
+        lin_dig = re.sub(r"\D", "", _extrair_tag(xg, "linhaDigitavel") or _extrair_tag(xg, "c29_linhaDigitavel") or "") or cod_barras
+        num_ctrl = _extrair_tag(xg, "nossoNumero") or _extrair_tag(xg, "c16_numeroControle") or _extrair_tag(xg, "numeroControle")
+        val_str = _extrair_tag(xg, "valorGNRE") or _extrair_tag(xg, "c10_valorTotal") or _extrair_tag(xg, "valor") or "0"
+        venc_str = _extrair_tag(xg, "dataVencimento") or _extrair_tag(xg, "c14_dataVencimento")
+
+        if len(cod_barras) < 44:
+            rejeicoes.append({
+                "documento_origem": doc_norm,
+                "chave_nfe": chave_nfe,
+                "uf": uf,
+                "situacao": sit_guia or "SEM_BARRAS",
+                "motivo": "SEFAZ não retornou código de barras oficial válido.",
+            })
+            continue
+
+        guias.append({
+            "documento_origem": doc_norm,
+            "chave_nfe": chave_nfe,
+            "uf_favorecida": uf,
+            "codigo_barras": cod_barras,
+            "linha_digitavel": lin_dig,
+            "numero_controle": num_ctrl,
+            "valor": float(val_str or 0),
+            "dt_vencimento": venc_str,
+        })
+
+    return {"em_processamento": False, "guias": guias, "rejeicoes": rejeicoes}
+
+
+def gerar_svg_i25(codigo: str) -> str:
+    padroes = {
+        "0": "NNWWN", "1": "WNNNW", "2": "NWNNW", "3": "WWNNN", "4": "NNWNW",
+        "5": "WNWNN", "6": "NWWNN", "7": "NNNWW", "8": "WNNWN", "9": "NWNWN",
+    }
+    cod = re.sub(r"\D", "", codigo or "")
+    if not cod or len(cod) % 2 != 0:
+        return ""
+
+    bars = ["1010"]
+    for i in range(0, len(cod), 2):
+        p1 = padroes[cod[i]]
+        p2 = padroes[cod[i + 1]]
+        for j in range(5):
+            bars.append("111" if p1[j] == "W" else "1")
+            bars.append("000" if p2[j] == "W" else "0")
+    bars.append("11101")
+    bin_str = "".join(bars)
+
+    rects: list[str] = []
+    x = 0.0
+    idx = 0
+    while idx < len(bin_str):
+        ch = bin_str[idx]
+        cnt = 0
+        while idx < len(bin_str) and bin_str[idx] == ch:
+            cnt += 1
+            idx += 1
+        w = cnt * 1.25
+        if ch == "1":
+            rects.append(f'<rect x="{x}" y="0" width="{w}" height="56" fill="#000"/>')
+        x += w
+    return f'<svg width="{x}" height="56" viewBox="0 0 {x} 56" xmlns="http://www.w3.org/2000/svg">{"".join(rects)}</svg>'
+
+
+def gerar_espelho_html_gnre(guia: dict[str, Any]) -> str:
+    ld_raw = re.sub(r"\D", "", str(guia.get("linha_digitavel") or guia.get("codigo_barras") or ""))
+    if len(ld_raw) == 48:
+        ld_fmt = f"{ld_raw[0:12]} {ld_raw[12:24]} {ld_raw[24:36]} {ld_raw[36:48]}"
+    elif len(ld_raw) == 44:
+        ld_fmt = f"{ld_raw[0:11]} {ld_raw[11:22]} {ld_raw[22:33]} {ld_raw[33:44]}"
+    else:
+        ld_fmt = ld_raw
+
+    svg_bc = gerar_svg_i25(str(guia.get("codigo_barras") or ""))
+    val_fmt = f"{float(guia.get('valor_total') or 0):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    return f"""<!DOCTYPE html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><title>GNRE NF {html.escape(str(guia.get('numero_nf')))} - {html.escape(str(guia.get('uf_favorecida')))}</title>
+<style>body{{font-family:Arial,sans-serif;font-size:12px;margin:24px;color:#111}}.box{{max-width:720px;border:2px solid #000;padding:14px}}table{{width:100%;border-collapse:collapse;margin:10px 0}}td{{border:1px solid #000;padding:6px}}.lbl{{font-size:9px;font-weight:700;color:#444;display:block}}.ld{{font-family:monospace;font-size:14px;font-weight:700;text-align:center;margin:14px 0}}</style>
+</head><body>
+<div class="box">
+  <div style="text-align:center;font-weight:700;font-size:14px;border-bottom:2px solid #000;padding-bottom:8px;">
+    GUIA NACIONAL DE RECOLHIMENTO DE TRIBUTOS ESTADUAIS — GNRE ({html.escape(str(guia.get('uf_favorecida')))})
+  </div>
+  <table>
+    <tr><td><span class="lbl">CONTRIBUINTE EMITENTE</span>{html.escape(str(guia.get('emit_razao') or '-'))}</td><td><span class="lbl">CNPJ</span>{html.escape(str(guia.get('emit_cnpj') or '-'))}</td></tr>
+    <tr><td><span class="lbl">RECEITA</span>{html.escape(str(guia.get('codigo_receita') or '100102'))}</td><td><span class="lbl">DOCUMENTO ORIGEM (NF-e)</span>NF {html.escape(str(guia.get('numero_nf')))}</td></tr>
+    <tr><td><span class="lbl">CHAVE NF-e</span>{html.escape(str(guia.get('chave_nfe') or '-'))}</td><td><span class="lbl">Nº CONTROLE / RECIBO</span>{html.escape(str(guia.get('numero_controle') or '-'))} / {html.escape(str(guia.get('recibo_lote') or '-'))}</td></tr>
+    <tr><td><span class="lbl">VENCIMENTO</span>{html.escape(str(guia.get('dt_vencimento') or '-'))}</td><td><span class="lbl">VALOR TOTAL</span><b>R$ {val_fmt}</b></td></tr>
+  </table>
+  <div class="ld">{html.escape(ld_fmt)}</div>
+  <div style="text-align:center;">{svg_bc}</div>
+</div>
+<script>window.print && setTimeout(()=>window.print(), 350);</script>
+</body></html>"""
+
+
+# ---------------------------------------------------------------------------
+# DUA-ES (SEFAZ Espírito Santo - SOAP 1.2)
+# ---------------------------------------------------------------------------
+
+def construir_xml_dua_emissao(dados_dua: dict[str, Any], ambiente: str = "PRODUCAO") -> str:
+    tp_amb = "1" if str(ambiente).upper() == "PRODUCAO" else "2"
+    cnpj_emi = re.sub(r"\D", "", str(dados_dua.get("emit_cnpj") or ""))
+    cnpj_pes = re.sub(r"\D", "", str(dados_dua.get("dest_doc") or cnpj_emi))
+    dt_emi = str(dados_dua.get("data_emissao_nf") or date.today().isoformat())
+    d_ref = dados_dua.get("d_ref") or f"{dt_emi[:4]}-{dt_emi[5:7]}"
+    d_ven = str(dados_dua.get("dt_vencimento") or date.today().isoformat())[:10]
+    d_pag = str(dados_dua.get("dt_pagamento") or d_ven)[:10]
+    ibge_limpo = str(dados_dua.get("dest_ibge") or "").strip()
+    c_mun = MUNICIPIOS_ES_MAP.get(ibge_limpo) or MUNICIPIOS_ES_MAP.get(ibge_limpo[:6]) or "57053"
+    num_nf = str(dados_dua.get("numero_nf") or "SEM_NUMERO")
+    chave = str(dados_dua.get("chave_nfe") or "")
+    x_inf = f"NF-e N. {num_nf} | Chave: {chave}"[:256].replace("<", "").replace(">", "")
+    v_rec = f"{Decimal(str(dados_dua.get('valor_total') or '0')):.2f}"
+    x_ide = f"NF {num_nf}"[:30]
+
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope" xmlns:duae="http://www.sefaz.es.gov.br/duae">
+   <soap:Header>
+      <duae:DuaServiceHeader>
+         <duae:versao>1.01</duae:versao>
+      </duae:DuaServiceHeader>
+   </soap:Header>
+   <soap:Body>
+      <duae:duaEmissao>
+         <duae:duaDadosMsg>
+          <emisDua versao="1.01" xmlns="http://www.sefaz.es.gov.br/duae">
+            <tpAmb>{tp_amb}</tpAmb>
+            <cnpjEmi>{_escape_xml(cnpj_emi)}</cnpjEmi>
+            <cnpjOrg>27080571000130</cnpjOrg>
+            <cArea>1902</cArea>
+            <cServ>3867</cServ>
+            <cnpjPes>{_escape_xml(cnpj_pes)}</cnpjPes>
+            <dRef>{_escape_xml(d_ref)}</dRef>
+            <dVen>{_escape_xml(d_ven)}</dVen>
+            <dPag>{_escape_xml(d_pag)}</dPag>
+            <cMun>{_escape_xml(c_mun)}</cMun>
+            <xInf>{_escape_xml(x_inf)}</xInf>
+            <vRec>{v_rec}</vRec>
+            <xIde>{_escape_xml(x_ide)}</xIde>
+            <fPix>true</fPix>
+          </emisDua>
+         </duae:duaDadosMsg>
+      </duae:duaEmissao>
+   </soap:Body>
+</soap:Envelope>""".strip()
+
+
+def emitir_dua_es(
+    dados_dua: dict[str, Any],
+    pfx_bytes: bytes,
+    senha: str,
+    ambiente: str = "PRODUCAO",
+) -> dict[str, str]:
+    amb_key = "PRODUCAO" if str(ambiente).upper() == "PRODUCAO" else "HOMOLOGACAO"
+    endpoint = URLS_SEFAZ_ES[amb_key]
+    soap_action = "http://www.sefaz.es.gov.br/duae/duaEmissao"
+
+    payload = construir_xml_dua_emissao(dados_dua, amb_key)
+    status_code, body = _post_soap_mtls(endpoint, soap_action, payload, pfx_bytes, senha, content_type_with_action=True, timeout=45)
+    if status_code != 200:
+        raise ValueError(f"Erro HTTP {status_code} ao comunicar com SEFAZ-ES.")
+
+    c_stat = _extrair_tag(body, "cStat")
+    x_motivo = _extrair_tag(body, "xMotivo") or "Motivo desconhecido"
+
+    if c_stat == "801":
+        d_pag = str(dados_dua.get("dt_pagamento") or dados_dua.get("dt_vencimento") or date.today().isoformat())
+        nova_ref = d_pag[:7]
+        dados_alt = dict(dados_dua, d_ref=nova_ref)
+        payload2 = construir_xml_dua_emissao(dados_alt, amb_key)
+        status_code, body = _post_soap_mtls(endpoint, soap_action, payload2, pfx_bytes, senha, content_type_with_action=True, timeout=45)
+        if status_code != 200:
+            raise ValueError(f"Erro HTTP {status_code} na retentativa SEFAZ-ES.")
+        c_stat = _extrair_tag(body, "cStat")
+        x_motivo = _extrair_tag(body, "xMotivo") or "Motivo desconhecido"
+
+    if c_stat != "105":
+        raise ValueError(f"Rejeição SEFAZ-ES (Código {c_stat or 'N/A'}): {x_motivo}")
+
+    n_dua = (_extrair_tag(body, "nDua") or "").strip()
+    n_bar = re.sub(r"\D", "", _extrair_tag(body, "nBar") or "")
+    if not n_dua or not n_bar:
+        raise ValueError("SEFAZ-ES não retornou nDua ou código de barras.")
+    return {"nDua": n_dua, "nBar": n_bar}
+
+
+def obter_pdf_dua_es(
+    n_dua: str,
+    cnpj: str,
+    pfx_bytes: bytes,
+    senha: str,
+    ambiente: str = "PRODUCAO",
+) -> bytes:
+    import base64
+
+    amb_key = "PRODUCAO" if str(ambiente).upper() == "PRODUCAO" else "HOMOLOGACAO"
+    tp_amb = "1" if amb_key == "PRODUCAO" else "2"
+    cnpj_limpo = re.sub(r"\D", "", str(cnpj or ""))
+    payload = f"""<?xml version="1.0" encoding="utf-8"?>
+<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope" xmlns:duae="http://www.sefaz.es.gov.br/duae">
+    <soap:Header>
+        <duae:DuaServiceHeader>
+            <duae:versao>1.01</duae:versao>
+        </duae:DuaServiceHeader>
+    </soap:Header>
+    <soap:Body>
+        <duae:duaObterPdf>
+            <duae:duaDadosMsg>
+                <obterPdfDua versao="1.01" xmlns="http://www.sefaz.es.gov.br/duae">
+                    <tpAmb>{tp_amb}</tpAmb>
+                    <nDua>{_escape_xml(n_dua)}</nDua>
+                    <cnpj>{_escape_xml(cnpj_limpo)}</cnpj>
+                </obterPdfDua>
+            </duae:duaDadosMsg>
+        </duae:duaObterPdf>
+    </soap:Body>
+</soap:Envelope>""".strip()
+
+    status_code, body = _post_soap_mtls(
+        URLS_SEFAZ_ES[amb_key],
+        "http://www.sefaz.es.gov.br/duae/duaObterPdf",
+        payload,
+        pfx_bytes,
+        senha,
+        content_type_with_action=True,
+        timeout=45,
+    )
+    if status_code != 200:
+        raise ValueError(f"Erro HTTP {status_code} ao obter PDF do DUA-ES.")
+    c_stat = _extrair_tag(body, "cStat")
+    if c_stat != "106":
+        raise ValueError(f"Erro ao obter PDF DUA-ES (Código {c_stat or 'N/A'}): {_extrair_tag(body, 'xMotivo') or ''}")
+    x_pdf = (_extrair_tag(body, "xPdf") or "").strip()
+    if not x_pdf:
+        raise ValueError("PDF DUA-ES em base64 não retornado.")
+    return base64.b64decode(x_pdf)
+
+
+# ---------------------------------------------------------------------------
+# Retorno SEFAZ-SP (DARE-SP .ZIP / .PDF)
+# ---------------------------------------------------------------------------
+
+def _calc_mod10(num: str) -> int:
+    soma = 0
+    peso = 2
+    for ch in reversed(num):
+        m = int(ch) * peso
+        soma += (m // 10 + m % 10) if m >= 10 else m
+        peso = 1 if peso == 2 else 2
+    return (10 - (soma % 10)) % 10
+
+
+def _calc_mod11_arrecadacao(num: str) -> int:
+    soma = 0
+    peso = 2
+    for ch in reversed(num):
+        soma += int(ch) * peso
+        peso = 2 if peso == 9 else peso + 1
+    resto = soma % 11
+    if resto in (0, 1):
+        return 0
+    if resto == 10:
+        return 1
+    return 11 - resto
+
+
+def montar_linha_digitavel_48_de_44(bar44: str) -> Optional[str]:
+    if not bar44 or len(bar44) != 44 or not bar44.startswith("8"):
+        return None
+    calc = _calc_mod10 if bar44[2] in ("6", "8") else _calc_mod11_arrecadacao
+    blocos = [bar44[0:11], bar44[11:22], bar44[22:33], bar44[33:44]]
+    return " ".join(f"{b}-{calc(b)}" for b in blocos)
+
+
+def _extrair_dare_texto(texto: str, nome_arquivo: str = "") -> Optional[dict[str, Any]]:
+    lin_dig: Optional[str] = None
+    cod_bar: Optional[str] = None
+
+    m_ld = re.search(r"(?<!\d)(85[689](?:[\s\-]*\d){45})(?!\d)", texto)
+    if m_ld:
+        digs48 = re.sub(r"\D", "", m_ld.group(1))
+        if len(digs48) == 48:
+            lin_dig = f"{digs48[0:11]}-{digs48[11]} {digs48[12:23]}-{digs48[23]} {digs48[24:35]}-{digs48[35]} {digs48[36:47]}-{digs48[47]}"
+            cod_bar = f"{digs48[0:11]}{digs48[12:23]}{digs48[24:35]}{digs48[36:47]}"
+
+    if not cod_bar:
+        m_44 = re.search(r"(?<!\d)(85[689]\d{41})(?!\d)", texto)
+        if m_44:
+            cod_bar = m_44.group(1)
+            lin_dig = montar_linha_digitavel_48_de_44(cod_bar)
+
+    if not cod_bar:
+        return None
+
+    nota_fiscal: Optional[str] = None
+    for pat in (
+        r"NOTA\s*FISCAL\s*[:\-º°]*\s*0*(\d{3,10})",
+        r"N[ºuúo°]*mero\s+da\s+Nota\s*Fiscal[\s:]*0*(\d{3,10})",
+        r"NF-?e?\s*[nº°:\-]+\s*0*(\d{3,10})",
+        r"Documento\s+de\s+Origem[\s:]*0*(\d{3,10})",
+    ):
+        m_nf = re.search(pat, texto, re.IGNORECASE)
+        if m_nf:
+            nota_fiscal = str(int(m_nf.group(1)))
+            break
+
+    if not nota_fiscal and nome_arquivo:
+        m_fn = re.search(r"(?:NF|NOTA|DARE)[_\-\s]*0*(\d{4,9})", os.path.basename(nome_arquivo), re.IGNORECASE)
+        if m_fn:
+            nota_fiscal = str(int(m_fn.group(1)))
+
+    chave_nfe: Optional[str] = None
+    for cand in re.findall(r"\b(\d{44})\b", texto):
+        if not re.match(r"^85[689]", cand) and cand != cod_bar and cand[20:22] == "55":
+            chave_nfe = cand
+            break
+
+    if not nota_fiscal and chave_nfe:
+        nota_fiscal = str(int(chave_nfe[25:34]))
+
+    dt_venc: Optional[str] = None
+    m_v = re.search(r"(?:07\s*-\s*)?Data\s+de\s+Vencimento[\s:]*(\d{2})/(\d{2})/(\d{4})", texto, re.IGNORECASE)
+    if m_v:
+        dt_venc = f"{m_v.group(3)}-{m_v.group(2)}-{m_v.group(1)}"
+
+    valor: Optional[float] = None
+    m_val = re.search(r"(?:08\s*-\s*)?Valor\s+Total(?:\s+do\s+Documento)?[\s:]*(?:R\$\s*)?([\d\.]+,\d{2})", texto, re.IGNORECASE)
+    if m_val:
+        valor = float(m_val.group(1).replace(".", "").replace(",", "."))
+    elif len(cod_bar) == 44 and cod_bar[2] in ("6", "8"):
+        cents = int(cod_bar[4:15])
+        if cents > 0:
+            valor = round(cents / 100.0, 2)
+
+    return {
+        "arquivo": os.path.basename(nome_arquivo or "dare_sp.pdf"),
+        "linha_digitavel": lin_dig,
+        "codigo_barras": cod_bar,
+        "nota_fiscal": nota_fiscal,
+        "chave_nfe": chave_nfe,
+        "dt_vencimento": dt_venc,
+        "valor": valor,
+    }
+
+
+def _extrair_dares_pdf_bytes(pdf_bytes: bytes, nome_arquivo: str) -> list[dict[str, Any]]:
+    reader = PdfReader(io.BytesIO(pdf_bytes))
+    itens: list[dict[str, Any]] = []
+    for idx, pg in enumerate(reader.pages):
+        txt = pg.extract_text() or ""
+        parsed = _extrair_dare_texto(txt, nome_arquivo)
+        if not parsed:
+            continue
+        if len(reader.pages) > 1:
+            writer = PdfWriter()
+            writer.add_page(pg)
+            buf = io.BytesIO()
+            writer.write(buf)
+            parsed["pdf_bytes"] = buf.getvalue()
+        else:
+            parsed["pdf_bytes"] = pdf_bytes
+        itens.append(parsed)
+
+    if not itens and len(reader.pages) > 1:
+        full_txt = "\n".join((pg.extract_text() or "") for pg in reader.pages)
+        parsed = _extrair_dare_texto(full_txt, nome_arquivo)
+        if parsed:
+            parsed["pdf_bytes"] = pdf_bytes
+            itens.append(parsed)
+    return itens
+
+
+def parse_retorno_dare_sp(raw_bytes: bytes, filename: str = "") -> list[dict[str, Any]]:
+    """Extrai guias DARE-SP de um arquivo .zip (com múltiplos PDFs) ou .pdf único."""
+    if not raw_bytes:
+        raise ValueError("Arquivo DARE-SP vazio.")
+
+    resultados: list[dict[str, Any]] = []
+    is_zip = raw_bytes[:4] == b"PK\x03\x04" or filename.lower().endswith(".zip")
+    if is_zip:
+        with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+            for info in zf.infolist():
+                if info.is_dir() or not info.filename.lower().endswith(".pdf"):
+                    continue
+                pdf_buf = zf.read(info.filename)
+                resultados.extend(_extrair_dares_pdf_bytes(pdf_buf, info.filename))
+    elif filename.lower().endswith(".pdf") or raw_bytes[:4] == b"%PDF":
+        resultados.extend(_extrair_dares_pdf_bytes(raw_bytes, filename or "dare_sp.pdf"))
+    else:
+        raise ValueError("Formato inválido. Envie o .ZIP ou .PDF gerado no portal DARE-SP.")
+
+    return resultados

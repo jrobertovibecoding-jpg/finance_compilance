@@ -150,7 +150,7 @@ def _servir_asset_pwa(filename: str, media_type: str, fallback: str | None = Non
         "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
         "Pragma": "no-cache",
         "Expires": "0",
-    } if filename in ("index.html", "sw.js") else None
+    } if filename in ("index.html", "sw.js", "gnre_module.js") else None
     return FileResponse(alvo, media_type=media_type, headers=headers)
 
 
@@ -197,6 +197,11 @@ def pwa_manifest():
 @app.get("/sw.js")
 def pwa_sw():
     return _servir_asset_pwa("sw.js", "application/javascript")
+
+
+@app.get("/gnre_module.js")
+def gnre_module_js():
+    return _servir_asset_pwa("gnre_module.js", "application/javascript")
 
 
 @app.get("/grupos_categorias.json")

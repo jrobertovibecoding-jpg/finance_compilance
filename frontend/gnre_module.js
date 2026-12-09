@@ -1,0 +1,538 @@
+(function () {
+  "use strict";
+
+  const GNRE_API = "/api/v2/gnre";
+  let _guias = [];
+  let _resumo = {};
+  let _filtroStatus = "TODOS";
+  let _selecionadas = new Set();
+
+  function escHtml(v) {
+    return String(v == null ? "" : v)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function fmtBRL(v) {
+    return Number(v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+  }
+
+  function hojeISO() {
+    return new Date().toISOString().slice(0, 10);
+  }
+
+  async function reqAuth(url, options) {
+    if (typeof window.apiFetch === "function") {
+      return window.apiFetch(url, options || {});
+    }
+    return fetch(url, Object.assign({ credentials: "include" }, options || {}));
+  }
+
+  function setStatusMsg(texto, tipo) {
+    const el = document.getElementById("gnre-modal-feedback");
+    if (!el) return;
+    if (!texto) {
+      el.style.display = "none";
+      el.textContent = "";
+      return;
+    }
+    const cores = {
+      ok: { bg: "#ecfdf5", bd: "#86efac", fg: "#065f46" },
+      erro: { bg: "#fef2f2", bd: "#fca5a5", fg: "#991b1b" },
+      info: { bg: "#eff6ff", bd: "#93c5fd", fg: "#1e40af" },
+    };
+    const c = cores[tipo] || cores.info;
+    el.style.display = "block";
+    el.style.background = c.bg;
+    el.style.borderColor = c.bd;
+    el.style.color = c.fg;
+    el.textContent = texto;
+  }
+
+  function garantirModalDom() {
+    if (document.getElementById("modal-gnre-emissao")) return;
+
+    const style = document.createElement("style");
+    style.id = "gnre-module-styles";
+    style.textContent = `
+      #modal-gnre-emissao { display:none; position:fixed; inset:0; z-index:9999; background:rgba(15,23,42,.62); align-items:center; justify-content:center; padding:16px; }
+      #modal-gnre-emissao.aberto { display:flex; }
+      #modal-gnre-emissao .gnre-box { background:#fff; width:min(1180px, 98vw); max-height:92vh; border-radius:8px; box-shadow:0 24px 60px rgba(0,0,0,.35); display:flex; flex-direction:column; overflow:hidden; font-family:inherit; }
+      #modal-gnre-emissao .gnre-head { background:linear-gradient(135deg,#0f766e,#0369a1); color:#fff; padding:12px 18px; display:flex; justify-content:space-between; align-items:center; gap:12px; }
+      #modal-gnre-emissao .gnre-body { padding:14px 18px; overflow-y:auto; display:flex; flex-direction:column; gap:12px; background:#f8fafc; }
+      #modal-gnre-emissao .gnre-kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:8px; }
+      #modal-gnre-emissao .gnre-kpi { background:#fff; border:1px solid #cbd5e1; border-radius:6px; padding:8px 10px; }
+      #modal-gnre-emissao .gnre-kpi span { display:block; font-size:10px; font-weight:700; color:#64748b; text-transform:uppercase; }
+      #modal-gnre-emissao .gnre-kpi strong { font-size:15px; color:#0f172a; }
+      #modal-gnre-emissao .gnre-card { background:#fff; border:1px solid #cbd5e1; border-radius:6px; padding:10px 12px; display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end; justify-content:space-between; }
+      #modal-gnre-emissao .gnre-lbl { display:block; font-size:10px; font-weight:700; color:#475569; margin-bottom:3px; text-transform:uppercase; }
+      #modal-gnre-emissao .gnre-inp { border:1px solid #cbd5e1; border-radius:4px; padding:5px 8px; font-size:12px; background:#fff; }
+      #modal-gnre-emissao .gnre-btn { border:1px solid transparent; border-radius:4px; padding:6px 11px; font-size:11px; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:5px; }
+      #modal-gnre-emissao .gnre-btn:disabled { opacity:.55; cursor:not-allowed; }
+      #modal-gnre-emissao .gnre-tabs { display:flex; gap:6px; flex-wrap:wrap; }
+      #modal-gnre-emissao .gnre-tab { background:#fff; border:1px solid #cbd5e1; border-radius:999px; padding:4px 11px; font-size:11px; font-weight:600; cursor:pointer; color:#334155; }
+      #modal-gnre-emissao .gnre-tab.ativo { background:#0f766e; color:#fff; border-color:#0f766e; }
+      #modal-gnre-emissao .gnre-tbl-wrap { background:#fff; border:1px solid #cbd5e1; border-radius:6px; overflow:auto; max-height:42vh; }
+      #modal-gnre-emissao table { width:100%; border-collapse:collapse; font-size:11px; }
+      #modal-gnre-emissao th { position:sticky; top:0; background:#f1f5f9; color:#334155; text-align:left; padding:7px 8px; border-bottom:1px solid #cbd5e1; font-weight:700; }
+      #modal-gnre-emissao td { padding:6px 8px; border-bottom:1px solid #e2e8f0; vertical-align:middle; }
+      #modal-gnre-emissao .badge { display:inline-block; padding:2px 6px; border-radius:4px; font-size:10px; font-weight:700; }
+    `;
+    document.head.appendChild(style);
+
+    const wrap = document.createElement("div");
+    wrap.id = "modal-gnre-emissao";
+    wrap.innerHTML = `
+      <div class="gnre-box" role="dialog" aria-modal="true" aria-label="Emissão de GNRE, DUA-ES e DARE-SP">
+        <div class="gnre-head">
+          <div>
+            <div style="font-size:15px;font-weight:800;">🧾 Emissor de Guias Interestaduais — GNRE v2.00 • DUA-ES • Lote DARE-SP</div>
+            <div style="font-size:11px;opacity:.9;">Extração de DIFAL/FCP via XML de NF-e, transmissão mTLS (Certificado A1) e lançamento automático no Contas a Pagar</div>
+          </div>
+          <button type="button" onclick="fecharModalGnreEmissao()" style="background:rgba(255,255,255,.18);color:#fff;border:none;border-radius:4px;padding:5px 10px;font-weight:700;cursor:pointer;">✕ Fechar</button>
+        </div>
+
+        <div class="gnre-body">
+          <div class="gnre-kpis" id="gnre-kpis"></div>
+
+          <div id="gnre-modal-feedback" style="display:none;border:1px solid;border-radius:6px;padding:8px 11px;font-size:12px;font-weight:600;"></div>
+
+          <div class="gnre-card">
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
+              <div>
+                <label class="gnre-lbl">1. Importar XML(s) ou .ZIP de NF-e (DIFAL/FCP)</label>
+                <input type="file" id="gnre-input-nfes" accept=".xml,.zip" multiple class="gnre-inp">
+              </div>
+              <div>
+                <label class="gnre-lbl">Vencimento / Pagamento</label>
+                <input type="date" id="gnre-dt-vencimento" class="gnre-inp" value="${hojeISO()}">
+              </div>
+              <div>
+                <label class="gnre-lbl">Ambiente Webservice</label>
+                <select id="gnre-ambiente" class="gnre-inp">
+                  <option value="PRODUCAO">Produção (Oficial)</option>
+                  <option value="HOMOLOGACAO">Homologação (Teste)</option>
+                </select>
+              </div>
+              <button type="button" id="gnre-btn-importar" class="gnre-btn" style="background:#0284c7;color:#fff;">📥 Carregar NF-es</button>
+            </div>
+            <label style="display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:#1e293b;cursor:pointer;">
+              <input type="checkbox" id="gnre-chk-lancar-auto" checked>
+              Lançar automaticamente no Contas a Pagar após emissão/retorno
+            </label>
+          </div>
+
+          <div class="gnre-card" style="background:#f1f5f9;">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <button type="button" id="gnre-btn-emitir" class="gnre-btn" style="background:#0f766e;color:#fff;">⚡ Emitir Selecionadas (GNRE / DUA-ES)</button>
+              <button type="button" id="gnre-btn-lote-sp" class="gnre-btn" style="background:#7c3aed;color:#fff;">📄 Baixar Lote XML SP</button>
+              <button type="button" id="gnre-btn-retorno-sp" class="gnre-btn" style="background:#b45309;color:#fff;">📎 Importar Retorno DARE-SP (.zip / .pdf)</button>
+              <input type="file" id="gnre-input-retorno-sp" accept=".zip,.pdf" style="display:none;">
+              <button type="button" id="gnre-btn-atualizar" class="gnre-btn" style="background:#fff;border-color:#cbd5e1;color:#334155;">🔄 Atualizar</button>
+            </div>
+            <div class="gnre-tabs" id="gnre-tabs">
+              <button type="button" class="gnre-tab ativo" data-filtro="TODOS">Todas</button>
+              <button type="button" class="gnre-tab" data-filtro="PENDENTES">Pendentes / SP</button>
+              <button type="button" class="gnre-tab" data-filtro="EMITIDA">Emitidas</button>
+              <button type="button" class="gnre-tab" data-filtro="LANCADO">Lançadas no CP</button>
+              <button type="button" class="gnre-tab" data-filtro="ERRO">Erros</button>
+            </div>
+          </div>
+
+          <div class="gnre-tbl-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:28px;"><input type="checkbox" id="gnre-chk-todas" title="Selecionar todas visíveis"></th>
+                  <th>NF-e</th>
+                  <th>UF / Guia</th>
+                  <th>Destinatário / IBGE</th>
+                  <th>DIFAL / FCP</th>
+                  <th>Total</th>
+                  <th>Vencimento</th>
+                  <th>Status &amp; Retorno SEFAZ</th>
+                  <th>Código de Barras / Controle</th>
+                  <th style="text-align:right;">Ações</th>
+                </tr>
+              </thead>
+              <tbody id="gnre-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(wrap);
+
+    wrap.addEventListener("click", function (ev) {
+      if (ev.target === wrap) fecharModalGnreEmissao();
+    });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape" && wrap.classList.contains("aberto")) {
+        fecharModalGnreEmissao();
+      }
+    });
+
+    document.getElementById("gnre-btn-importar").addEventListener("click", importarNfes);
+    document.getElementById("gnre-btn-emitir").addEventListener("click", emitirSelecionadas);
+    document.getElementById("gnre-btn-lote-sp").addEventListener("click", baixarLoteSpXml);
+    document.getElementById("gnre-btn-retorno-sp").addEventListener("click", function () {
+      document.getElementById("gnre-input-retorno-sp").click();
+    });
+    document.getElementById("gnre-input-retorno-sp").addEventListener("change", importarRetornoSp);
+    document.getElementById("gnre-btn-atualizar").addEventListener("click", carregarGuias);
+    document.getElementById("gnre-chk-todas").addEventListener("change", function (ev) {
+      const visiveis = filtrarLista();
+      if (ev.target.checked) {
+        visiveis.forEach((g) => _selecionadas.add(g.id));
+      } else {
+        visiveis.forEach((g) => _selecionadas.delete(g.id));
+      }
+      renderTabela();
+    });
+    document.getElementById("gnre-tabs").addEventListener("click", function (ev) {
+      const btn = ev.target.closest(".gnre-tab");
+      if (!btn) return;
+      _filtroStatus = btn.getAttribute("data-filtro") || "TODOS";
+      document.querySelectorAll("#gnre-tabs .gnre-tab").forEach((b) => {
+        b.classList.toggle("ativo", b === btn);
+      });
+      renderTabela();
+    });
+  }
+
+  function filtrarLista() {
+    if (_filtroStatus === "TODOS") return _guias;
+    if (_filtroStatus === "PENDENTES") {
+      return _guias.filter((g) => ["PENDENTE_EMISSAO", "AGUARDANDO_DARE_SP", "PROCESSANDO"].includes(g.status));
+    }
+    return _guias.filter((g) => g.status === _filtroStatus);
+  }
+
+  function badgeStatus(st) {
+    const mapa = {
+      PENDENTE_EMISSAO: { bg: "#fef3c7", fg: "#92400e", txt: "Pendente Emissão" },
+      AGUARDANDO_DARE_SP: { bg: "#ede9fe", fg: "#5b21b6", txt: "Aguardando DARE-SP" },
+      PROCESSANDO: { bg: "#dbeafe", fg: "#1e40af", txt: "Processando SEFAZ" },
+      EMITIDA: { bg: "#d1fae5", fg: "#065f46", txt: "Emitida (Pronta p/ CP)" },
+      LANCADO: { bg: "#dcfce7", fg: "#166534", txt: "Lançada no CP" },
+      ERRO: { bg: "#fee2e2", fg: "#991b1b", txt: "Erro / Rejeição" },
+    };
+    const m = mapa[st] || { bg: "#e2e8f0", fg: "#334155", txt: st };
+    return `<span class="badge" style="background:${m.bg};color:${m.fg};">${escHtml(m.txt)}</span>`;
+  }
+
+  function renderKpis() {
+    const el = document.getElementById("gnre-kpis");
+    if (!el) return;
+    el.innerHTML = `
+      <div class="gnre-kpi"><span>Total Importadas</span><strong>${Number(_resumo.total_guias || 0)}</strong></div>
+      <div class="gnre-kpi"><span>Pendentes / SP</span><strong style="color:#b45309;">${Number(_resumo.pendentes || 0)}</strong></div>
+      <div class="gnre-kpi"><span>Emitidas</span><strong style="color:#0f766e;">${Number(_resumo.emitidas || 0)}</strong></div>
+      <div class="gnre-kpi"><span>Lançadas no CP</span><strong style="color:#166534;">${Number(_resumo.lancadas || 0)}</strong></div>
+      <div class="gnre-kpi"><span>Valor Total DIFAL/FCP</span><strong>${fmtBRL(_resumo.valor_total || 0)}</strong></div>
+    `;
+  }
+
+  function renderTabela() {
+    const tbody = document.getElementById("gnre-tbody");
+    if (!tbody) return;
+    const lista = filtrarLista();
+    if (!lista.length) {
+      tbody.innerHTML = `<tr><td colspan="10" style="text-align:center;padding:24px;color:#64748b;">Nenhuma guia neste filtro. Importe arquivos .xml ou .zip de NF-e acima.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = lista
+      .map((g) => {
+        const chk = _selecionadas.has(g.id) ? "checked" : "";
+        const ufCor = g.uf_favorecida === "SP" ? "#7c3aed" : g.uf_favorecida === "ES" ? "#0369a1" : "#0f766e";
+        const barInfo = g.linha_digitavel || g.codigo_barras || g.numero_controle || "-";
+        const acoes = [];
+        if (g.tem_documento) {
+          acoes.push(`<button type="button" class="gnre-btn" data-acao="doc" data-id="${escHtml(g.id)}" style="background:#e0f2fe;color:#0369a1;padding:4px 7px;" title="Abrir PDF ou Espelho">🖨️ Guia</button>`);
+        }
+        if (g.status !== "LANCADO" && (g.codigo_barras || g.status === "EMITIDA")) {
+          acoes.push(`<button type="button" class="gnre-btn" data-acao="lancar" data-id="${escHtml(g.id)}" style="background:#dcfce7;color:#166534;padding:4px 7px;" title="Lançar no Contas a Pagar">💸 Lançar</button>`);
+        }
+        if (g.status !== "LANCADO") {
+          acoes.push(`<button type="button" class="gnre-btn" data-acao="excluir" data-id="${escHtml(g.id)}" style="background:#fee2e2;color:#991b1b;padding:4px 7px;" title="Remover guia">🗑️</button>`);
+        }
+        return `
+          <tr>
+            <td><input type="checkbox" class="gnre-row-chk" data-id="${escHtml(g.id)}" ${chk}></td>
+            <td><strong>${escHtml(g.numero_nf)}</strong><div style="color:#64748b;font-size:10px;">${escHtml(g.data_emissao_nf || "")}</div></td>
+            <td>
+              <span class="badge" style="background:${ufCor};color:#fff;">${escHtml(g.uf_favorecida)}</span>
+              <div style="font-size:10px;color:#475569;margin-top:2px;">${escHtml(g.tipo_guia)}</div>
+            </td>
+            <td>
+              <div style="max-width:190px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${escHtml(g.dest_nome || "")}">${escHtml(g.dest_nome || "-")}</div>
+              <div style="font-size:10px;color:#64748b;">${escHtml(g.dest_municipio || "")} ${g.dest_ibge ? "• " + escHtml(g.dest_ibge) : ""}</div>
+            </td>
+            <td>
+              <div>DIFAL: ${fmtBRL(g.valor_difal)}</div>
+              <div style="font-size:10px;color:#64748b;">FCP: ${fmtBRL(g.valor_fcp)}</div>
+            </td>
+            <td><strong>${fmtBRL(g.valor_total)}</strong></td>
+            <td>${escHtml(g.dt_vencimento || "-")}</td>
+            <td>
+              ${badgeStatus(g.status)}
+              ${g.mensagem_sefaz ? `<div style="font-size:10px;color:#475569;max-width:210px;margin-top:2px;">${escHtml(g.mensagem_sefaz)}</div>` : ""}
+            </td>
+            <td style="font-family:monospace;font-size:10px;max-width:170px;word-break:break-all;">${escHtml(barInfo)}</td>
+            <td style="text-align:right;white-space:nowrap;">${acoes.join(" ")}</td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    tbody.querySelectorAll(".gnre-row-chk").forEach((el) => {
+      el.addEventListener("change", function () {
+        const id = el.getAttribute("data-id");
+        if (el.checked) _selecionadas.add(id);
+        else _selecionadas.delete(id);
+      });
+    });
+
+    tbody.querySelectorAll("button[data-acao]").forEach((btn) => {
+      btn.addEventListener("click", function () {
+        const acao = btn.getAttribute("data-acao");
+        const id = btn.getAttribute("data-id");
+        if (acao === "doc") abrirDocumentoGuia(id);
+        else if (acao === "lancar") lancarGuiaIndividual(id);
+        else if (acao === "excluir") excluirGuia(id);
+      });
+    });
+  }
+
+  async function carregarGuias() {
+    try {
+      const resp = await reqAuth(`${GNRE_API}/guias`);
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        throw new Error(err.detail || `Erro HTTP ${resp.status}`);
+      }
+      const data = await resp.json();
+      _guias = data.guias || [];
+      _resumo = data.resumo || {};
+      renderKpis();
+      renderTabela();
+    } catch (e) {
+      setStatusMsg(`Falha ao carregar guias: ${e.message}`, "erro");
+    }
+  }
+
+  async function importarNfes() {
+    const input = document.getElementById("gnre-input-nfes");
+    if (!input || !input.files || !input.files.length) {
+      setStatusMsg("Selecione ao menos um arquivo .xml ou .zip de NF-e.", "erro");
+      return;
+    }
+    const fd = new FormData();
+    Array.from(input.files).forEach((f) => fd.append("arquivos", f));
+    const dtVenc = document.getElementById("gnre-dt-vencimento").value;
+    if (dtVenc) fd.append("dt_vencimento", dtVenc);
+
+    setStatusMsg("Lendo XMLs e extraindo DIFAL / FCP...", "info");
+    try {
+      const resp = await reqAuth(`${GNRE_API}/importar-nfe`, { method: "POST", body: fd });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.detail || `Erro HTTP ${resp.status}`);
+
+      (data.importadas || []).forEach((g) => _selecionadas.add(g.id));
+      input.value = "";
+      const msgs = [`${(data.importadas || []).length} guia(s) carregada(s).`];
+      if ((data.ignoradas || []).length) msgs.push(`${data.ignoradas.length} já emitida(s)/ignorada(s).`);
+      if ((data.erros || []).length) msgs.push(`${data.erros.length} rejeitada(s): ${data.erros[0].erro}`);
+      setStatusMsg(msgs.join(" "), (data.erros || []).length && !(data.importadas || []).length ? "erro" : "ok");
+      await carregarGuias();
+    } catch (e) {
+      setStatusMsg(`Erro na importação: ${e.message}`, "erro");
+    }
+  }
+
+  async function emitirSelecionadas() {
+    let ids = Array.from(_selecionadas);
+    if (!ids.length) {
+      ids = _guias
+        .filter((g) => ["PENDENTE_EMISSAO", "ERRO", "PROCESSANDO"].includes(g.status))
+        .map((g) => g.id);
+    }
+    if (!ids.length) {
+      setStatusMsg("Selecione ao menos uma guia pendente para transmitir à SEFAZ.", "erro");
+      return;
+    }
+
+    const ambiente = document.getElementById("gnre-ambiente").value || "PRODUCAO";
+    const dtVenc = document.getElementById("gnre-dt-vencimento").value || hojeISO();
+    const lancarAuto = document.getElementById("gnre-chk-lancar-auto").checked;
+
+    const btn = document.getElementById("gnre-btn-emitir");
+    btn.disabled = true;
+    setStatusMsg(`Transmitindo ${ids.length} guia(s) com Certificado A1 (${ambiente})...`, "info");
+
+    try {
+      const resp = await reqAuth(`${GNRE_API}/emitir`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          guia_ids: ids,
+          ambiente: ambiente,
+          dt_vencimento: dtVenc,
+          dt_pagamento: dtVenc,
+          lancar_automatico: lancarAuto,
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.detail || `Erro HTTP ${resp.status}`);
+
+      const qtdOk = (data.emitidas || []).length;
+      const qtdErr = (data.erros || []).length;
+      const qtdAv = (data.avisos || []).length;
+      const partes = [`${qtdOk} emitida(s)`];
+      if (qtdAv) partes.push(`${qtdAv} em fluxo SP / processamento`);
+      if (qtdErr) partes.push(`${qtdErr} com erro (${data.erros[0].erro})`);
+      setStatusMsg(`Retorno SEFAZ: ${partes.join(" • ")}.`, qtdErr && !qtdOk ? "erro" : "ok");
+
+      await carregarGuias();
+      if (qtdOk && lancarAuto && typeof window.carregarDadosIniciais === "function") {
+        await window.carregarDadosIniciais();
+      }
+    } catch (e) {
+      setStatusMsg(`Falha ao emitir: ${e.message}`, "erro");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function baixarLoteSpXml() {
+    const dtVenc = document.getElementById("gnre-dt-vencimento").value || hojeISO();
+    const spSelecionadas = Array.from(_selecionadas).filter((id) => {
+      const g = _guias.find((x) => x.id === id);
+      return g && g.uf_favorecida === "SP";
+    });
+
+    setStatusMsg("Gerando arquivo LOTE_SP_GNRE.xml...", "info");
+    try {
+      const resp = await reqAuth(`${GNRE_API}/lote-sp-xml`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          guia_ids: spSelecionadas,
+          dt_vencimento: dtVenc,
+          dt_pagamento: dtVenc,
+        }),
+      });
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        throw new Error(err.detail || `Erro HTTP ${resp.status}`);
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `LOTE_SP_GNRE_${dtVenc}.xml`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      setStatusMsg("XML de Lote São Paulo baixado! Suba no portal DARE-SP e depois importe o retorno .zip/.pdf aqui.", "ok");
+    } catch (e) {
+      setStatusMsg(`Erro ao gerar Lote SP: ${e.message}`, "erro");
+    }
+  }
+
+  async function importarRetornoSp(ev) {
+    const input = ev.target;
+    if (!input.files || !input.files.length) return;
+    const fd = new FormData();
+    fd.append("arquivo", input.files[0]);
+    fd.append("lancar_automatico", document.getElementById("gnre-chk-lancar-auto").checked ? "true" : "false");
+
+    setStatusMsg("Lendo retorno DARE-SP (.zip / .pdf) e vinculando códigos de barras...", "info");
+    try {
+      const resp = await reqAuth(`${GNRE_API}/importar-retorno-sp`, { method: "POST", body: fd });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.detail || `Erro HTTP ${resp.status}`);
+
+      const vinc = (data.vinculadas || []).length;
+      const nEnc = (data.nao_encontradas || []).length;
+      setStatusMsg(
+        `Retorno DARE-SP processado: ${vinc} guia(s) vinculada(s) e pronta(s)${nEnc ? `, ${nEnc} sem NF correspondente no sistema` : ""}.`,
+        vinc ? "ok" : "erro"
+      );
+      await carregarGuias();
+      if (vinc && document.getElementById("gnre-chk-lancar-auto").checked && typeof window.carregarDadosIniciais === "function") {
+        await window.carregarDadosIniciais();
+      }
+    } catch (e) {
+      setStatusMsg(`Erro no retorno DARE-SP: ${e.message}`, "erro");
+    } finally {
+      input.value = "";
+    }
+  }
+
+  async function abrirDocumentoGuia(guiaId) {
+    try {
+      const resp = await reqAuth(`${GNRE_API}/guias/${encodeURIComponent(guiaId)}/documento`);
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        throw new Error(err.detail || `Erro HTTP ${resp.status}`);
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      window.open(url, "_blank", "noopener");
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) {
+      setStatusMsg(`Não foi possível abrir o documento: ${e.message}`, "erro");
+    }
+  }
+
+  async function lancarGuiaIndividual(guiaId) {
+    try {
+      const resp = await reqAuth(`${GNRE_API}/guias/${encodeURIComponent(guiaId)}/lancar`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.detail || `Erro HTTP ${resp.status}`);
+
+      setStatusMsg("Guia lançada automaticamente no Contas a Pagar!", "ok");
+      await carregarGuias();
+      if (typeof window.carregarDadosIniciais === "function") {
+        await window.carregarDadosIniciais();
+      }
+    } catch (e) {
+      setStatusMsg(`Erro ao lançar guia: ${e.message}`, "erro");
+    }
+  }
+
+  async function excluirGuia(guiaId) {
+    try {
+      const resp = await reqAuth(`${GNRE_API}/guias/${encodeURIComponent(guiaId)}`, { method: "DELETE" });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.detail || `Erro HTTP ${resp.status}`);
+      _selecionadas.delete(guiaId);
+      await carregarGuias();
+    } catch (e) {
+      setStatusMsg(`Erro ao excluir guia: ${e.message}`, "erro");
+    }
+  }
+
+  window.abrirModalGnreEmissao = async function () {
+    garantirModalDom();
+    const modal = document.getElementById("modal-gnre-emissao");
+    modal.classList.add("aberto");
+    setStatusMsg("", "info");
+    await carregarGuias();
+  };
+
+  window.fecharModalGnreEmissao = function () {
+    const modal = document.getElementById("modal-gnre-emissao");
+    if (modal) modal.classList.remove("aberto");
+  };
+})();

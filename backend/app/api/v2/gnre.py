@@ -1,0 +1,789 @@
+from __future__ import annotations
+
+import base64
+from datetime import date
+from decimal import Decimal
+import io
+import re
+import time
+from typing import Any, List, Optional
+import zipfile
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
+from pydantic import BaseModel, Field
+from sqlalchemy import desc
+from sqlalchemy.orm import Session
+
+from ...core import gnre_engine
+from ...core.auth_v2 import TenantContext, require_v2_roles
+from ...core.sefaz_dfe import descriptografar_bytes, descriptografar_texto
+from ...db.models import CertificadoDigital, Empresa, GnreGuia, Titulo
+from ...db.session import get_db
+from .deps import extrair_ip, registrar_audit_v2, to_dec
+
+router = APIRouter(prefix="/gnre", tags=["GNRE / DUA-ES / DARE-SP"])
+
+
+class EmitirGuiasRequest(BaseModel):
+    guia_ids: list[str] = Field(default_factory=list)
+    ambiente: str = Field(default="PRODUCAO", pattern="^(PRODUCAO|HOMOLOGACAO)$")
+    dt_vencimento: Optional[str] = Field(default=None, max_length=20)
+    dt_pagamento: Optional[str] = Field(default=None, max_length=20)
+    lancar_automatico: bool = True
+
+
+class LoteSpXmlRequest(BaseModel):
+    guia_ids: list[str] = Field(default_factory=list)
+    dt_vencimento: Optional[str] = Field(default=None, max_length=20)
+    dt_pagamento: Optional[str] = Field(default=None, max_length=20)
+
+
+class LancarGuiaRequest(BaseModel):
+    dt_vencimento: Optional[str] = Field(default=None, max_length=20)
+    codigo_barras: Optional[str] = Field(default=None, max_length=100)
+    observacao: Optional[str] = Field(default=None, max_length=500)
+
+
+def _limpar_digitos(valor: Optional[str]) -> str:
+    return re.sub(r"\D", "", str(valor or ""))
+
+
+def _normalizar_num_nf(valor: Optional[str]) -> str:
+    dig = _limpar_digitos(valor)
+    return str(int(dig)) if dig else str(valor or "").strip()
+
+
+def _parse_data_iso(valor: Optional[str], fallback: Optional[date] = None) -> date:
+    raw = str(valor or "").strip()[:10]
+    if raw:
+        try:
+            return date.fromisoformat(raw)
+        except ValueError:
+            pass
+    return fallback or date.today()
+
+
+def _guia_para_dict(g: GnreGuia) -> dict[str, Any]:
+    return {
+        "id": g.id,
+        "chave_nfe": g.chave_nfe,
+        "numero_nf": g.numero_nf,
+        "serie_nf": g.serie_nf,
+        "data_emissao_nf": g.data_emissao_nf,
+        "uf_favorecida": g.uf_favorecida,
+        "tipo_guia": g.tipo_guia,
+        "codigo_receita": g.codigo_receita,
+        "emit_cnpj": g.emit_cnpj,
+        "emit_razao": g.emit_razao,
+        "dest_nome": g.dest_nome,
+        "dest_doc": g.dest_doc,
+        "dest_municipio": g.dest_municipio,
+        "dest_ibge": g.dest_ibge,
+        "valor_difal": float(g.valor_difal or 0),
+        "valor_fcp": float(g.valor_fcp or 0),
+        "valor_total": float(g.valor_total or 0),
+        "dt_vencimento": g.dt_vencimento,
+        "dt_pagamento": g.dt_pagamento,
+        "status": g.status,
+        "ambiente": g.ambiente,
+        "recibo_lote": g.recibo_lote,
+        "numero_controle": g.numero_controle,
+        "codigo_barras": g.codigo_barras,
+        "linha_digitavel": g.linha_digitavel,
+        "mensagem_sefaz": g.mensagem_sefaz,
+        "tem_documento": bool(g.pdf_b64 or g.html_espelho or g.codigo_barras),
+        "tem_pdf": bool(g.pdf_b64),
+        "titulo_id": g.titulo_id,
+        "criado_em": g.criado_em.isoformat() if g.criado_em else None,
+    }
+
+
+def _guia_para_engine_dict(
+    g: GnreGuia,
+    dt_venc_override: Optional[str] = None,
+    dt_pgto_override: Optional[str] = None,
+) -> dict[str, Any]:
+    hoje = date.today().isoformat()
+    dt_venc = (dt_venc_override or g.dt_vencimento or hoje)[:10]
+    dt_pgto = (dt_pgto_override or g.dt_pagamento or dt_venc)[:10]
+    return {
+        "chave_nfe": g.chave_nfe,
+        "numero_nf": g.numero_nf,
+        "serie_nf": g.serie_nf,
+        "data_emissao_nf": g.data_emissao_nf or hoje,
+        "uf_favorecida": g.uf_favorecida,
+        "tipo_guia": g.tipo_guia,
+        "codigo_receita": g.codigo_receita,
+        "emit_cnpj": g.emit_cnpj or "",
+        "emit_razao": g.emit_razao or "",
+        "emit_endereco": g.emit_endereco or "",
+        "emit_municipio": g.emit_municipio or "",
+        "emit_uf": g.emit_uf or "BA",
+        "emit_cep": g.emit_cep or "",
+        "dest_nome": g.dest_nome or "",
+        "dest_doc": g.dest_doc or "",
+        "dest_tipo_doc": g.dest_tipo_doc or "CPF",
+        "dest_municipio": g.dest_municipio or "",
+        "dest_ibge": g.dest_ibge or "",
+        "valor_difal": g.valor_difal or Decimal("0.00"),
+        "valor_fcp": g.valor_fcp or Decimal("0.00"),
+        "valor_total": g.valor_total or Decimal("0.00"),
+        "dt_vencimento": dt_venc,
+        "dt_pagamento": dt_pgto,
+        "numero_controle": g.numero_controle or "",
+        "recibo_lote": g.recibo_lote or "",
+        "codigo_barras": g.codigo_barras or "",
+        "linha_digitavel": g.linha_digitavel or "",
+    }
+
+
+def _obter_certificado_a1(db: Session, tenant_id: str) -> tuple[bytes, str, CertificadoDigital]:
+    cert = (
+        db.query(CertificadoDigital)
+        .filter(CertificadoDigital.tenant_id == tenant_id, CertificadoDigital.ativo.is_(True))
+        .order_by(desc(CertificadoDigital.criado_em))
+        .first()
+    )
+    if not cert:
+        raise HTTPException(
+            status_code=400,
+            detail="Nenhum Certificado Digital A1 ativo encontrado neste workspace. Cadastre em SEFAZ Direto (A1).",
+        )
+    try:
+        pfx_bytes = descriptografar_bytes(cert.pfx_criptografado)
+        senha = descriptografar_texto(cert.senha_criptografada)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Falha ao descriptografar Certificado A1: {exc}")
+    return pfx_bytes, senha, cert
+
+
+def _obter_dados_empresa(db: Session, tenant_id: str, emit_cnpj: Optional[str] = None) -> dict[str, Any]:
+    alvo = _limpar_digitos(emit_cnpj)
+    empresas = (
+        db.query(Empresa)
+        .filter(Empresa.tenant_id == tenant_id, Empresa.ativo.is_(True))
+        .order_by(Empresa.criado_em.asc())
+        .all()
+    )
+    escolhida: Optional[Empresa] = None
+    if alvo:
+        for e in empresas:
+            if _limpar_digitos(e.cnpj) == alvo:
+                escolhida = e
+                break
+    if not escolhida and empresas:
+        escolhida = empresas[0]
+    if not escolhida:
+        return {"cnpj": alvo, "uf": "BA"}
+    return {
+        "id": escolhida.id,
+        "cnpj": _limpar_digitos(escolhida.cnpj) or alvo,
+        "razao_social": escolhida.razao_social,
+        "uf": (escolhida.uf or "BA").upper(),
+    }
+
+
+def _resolver_empresa_titulo(db: Session, tenant_id: str, emit_cnpj: Optional[str] = None) -> Empresa:
+    alvo = _limpar_digitos(emit_cnpj)
+    empresas = (
+        db.query(Empresa)
+        .filter(Empresa.tenant_id == tenant_id, Empresa.ativo.is_(True))
+        .order_by(Empresa.criado_em.asc())
+        .all()
+    )
+    if alvo:
+        for e in empresas:
+            if _limpar_digitos(e.cnpj) == alvo:
+                return e
+    if empresas:
+        return empresas[0]
+    raise HTTPException(status_code=400, detail="Nenhuma empresa ativa cadastrada neste workspace.")
+
+
+def _lancar_guia_como_titulo(
+    db: Session,
+    tenant_id: str,
+    usuario: Any,
+    guia: GnreGuia,
+    ip: str = "",
+    observacao_extra: Optional[str] = None,
+) -> Titulo:
+    if guia.titulo_id:
+        existente = (
+            db.query(Titulo)
+            .filter(Titulo.id == guia.titulo_id, Titulo.tenant_id == tenant_id)
+            .first()
+        )
+        if existente:
+            guia.status = "LANCADO"
+            return existente
+
+    valor_dec = to_dec(guia.valor_total)
+    if valor_dec <= 0:
+        raise HTTPException(status_code=400, detail=f"Guia NF {guia.numero_nf} possui valor zerado.")
+
+    emp = _resolver_empresa_titulo(db, tenant_id, guia.emit_cnpj)
+    dt_emi = _parse_data_iso(guia.data_emissao_nf)
+    dt_venc = _parse_data_iso(guia.dt_vencimento, fallback=date.today())
+
+    cod_barras = _limpar_digitos(guia.linha_digitavel or guia.codigo_barras)[:80] or None
+    num_doc = f"{guia.tipo_guia}-{guia.uf_favorecida}-NF{guia.numero_nf}"[:60]
+    favorecido = f"SEFAZ-{guia.uf_favorecida} ({guia.tipo_guia})"[:200]
+
+    obs_parts = [
+        f"Chave NF-e: {guia.chave_nfe}",
+        f"Receita: {guia.codigo_receita}",
+    ]
+    if guia.numero_controle:
+        obs_parts.append(f"Controle/DUA: {guia.numero_controle}")
+    if guia.recibo_lote:
+        obs_parts.append(f"Recibo Lote: {guia.recibo_lote}")
+    if observacao_extra:
+        obs_parts.append(observacao_extra.strip())
+
+    titulo = Titulo(
+        tenant_id=tenant_id,
+        empresa_id=emp.id,
+        tipo_movimento="PAGAR",
+        tipo_documento=guia.tipo_guia[:30],
+        numero_documento=num_doc,
+        favorecido_nome=favorecido,
+        dt_emissao=dt_emi,
+        dt_vencimento=dt_venc,
+        valor_bruto=valor_dec,
+        valor_liquido=valor_dec,
+        status="PENDENTE",
+        forma_pgto="GUIA",
+        cod_barras=cod_barras,
+        descricao=(
+            f"[{guia.tipo_guia} {guia.uf_favorecida}] DIFAL/FCP NF-e {guia.numero_nf}"
+            f" • Dest: {guia.dest_nome or '-'}"
+        )[:500],
+        observacao=" | ".join(obs_parts),
+        solicitante="Módulo GNRE/DIFAL",
+    )
+    db.add(titulo)
+    db.flush()
+
+    guia.titulo_id = titulo.id
+    guia.status = "LANCADO"
+
+    registrar_audit_v2(
+        db,
+        tenant_id,
+        usuario,
+        "LANCAR_GNRE_TITULO",
+        "titulos",
+        titulo.id,
+        dados_depois={
+            "guia_id": guia.id,
+            "uf": guia.uf_favorecida,
+            "tipo_guia": guia.tipo_guia,
+            "valor": float(valor_dec),
+            "cod_barras": cod_barras,
+        },
+        ip=ip,
+    )
+    return titulo
+
+
+@router.get("/guias")
+def listar_guias_gnre(
+    status: Optional[str] = Query(default=None),
+    uf: Optional[str] = Query(default=None),
+    tipo_guia: Optional[str] = Query(default=None),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONSULTOR")),
+    db: Session = Depends(get_db),
+):
+    q = db.query(GnreGuia).filter(GnreGuia.tenant_id == ctx.tenant_id)
+    if status and status.upper() != "TODOS":
+        q = q.filter(GnreGuia.status == status.upper())
+    if uf and uf.upper() != "TODAS":
+        q = q.filter(GnreGuia.uf_favorecida == uf.upper()[:2])
+    if tipo_guia and tipo_guia.upper() != "TODOS":
+        q = q.filter(GnreGuia.tipo_guia == tipo_guia.upper())
+
+    itens = q.order_by(desc(GnreGuia.criado_em)).all()
+    todos = db.query(GnreGuia).filter(GnreGuia.tenant_id == ctx.tenant_id).all()
+
+    resumo = {
+        "total_guias": len(todos),
+        "pendentes": sum(1 for g in todos if g.status in ("PENDENTE_EMISSAO", "AGUARDANDO_DARE_SP", "PROCESSANDO")),
+        "emitidas": sum(1 for g in todos if g.status == "EMITIDA"),
+        "lancadas": sum(1 for g in todos if g.status == "LANCADO"),
+        "erros": sum(1 for g in todos if g.status == "ERRO"),
+        "sp_aguardando": sum(1 for g in todos if g.uf_favorecida == "SP" and g.status != "LANCADO"),
+        "valor_total": round(sum(float(g.valor_total or 0) for g in todos), 2),
+    }
+    return {"guias": [_guia_para_dict(g) for g in itens], "resumo": resumo}
+
+
+@router.post("/importar-nfe")
+async def importar_nfe_gnre(
+    request: Request,
+    arquivos: List[UploadFile] = File(...),
+    dt_vencimento: Optional[str] = Form(default=None),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    if not arquivos:
+        raise HTTPException(status_code=400, detail="Envie ao menos um arquivo .xml ou .zip de NF-e.")
+
+    xml_entries: list[tuple[str, str]] = []
+    erros: list[dict[str, str]] = []
+
+    for arq in arquivos:
+        nome = arq.filename or "arquivo"
+        raw = await arq.read()
+        lower = nome.lower()
+        if lower.endswith(".zip"):
+            try:
+                with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+                    for member in zf.namelist():
+                        if member.lower().endswith(".xml") and not member.startswith("__MACOSX"):
+                            xml_entries.append((member, zf.read(member).decode("utf-8", errors="replace")))
+            except Exception as exc:
+                erros.append({"arquivo": nome, "erro": f"ZIP inválido: {exc}"})
+        elif lower.endswith(".xml"):
+            xml_entries.append((nome, raw.decode("utf-8", errors="replace")))
+        else:
+            erros.append({"arquivo": nome, "erro": "Formato não suportado (use .xml ou .zip)."})
+
+    venc_padrao = (dt_vencimento or "").strip()[:10] or date.today().isoformat()
+    importadas: list[dict[str, Any]] = []
+    ignoradas: list[dict[str, str]] = []
+
+    for nome_xml, xml_text in xml_entries:
+        try:
+            dados = gnre_engine.extrair_dados_nfe_difal(xml_text)
+        except Exception as exc:
+            erros.append({"arquivo": nome_xml, "erro": str(exc)})
+            continue
+
+        status_ini = "AGUARDANDO_DARE_SP" if dados["uf_favorecida"] == "SP" else "PENDENTE_EMISSAO"
+        existente = (
+            db.query(GnreGuia)
+            .filter(
+                GnreGuia.tenant_id == ctx.tenant_id,
+                GnreGuia.chave_nfe == dados["chave_nfe"],
+                GnreGuia.codigo_receita == dados["codigo_receita"],
+            )
+            .first()
+        )
+        if existente:
+            if existente.status in ("EMITIDA", "LANCADO"):
+                ignoradas.append({
+                    "arquivo": nome_xml,
+                    "chave_nfe": dados["chave_nfe"],
+                    "motivo": f"Guia NF {dados['numero_nf']} já está {existente.status}.",
+                })
+                continue
+            for campo in (
+                "numero_nf", "serie_nf", "data_emissao_nf", "uf_favorecida", "tipo_guia",
+                "emit_cnpj", "emit_razao", "emit_endereco", "emit_municipio", "emit_uf", "emit_cep",
+                "dest_nome", "dest_doc", "dest_tipo_doc", "dest_municipio", "dest_ibge",
+                "valor_difal", "valor_fcp", "valor_total",
+            ):
+                setattr(existente, campo, dados[campo])
+            existente.dt_vencimento = venc_padrao
+            existente.dt_pagamento = venc_padrao
+            existente.status = status_ini
+            existente.mensagem_sefaz = None
+            importadas.append(_guia_para_dict(existente))
+        else:
+            nova = GnreGuia(
+                tenant_id=ctx.tenant_id,
+                chave_nfe=dados["chave_nfe"],
+                numero_nf=dados["numero_nf"],
+                serie_nf=dados["serie_nf"],
+                data_emissao_nf=dados["data_emissao_nf"],
+                uf_favorecida=dados["uf_favorecida"],
+                tipo_guia=dados["tipo_guia"],
+                codigo_receita=dados["codigo_receita"],
+                emit_cnpj=dados["emit_cnpj"],
+                emit_razao=dados["emit_razao"],
+                emit_endereco=dados["emit_endereco"],
+                emit_municipio=dados["emit_municipio"],
+                emit_uf=dados["emit_uf"],
+                emit_cep=dados["emit_cep"],
+                dest_nome=dados["dest_nome"],
+                dest_doc=dados["dest_doc"],
+                dest_tipo_doc=dados["dest_tipo_doc"],
+                dest_municipio=dados["dest_municipio"],
+                dest_ibge=dados["dest_ibge"],
+                valor_difal=dados["valor_difal"],
+                valor_fcp=dados["valor_fcp"],
+                valor_total=dados["valor_total"],
+                dt_vencimento=venc_padrao,
+                dt_pagamento=venc_padrao,
+                status=status_ini,
+            )
+            db.add(nova)
+            db.flush()
+            importadas.append(_guia_para_dict(nova))
+
+    if importadas:
+        registrar_audit_v2(
+            db,
+            ctx.tenant_id,
+            ctx.usuario,
+            "IMPORTAR_NFE_GNRE",
+            "gnre_guias",
+            importadas[0]["id"],
+            dados_depois={"qtd_importadas": len(importadas)},
+            ip=extrair_ip(request),
+        )
+    db.commit()
+    return {"importadas": importadas, "ignoradas": ignoradas, "erros": erros}
+
+
+@router.post("/emitir")
+def emitir_guias_gnre(
+    req: EmitirGuiasRequest,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    if not req.guia_ids:
+        raise HTTPException(status_code=400, detail="Selecione ao menos uma guia para emissão.")
+
+    guias = (
+        db.query(GnreGuia)
+        .filter(GnreGuia.tenant_id == ctx.tenant_id, GnreGuia.id.in_(req.guia_ids))
+        .all()
+    )
+    if not guias:
+        raise HTTPException(status_code=404, detail="Nenhuma guia encontrada para os IDs informados.")
+
+    precisa_cert = any(g.uf_favorecida != "SP" and g.status not in ("EMITIDA", "LANCADO") for g in guias)
+    pfx_bytes = b""
+    senha_cert = ""
+    if precisa_cert:
+        pfx_bytes, senha_cert, _ = _obter_certificado_a1(db, ctx.tenant_id)
+
+    ip = extrair_ip(request)
+    emitidas: list[dict[str, Any]] = []
+    erros: list[dict[str, Any]] = []
+    avisos_sp: list[dict[str, Any]] = []
+
+    grupos_gnre: dict[str, list[GnreGuia]] = {}
+    guias_es: list[GnreGuia] = []
+
+    for g in guias:
+        if g.status == "LANCADO":
+            emitidas.append(_guia_para_dict(g))
+            continue
+        if req.dt_vencimento:
+            g.dt_vencimento = req.dt_vencimento[:10]
+        if req.dt_pagamento:
+            g.dt_pagamento = req.dt_pagamento[:10]
+        elif req.dt_vencimento and not g.dt_pagamento:
+            g.dt_pagamento = req.dt_vencimento[:10]
+        g.ambiente = req.ambiente
+
+        if g.uf_favorecida == "SP" or g.tipo_guia == "DARE_SP":
+            g.status = "AGUARDANDO_DARE_SP"
+            g.mensagem_sefaz = (
+                "São Paulo exige emissão via Lote XML no portal DARE-SP. "
+                "Exporte o Lote XML SP e importe o arquivo .zip/.pdf de retorno."
+            )
+            avisos_sp.append(_guia_para_dict(g))
+        elif g.uf_favorecida == "ES" or g.tipo_guia == "DUA_ES":
+            guias_es.append(g)
+        else:
+            grupos_gnre.setdefault(g.uf_favorecida, []).append(g)
+
+    # 1) DUA-ES (SEFAZ-ES SOAP 1.2)
+    for g in guias_es:
+        try:
+            dados_dua = _guia_para_engine_dict(g, req.dt_vencimento, req.dt_pagamento)
+            res_es = gnre_engine.emitir_dua_es(dados_dua, pfx_bytes, senha_cert, ambiente=req.ambiente)
+            g.numero_controle = res_es["nDua"]
+            g.codigo_barras = res_es["nBar"]
+            g.linha_digitavel = res_es["nBar"]
+            g.status = "EMITIDA"
+            g.mensagem_sefaz = f"DUA-ES {res_es['nDua']} emitida com sucesso."
+
+            try:
+                cnpj_pdf = g.emit_cnpj or _obter_dados_empresa(db, ctx.tenant_id).get("cnpj", "")
+                pdf_bytes = gnre_engine.obter_pdf_dua_es(
+                    res_es["nDua"], cnpj_pdf, pfx_bytes, senha_cert, ambiente=req.ambiente
+                )
+                g.pdf_b64 = base64.b64encode(pdf_bytes).decode("ascii")
+            except Exception as pdf_exc:
+                g.mensagem_sefaz = f"DUA-ES {res_es['nDua']} emitida (PDF pendente: {pdf_exc})."
+                g.html_espelho = gnre_engine.gerar_espelho_html_gnre(_guia_para_engine_dict(g))
+
+            if req.lancar_automatico:
+                _lancar_guia_como_titulo(db, ctx.tenant_id, ctx.usuario, g, ip=ip)
+
+            emitidas.append(_guia_para_dict(g))
+        except Exception as exc:
+            g.status = "ERRO"
+            g.mensagem_sefaz = str(exc)
+            erros.append({"guia_id": g.id, "numero_nf": g.numero_nf, "uf": g.uf_favorecida, "erro": str(exc)})
+
+    # 2) GNRE v2.00 (SEFAZ-PE Webservice Nacional) agrupada por UF
+    for uf, grupo in grupos_gnre.items():
+        dados_emp = _obter_dados_empresa(db, ctx.tenant_id, grupo[0].emit_cnpj)
+        lista_dicts = [_guia_para_engine_dict(g, req.dt_vencimento, req.dt_pagamento) for g in grupo]
+        try:
+            recibo = gnre_engine.enviar_lote_gnre(lista_dicts, dados_emp, pfx_bytes, senha_cert, ambiente=req.ambiente)
+            for g in grupo:
+                g.recibo_lote = recibo
+
+            resultado = {"em_processamento": True, "guias": [], "rejeicoes": []}
+            for tentativa in range(4):
+                xml_ret = gnre_engine.consultar_lote_gnre(recibo, pfx_bytes, senha_cert, ambiente=req.ambiente)
+                resultado = gnre_engine.extrair_resultado_lote_gnre(xml_ret)
+                if not resultado.get("em_processamento"):
+                    break
+                if tentativa < 3:
+                    time.sleep(2.0)
+
+            if resultado.get("em_processamento"):
+                for g in grupo:
+                    g.status = "PROCESSANDO"
+                    g.mensagem_sefaz = f"Lote {recibo} ainda em processamento na SEFAZ."
+                    avisos_sp.append(_guia_para_dict(g))
+                continue
+
+            por_chave: dict[str, GnreGuia] = {g.chave_nfe: g for g in grupo if g.chave_nfe}
+            por_nf: dict[str, GnreGuia] = {_normalizar_num_nf(g.numero_nf): g for g in grupo}
+
+            for ret_g in resultado.get("guias", []):
+                alvo = por_chave.get(str(ret_g.get("chave_nfe") or "")) or por_nf.get(
+                    _normalizar_num_nf(ret_g.get("documento_origem"))
+                )
+                if not alvo and len(grupo) == 1:
+                    alvo = grupo[0]
+                if not alvo:
+                    continue
+                alvo.codigo_barras = ret_g.get("codigo_barras")
+                alvo.linha_digitavel = ret_g.get("linha_digitavel") or ret_g.get("codigo_barras")
+                alvo.numero_controle = ret_g.get("numero_controle")
+                if ret_g.get("dt_vencimento"):
+                    alvo.dt_vencimento = str(ret_g["dt_vencimento"])[:10]
+                alvo.status = "EMITIDA"
+                alvo.mensagem_sefaz = f"GNRE emitida (Recibo {recibo})."
+                alvo.html_espelho = gnre_engine.gerar_espelho_html_gnre(_guia_para_engine_dict(alvo))
+                if req.lancar_automatico:
+                    _lancar_guia_como_titulo(db, ctx.tenant_id, ctx.usuario, alvo, ip=ip)
+                emitidas.append(_guia_para_dict(alvo))
+
+            for rej in resultado.get("rejeicoes", []):
+                alvo = por_chave.get(str(rej.get("chave_nfe") or "")) or por_nf.get(
+                    _normalizar_num_nf(rej.get("documento_origem"))
+                )
+                if not alvo and len(grupo) == 1:
+                    alvo = grupo[0]
+                if alvo:
+                    alvo.status = "ERRO"
+                    alvo.mensagem_sefaz = rej.get("motivo") or "Guia rejeitada pela SEFAZ GNRE."
+                erros.append({
+                    "guia_id": alvo.id if alvo else None,
+                    "numero_nf": alvo.numero_nf if alvo else rej.get("documento_origem"),
+                    "uf": uf,
+                    "erro": rej.get("motivo") or "Guia rejeitada",
+                })
+        except Exception as exc:
+            for g in grupo:
+                g.status = "ERRO"
+                g.mensagem_sefaz = str(exc)
+                erros.append({"guia_id": g.id, "numero_nf": g.numero_nf, "uf": uf, "erro": str(exc)})
+
+    db.commit()
+    return {"emitidas": emitidas, "erros": erros, "avisos": avisos_sp}
+
+
+@router.post("/lote-sp-xml")
+def exportar_lote_sp_xml(
+    req: LoteSpXmlRequest,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    q = db.query(GnreGuia).filter(
+        GnreGuia.tenant_id == ctx.tenant_id,
+        GnreGuia.uf_favorecida == "SP",
+    )
+    if req.guia_ids:
+        q = q.filter(GnreGuia.id.in_(req.guia_ids))
+    else:
+        q = q.filter(GnreGuia.status.in_(["AGUARDANDO_DARE_SP", "PENDENTE_EMISSAO", "ERRO"]))
+
+    guias_sp = q.order_by(GnreGuia.criado_em.asc()).all()
+    if not guias_sp:
+        raise HTTPException(status_code=400, detail="Nenhuma guia de São Paulo (SP) disponível para gerar o lote XML.")
+
+    dados_emp = _obter_dados_empresa(db, ctx.tenant_id, guias_sp[0].emit_cnpj)
+    lista_dicts = [_guia_para_engine_dict(g, req.dt_vencimento, req.dt_pagamento) for g in guias_sp]
+    xml_sp = gnre_engine.gerar_xml_lote_sp_raw(lista_dicts, dados_emp)
+
+    return Response(
+        content=xml_sp.encode("utf-8"),
+        media_type="application/xml",
+        headers={"Content-Disposition": 'attachment; filename="LOTE_SP_GNRE.xml"'},
+    )
+
+
+@router.post("/importar-retorno-sp")
+async def importar_retorno_dare_sp(
+    request: Request,
+    arquivo: UploadFile = File(...),
+    lancar_automatico: bool = Form(default=True),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    raw = await arquivo.read()
+    nome = arquivo.filename or "retorno_sp"
+    try:
+        itens = gnre_engine.parse_retorno_dare_sp(raw, filename=nome)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Falha ao ler retorno DARE-SP: {exc}")
+
+    if not itens:
+        raise HTTPException(status_code=400, detail="Nenhuma DARE-SP válida encontrada no arquivo enviado.")
+
+    guias_sp = (
+        db.query(GnreGuia)
+        .filter(GnreGuia.tenant_id == ctx.tenant_id, GnreGuia.uf_favorecida == "SP")
+        .all()
+    )
+    por_chave: dict[str, GnreGuia] = {g.chave_nfe: g for g in guias_sp if g.chave_nfe}
+    por_nf: dict[str, GnreGuia] = {_normalizar_num_nf(g.numero_nf): g for g in guias_sp}
+
+    ip = extrair_ip(request)
+    vinculadas: list[dict[str, Any]] = []
+    nao_encontradas: list[dict[str, Any]] = []
+
+    for item in itens:
+        alvo = por_chave.get(str(item.get("chave_nfe") or "")) or por_nf.get(
+            _normalizar_num_nf(item.get("nota_fiscal"))
+        )
+        if not alvo:
+            nao_encontradas.append({
+                "arquivo": item.get("arquivo"),
+                "nota_fiscal": item.get("nota_fiscal"),
+                "chave_nfe": item.get("chave_nfe"),
+                "valor": item.get("valor"),
+            })
+            continue
+
+        alvo.codigo_barras = item.get("codigo_barras")
+        alvo.linha_digitavel = item.get("linha_digitavel") or item.get("codigo_barras")
+        if item.get("dt_vencimento"):
+            alvo.dt_vencimento = str(item["dt_vencimento"])[:10]
+        if item.get("pdf_bytes"):
+            alvo.pdf_b64 = base64.b64encode(item["pdf_bytes"]).decode("ascii")
+        alvo.status = "EMITIDA"
+        alvo.mensagem_sefaz = f"DARE-SP importada de {item.get('arquivo') or nome}."
+
+        if lancar_automatico and alvo.status != "LANCADO":
+            _lancar_guia_como_titulo(db, ctx.tenant_id, ctx.usuario, alvo, ip=ip)
+
+        vinculadas.append(_guia_para_dict(alvo))
+
+    db.commit()
+    return {
+        "vinculadas": vinculadas,
+        "nao_encontradas": nao_encontradas,
+        "total_extraido": len(itens),
+    }
+
+
+@router.post("/guias/{guia_id}/lancar")
+def lancar_guia_no_contas_a_pagar(
+    guia_id: str,
+    req: LancarGuiaRequest,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    guia = (
+        db.query(GnreGuia)
+        .filter(GnreGuia.id == guia_id, GnreGuia.tenant_id == ctx.tenant_id)
+        .first()
+    )
+    if not guia:
+        raise HTTPException(status_code=404, detail="Guia não encontrada.")
+    if guia.status == "LANCADO" and guia.titulo_id:
+        raise HTTPException(status_code=400, detail="Esta guia já foi lançada no Contas a Pagar.")
+
+    if req.dt_vencimento:
+        guia.dt_vencimento = req.dt_vencimento[:10]
+    if req.codigo_barras:
+        limpo = _limpar_digitos(req.codigo_barras)
+        guia.codigo_barras = limpo
+        guia.linha_digitavel = limpo
+
+    titulo = _lancar_guia_como_titulo(
+        db, ctx.tenant_id, ctx.usuario, guia, ip=extrair_ip(request), observacao_extra=req.observacao
+    )
+    db.commit()
+    return {"ok": True, "titulo_id": titulo.id, "guia": _guia_para_dict(guia)}
+
+
+@router.get("/guias/{guia_id}/documento")
+def obter_documento_guia(
+    guia_id: str,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONSULTOR")),
+    db: Session = Depends(get_db),
+):
+    guia = (
+        db.query(GnreGuia)
+        .filter(GnreGuia.id == guia_id, GnreGuia.tenant_id == ctx.tenant_id)
+        .first()
+    )
+    if not guia:
+        raise HTTPException(status_code=404, detail="Guia não encontrada.")
+
+    if guia.pdf_b64:
+        pdf_bytes = base64.b64decode(guia.pdf_b64)
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'inline; filename="{guia.tipo_guia}_{guia.uf_favorecida}_NF{guia.numero_nf}.pdf"'
+            },
+        )
+
+    if guia.html_espelho or guia.codigo_barras:
+        html_doc = guia.html_espelho or gnre_engine.gerar_espelho_html_gnre(_guia_para_engine_dict(guia))
+        return Response(content=html_doc.encode("utf-8"), media_type="text/html; charset=utf-8")
+
+    raise HTTPException(status_code=404, detail="Esta guia ainda não possui PDF ou espelho emitido.")
+
+
+@router.delete("/guias/{guia_id}")
+def excluir_guia_gnre(
+    guia_id: str,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    guia = (
+        db.query(GnreGuia)
+        .filter(GnreGuia.id == guia_id, GnreGuia.tenant_id == ctx.tenant_id)
+        .first()
+    )
+    if not guia:
+        raise HTTPException(status_code=404, detail="Guia não encontrada.")
+    if guia.status == "LANCADO" and guia.titulo_id:
+        raise HTTPException(
+            status_code=400,
+            detail="Guia já lançada no Contas a Pagar. Estorne/exclua o título vinculado antes de remover a guia.",
+        )
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "EXCLUIR_GNRE_GUIA",
+        "gnre_guias",
+        guia.id,
+        dados_antes={"numero_nf": guia.numero_nf, "uf": guia.uf_favorecida},
+        ip=extrair_ip(request),
+    )
+    db.delete(guia)
+    db.commit()
+    return {"ok": True}
