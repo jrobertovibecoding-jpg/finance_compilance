@@ -1048,6 +1048,7 @@
               <option value="DAM">DAM - Documento de Arrecadação Municipal (IPTU, ISS, Alvará)</option>
               <option value="DARF">DARF - Documento de Arrecadação de Receitas Federais</option>
               <option value="DAS">DAS - Documento de Arrecadação do Simples Nacional</option>
+              <option value="DAE">DAE - Documento de Arrecadação Estadual (ICMS, Antecipação, ST)</option>
               <option value="DARE">DARE - Documento de Arrecadação de Receitas Estaduais (ICMS, DIFAL, IPVA)</option>
               <option value="DESPESA_INTERNA">Adiantamento / Reembolso / Despesa Interna</option>
             </select>
@@ -1232,7 +1233,7 @@
               <option value="Débito Automático">Débito Automático</option>
               <option value="Guia Municipal">Guia Municipal</option>
               <option value="DARF Federal">DARF Federal</option>
-              <option value="Guia / Arrecadação">Guia / Arrecadação (FGTS / GFD / GPS)</option>
+              <option value="Guia / Arrecadação">Guia / Arrecadação (DAE / FGTS / GFD / GPS)</option>
               <option value="PIX QR Code / Copia e Cola">PIX QR Code / Copia e Cola (GFD / FGTS Digital)</option>
             </select>
           </div>
@@ -2448,7 +2449,7 @@
               <option value="Débito Automático">Débito Automático</option>
               <option value="Guia Municipal">Guia Municipal</option>
               <option value="DARF Federal">DARF Federal</option>
-              <option value="Guia / Arrecadação">Guia / Arrecadação (FGTS / GFD / GPS)</option>
+              <option value="Guia / Arrecadação">Guia / Arrecadação (DAE / FGTS / GFD / GPS)</option>
               <option value="PIX QR Code / Copia e Cola">PIX QR Code / Copia e Cola (GFD / FGTS Digital)</option>
             </select>
             <button type="button" class="tool-btn" onclick="aplicarPgtoMassaXMLLote()" style="font-size: 11px; padding: 4px 8px;">Aplicar Pgto</button>
@@ -3655,7 +3656,7 @@
               <option value="Débito Automático">Débito Automático</option>
               <option value="Guia Municipal">Guia Municipal</option>
               <option value="DARF Federal">DARF Federal</option>
-              <option value="Guia / Arrecadação">Guia / Arrecadação (FGTS / GFD / GPS)</option>
+              <option value="Guia / Arrecadação">Guia / Arrecadação (DAE / FGTS / GFD / GPS)</option>
               <option value="PIX QR Code / Copia e Cola">PIX QR Code / Copia e Cola (GFD / FGTS Digital)</option>
             </select>
           </div>
@@ -4007,7 +4008,7 @@
             <option value="FOLHA ITAÚ (C/C)">Folha Itaú (C/C)</option>
             <option value="Boleto Outros Bancos">Boleto (Ticket / Salvadorcard)</option>
             <option value="Boleto Itaú">Boleto Itaú</option>
-            <option value="Guia / Arrecadação">Guia / Arrecadação (FGTS/GPS)</option>
+            <option value="Guia / Arrecadação">Guia / Arrecadação (DAE/FGTS/GPS)</option>
             <option value="PIX QR Code / Copia e Cola">PIX QR Code / Copia e Cola (GFD / FGTS Digital)</option>
             <option value="PIX">PIX</option>
           </select>
@@ -10754,13 +10755,21 @@
       if (/^(ROM-|DOM-|FOL-|REC-|LOC-|SOL-|GFD-)/i.test(inputNum.value)) inputNum.value = '';
       sugerirCFOPPorDocumento('1303');
       verificarRecolhimentoRetencoes();
-    } else if (tipo === 'DAM' || tipo === 'DARF' || tipo === 'DAS' || tipo === 'DARE') {
+    } else if (tipo === 'DAM' || tipo === 'DARF' || tipo === 'DAS' || tipo === 'DAE' || tipo === 'DARE') {
       lblNum.innerText = `Nº da Guia ${tipo} / Inscrição / Ref. *`;
       if (/^(ROM-|DOM-|FOL-|REC-|LOC-|SOL-|GFD-)/i.test(inputNum.value)) inputNum.value = '';
       if (selForma) {
         if (tipo === 'DAM') selForma.value = 'Guia Municipal';
         else if (tipo === 'DARF' || tipo === 'DAS') selForma.value = 'DARF Federal';
+        else if (tipo === 'DAE') selForma.value = 'Guia / Arrecadação';
         else selForma.value = 'Boleto Outros Bancos';
+      }
+      if (tipo === 'DAE' && inputCat) {
+        const catAtual = (inputCat.value || '').trim();
+        if (!catAtual || !/^2230[123]/.test(catAtual)) {
+          inputCat.value = '22301 - ICMS';
+          if (typeof autocompletarCategoriaLive === 'function') autocompletarCategoriaLive(inputCat);
+        }
       }
       sugerirCFOPPorDocumento('1949');
       alternarVisibilidadeRetencoes(false);
@@ -11091,6 +11100,7 @@
     else if (tipo === 'FOLHA') prefixoDoc = 'Folha';
     else if (tipo === 'DOMINGO_FERIADO') prefixoDoc = 'Dom/Fer';
     else if (tipo === 'GFD') prefixoDoc = 'GFD';
+    else if (tipo === 'DAE') prefixoDoc = 'DAE';
 
     if (!window._historicoEditadoManual || forcar === true) {
       let baseDesc = servico || obterObjetoDespesaAutomatico();
@@ -15358,7 +15368,7 @@
       const tipo = (t.tipo || '').toUpperCase();
       const doc = (t.tipo_doc || '').toUpperCase();
 
-      if (tipo.startsWith('IMPOSTO_') || doc === 'DARF' || doc === 'GNRE' || doc === 'DAM' || forma.includes('guia') || forma.includes('tributo')) {
+      if (tipo.startsWith('IMPOSTO_') || doc === 'DARF' || doc === 'GNRE' || doc === 'DAM' || doc === 'DAE' || doc === 'DARE' || forma.includes('guia') || forma.includes('tributo')) {
         tributos.push(t);
       } else if (forma.includes('pix') || forma.includes('transf') || (t.dados_banco && t.dados_banco.toLowerCase().includes('pix'))) {
         pixTransf.push(t);
@@ -17269,9 +17279,10 @@
       } else if (t.tipo === 'IMPOSTO_CSLL' || t.numero_id?.includes('-CSLL')) {
         totCsll += v;
         listaImpostos.push({ tipo: 'CSLL Retido', orgao: 'Receita Federal (DCTFWeb)', doc: t.numero_doc, prestador: t.favorecido, cnpj: t.cnpj, base: t.valor_bruto || v, aliq: '1,00%', valor: v, venc: t.vencimento, status: isConc ? 'RECOLHIDO' : 'A RECOLHER' });
-      } else if (t.tipo === 'IMPOSTO_GNRE' || t.favorecido?.includes('SEFAZ') || t.favorecido?.includes('GNRE')) {
+      } else if (t.tipo === 'IMPOSTO_GNRE' || t.tipo_doc === 'DAE' || t.tipo_doc === 'DARE' || t.favorecido?.includes('SEFAZ') || t.favorecido?.includes('GNRE')) {
         totGnre += v;
-        listaImpostos.push({ tipo: 'GNRE / DIFAL', orgao: 'Secretaria da Fazenda Estadual (SEFAZ)', doc: t.numero_doc, prestador: t.favorecido, cnpj: t.cnpj, base: t.valor_bruto || v, aliq: 'DIFAL', valor: v, venc: t.vencimento, status: isConc ? 'RECOLHIDO' : 'A RECOLHER' });
+        const rotuloEstadual = t.tipo_doc === 'DAE' ? 'DAE / ICMS' : 'GNRE / DIFAL';
+        listaImpostos.push({ tipo: rotuloEstadual, orgao: 'Secretaria da Fazenda Estadual (SEFAZ)', doc: t.numero_doc, prestador: t.favorecido, cnpj: t.cnpj, base: t.valor_bruto || v, aliq: t.tipo_doc === 'DAE' ? 'ICMS' : 'DIFAL', valor: v, venc: t.vencimento, status: isConc ? 'RECOLHIDO' : 'A RECOLHER' });
       }
     });
 
@@ -22107,11 +22118,11 @@
     const fp = String(r?.forma_pgto || '').toUpperCase();
     if (mod === 'PIX') return fp.includes('PIX');
     if (mod === 'FOLHA') return fp.includes('FOLHA') || fp.includes('SALARIO');
-    if (mod === 'ARRECADACAO') return /DARF|DAS|DAM|DARE|GNRE|FGTS|GPS|GUIA|TRIBUTO|CONCESS/.test(fp);
+    if (mod === 'ARRECADACAO') return /DARF|DAS|DAM|DAE|DARE|GNRE|FGTS|GPS|GUIA|TRIBUTO|CONCESS/.test(fp);
     if (mod === 'BOLETOS') {
       return fp.includes('BOLETO') || (
         !fp.includes('PIX') && !fp.includes('FOLHA') && !fp.includes('SALARIO') &&
-        !/DARF|DAS|DAM|DARE|GNRE|FGTS|GPS|GUIA|TRIBUTO|CONCESS/.test(fp)
+        !/DARF|DAS|DAM|DAE|DARE|GNRE|FGTS|GPS|GUIA|TRIBUTO|CONCESS/.test(fp)
       );
     }
     return true;

@@ -504,7 +504,7 @@ def classificar_titulos_cnab(
         else:
             if "PIX" in forma:
                 motivo = "Falta Chave PIX válida no título ou no cadastro do fornecedor"
-            elif forma in ("DARF", "DAS", "DAM", "DARE", "GNRE", "FGTS", "GPS", "GUIA"):
+            elif forma in ("DARF", "DAS", "DAM", "DAE", "DARE", "GNRE", "FGTS", "GPS", "GUIA"):
                 motivo = "Falta código de barras da guia (48 dígitos)"
             else:
                 motivo = "Falta código de barras (47/48 dígitos), Chave PIX ou Conta Itaú (ag/cc)"
