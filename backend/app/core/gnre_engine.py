@@ -1066,6 +1066,23 @@ def consultar_nfe_microvix_b2c(
     if not isinstance(notas, list):
         raise ValueError(f"Estrutura de resposta da Linx inesperada: {str(parsed)[:300]}")
 
+    def _parse_float_seguro(val: Any) -> float:
+        if val is None or val == "":
+            return 0.0
+        if isinstance(val, (int, float)):
+            return float(val)
+        s = str(val).strip()
+        if "," in s:
+            s = s.replace(".", "").replace(",", ".")
+        try:
+            return float(s)
+        except Exception:
+            return 0.0
+
+    def _parse_int_seguro(val: Any) -> int:
+        dig = re.sub(r"\D", "", str(val or ""))
+        return int(dig) if dig else 0
+
     resultado: list[dict[str, Any]] = []
     chaves_vistas: set[str] = set()
     docs_vistos: set[str] = set()
@@ -1092,9 +1109,9 @@ def consultar_nfe_microvix_b2c(
             "chave_nfe": chave_nfe,
             "nProt": str(n.get("nProt") or n.get("protocolo") or "").strip(),
             "data_emissao": str(n.get("data_emissao") or n.get("dhEmi") or "").strip(),
-            "valor_nota": float(n.get("valor_nota") or n.get("vNF") or 0),
+            "valor_nota": _parse_float_seguro(n.get("valor_nota") or n.get("vNF")),
             "xml": xml_str,
-            "timestamp": int(n.get("timestamp") or 0),
+            "timestamp": _parse_int_seguro(n.get("timestamp")),
         })
 
     return resultado

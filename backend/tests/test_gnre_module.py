@@ -334,8 +334,8 @@ def test_microvix_b2c_envelope_e_parser(monkeypatch):
         status_code = 200
         text = "\ufeff" + json.dumps({
             "ResponseData": [
-                {"documento": "3001", "chave_nfe": chave_sp, "xml": xml_nfe_ok, "valor_nota": 500.0},
-                {"documento": "3001", "chave_nfe": chave_sp, "xml": xml_nfe_ok, "valor_nota": 500.0},
+                {"documento": "3001", "chave_nfe": chave_sp, "xml": xml_nfe_ok, "valor_nota": "538,2000", "timestamp": "12345"},
+                {"documento": "3001", "chave_nfe": chave_sp, "xml": xml_nfe_ok, "valor_nota": "538,2000"},
                 {"documento": "3002", "chave_nfe": "X", "xml": "<xml/>", "valor_nota": 10.0},
             ]
         })
@@ -352,6 +352,8 @@ def test_microvix_b2c_envelope_e_parser(monkeypatch):
     assert len(notas) == 1
     assert notas[0]["documento"] == "3001"
     assert notas[0]["chave_nfe"] == chave_sp
+    assert notas[0]["valor_nota"] == 538.2
+    assert notas[0]["timestamp"] == 12345
 
 
 def test_fluxo_microvix_b2c_config_e_sincronizacao(client, monkeypatch):
