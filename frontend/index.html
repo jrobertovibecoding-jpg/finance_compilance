@@ -3972,6 +3972,8 @@
             <option value="21416 - 13º Salário">21416 - 13º Salário</option>
             <option value="21409 - Férias">21409 - Férias</option>
             <option value="21410 - Rescisão">21410 - Rescisão</option>
+            <option value="21414 - Exames Clínicos (Dem/Adm/Per)">21414 - Exames Clínicos (Dem/Adm/Per)</option>
+            <option value="21405 - Alimentação">21405 - Alimentação</option>
           </select>
         </div>
       </div>
@@ -22614,13 +22616,14 @@
         const empresaDiferente = (!wsAtual.ehSolarOuSubBpo && l.eh_solar) || (wsAtual.ehSolarOuSubBpo && !l.eh_solar);
         const marcarPadrao = !compDivergente && !empresaDiferente;
         const tituloLinha = ehBol
-          ? `${l.favorecido || l.arquivo} • ${l.filial}`
+          ? `${l.favorecido || l.arquivo}${l.numero_doc ? ` (${l.numero_doc})` : ''} • ${l.filial}`
           : l.filial;
         const subLinha = ehBol
-          ? `${l.categoria || ''} • Venc. ${l.vencimento ? l.vencimento.split('-').reverse().join('/') : '-'} • ${l.linha_dig ? 'Cod. Barras OK (47d)' : 'Sem barras'}`
+          ? `${l.categoria || ''} • Venc. ${l.vencimento ? l.vencimento.split('-').reverse().join('/') : '-'} • ${l.linha_dig ? 'Cod. Barras OK (47d)' : 'Sem barras (Fatura/NF)'}`
           : `${l.qtd_total} colab. • ${l.qtd_com_conta}/${l.qtd_total} com conta Itaú • Comp. ${l.competencia || '-'}`;
         const borderCor = compDivergente ? '#ef4444' : (l.eh_solar ? '#fde68a' : '#e2e8f0');
         const bgCor = compDivergente ? '#fef2f2' : (l.eh_solar ? '#fffbeb' : '#ffffff');
+        const colabsBol = ehBol ? (l.colaboradores || []) : [];
         return `
         <details style="border:1.5px solid ${borderCor};border-radius:6px;margin-bottom:8px;background:${bgCor};overflow:hidden;">
           <summary style="padding:9px 12px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;font-weight:700;color:#0f172a;">
@@ -22635,9 +22638,23 @@
           </summary>
           <div style="padding:8px 12px;border-top:1px solid #e2e8f0;background:#f8fafc;">
             ${ehBol ? `
-              <div style="font-size:11px;color:#334155;">
-                <b>Arquivo:</b> ${escapeHtml(l.arquivo)} | <b>CNPJ Favorecido:</b> ${escapeHtml(l.cnpj_favorecido || '-')} | <b>Linha Digitável:</b> <code>${escapeHtml(l.linha_dig || '-')}</code>
+              <div style="font-size:11px;color:#334155;margin-bottom:${colabsBol.length ? '6px' : '0'};">
+                <b>Arquivo:</b> ${escapeHtml(l.arquivo)}${l.arquivo_nf ? ` • <b>NF anexa:</b> ${escapeHtml(l.arquivo_nf)}` : ''} | <b>CNPJ Favorecido:</b> ${escapeHtml(l.cnpj_favorecido || '-')} | <b>Linha Digitável:</b> <code>${escapeHtml(l.linha_dig || '-')}</code>
+                ${l.obs_credito ? `<div style="margin-top:4px;color:#0369a1;font-weight:600;">ℹ️ ${escapeHtml(l.obs_credito)}</div>` : ''}
               </div>
+              ${colabsBol.length ? `
+              <table style="width:100%;border-collapse:collapse;font-size:10.5px;">
+                <thead><tr style="color:#475569;text-align:left;"><th style="padding:3px 4px;">Colaborador</th><th style="padding:3px 4px;">Filial / Loja</th><th style="padding:3px 4px;text-align:right;">Valor</th></tr></thead>
+                <tbody>
+                  ${colabsBol.map(c => `
+                    <tr style="border-top:1px solid #e2e8f0;">
+                      <td style="padding:3px 4px;font-weight:600;">${escapeHtml(c.nome)}</td>
+                      <td style="padding:3px 4px;color:#475569;">${escapeHtml(c.filial || l.filial || '-')}</td>
+                      <td style="padding:3px 4px;text-align:right;font-weight:700;">${formatarMoeda(c.liquido)}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>` : ''}
             ` : `
             <table style="width:100%;border-collapse:collapse;font-size:10.5px;">
               <thead><tr style="color:#475569;text-align:left;"><th style="padding:4px;">Colaborador</th><th style="padding:4px;">CPF</th><th style="padding:4px;">Conta Itaú</th><th style="padding:4px;text-align:right;">Líquido</th></tr></thead>
@@ -22678,9 +22695,11 @@
       const l = _dpZipLotesAtual[i];
       const ehBol = l.tipo_pdf === 'BOLETO_DP';
       const compSlug = (l.competencia || l.vencimento || venc.slice(0, 7)).replace(/[\/-]/g, '');
-      const docPadrao = ehBol
-        ? (l.arquivo.replace(/\.pdf$/i, '').replace(/[^A-Za-z0-9\-]/g, '').slice(0, 24) || `DP-${compSlug}`)
-        : `FOLHA-${compSlug}-${l.filial.replace(/[^A-Za-z0-9]/g, '').slice(-5).toUpperCase()}`;
+      const docPadrao = l.numero_doc
+        ? String(l.numero_doc).slice(0, 40)
+        : (ehBol
+          ? (l.arquivo.replace(/\.pdf$/i, '').replace(/[^A-Za-z0-9\-]/g, '').slice(0, 24) || `DP-${compSlug}`)
+          : `FOLHA-${compSlug}-${l.filial.replace(/[^A-Za-z0-9]/g, '').slice(-5).toUpperCase()}`);
       return {
         filial: l.filial,
         ccusto: l.ccusto,
@@ -22689,7 +22708,7 @@
         cnpj_favorecido: l.cnpj_favorecido || '',
         linha_dig: l.linha_dig || '',
         numero_doc: docPadrao,
-        vencimento: venc || l.vencimento,
+        vencimento: (ehBol && l.vencimento) ? l.vencimento : (venc || l.vencimento),
         competencia: l.competencia || '',
         forma_pgto: l.forma_pgto || 'FOLHA ITAÚ (C/C)',
         cnpj_empresa: l.cnpj || '',
@@ -22698,7 +22717,7 @@
         colaboradores: (l.colaboradores || []).map(c => ({
           nome: c.nome,
           cpf: c.cpf || '',
-          filial: l.filial,
+          filial: c.filial || l.filial,
           valor: Number(c.liquido || 0),
           dados_banco: c.dados_banco || '',
         })),

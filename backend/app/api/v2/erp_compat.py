@@ -4842,7 +4842,21 @@ async def compat_parse_folha_dp(
     forn_all = db.query(Fornecedor).filter(Fornecedor.tenant_id == ctx.tenant_id).all()
     _, forn_by_cpf, forn_by_nome, forn_lista_norm = _indexar_fornecedores(forn_all)
 
+    forn_exames_soc = next(
+        (
+            f
+            for f in forn_all
+            if (f.razao_social and ("SST MAIS" in f.razao_social.upper() or "RIOMED" in f.razao_social.upper()))
+            or (f.categoria_padrao and "21414" in f.categoria_padrao)
+        ),
+        None,
+    )
+
     for lote in lotes:
+        if lote.get("subtipo_dp") == "EXAMES_SOC" and forn_exames_soc:
+            lote["favorecido"] = forn_exames_soc.razao_social
+            if forn_exames_soc.cnpj_cpf:
+                lote["cnpj_favorecido"] = forn_exames_soc.cnpj_cpf
         com_conta = 0
         fb_fil = "Solar - Geral" if lote.get("eh_solar") else "A Classificar"
         for colab in lote["colaboradores"]:

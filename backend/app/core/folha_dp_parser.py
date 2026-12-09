@@ -14,6 +14,7 @@ Extrai por filial/empresa:
 from __future__ import annotations
 
 import io
+import os
 import re
 import zipfile
 from typing import Any
@@ -296,6 +297,9 @@ def parse_boleto_dp_pdf(pdf_bytes: bytes, filename: str = "") -> dict[str, Any] 
     texto = "\n".join((p.extract_text() or "") for p in reader.pages)
     texto_up = texto.upper()
 
+    if "REVERSÃO DE SALDO" in texto_up or "REVERSAO DE SALDO" in texto_up:
+        return None
+
     # 1. Linha digitável (47 dígitos boleto bancário ou 48 dígitos arrecadação)
     m_47 = re.search(r"(\d{5}[\.\s]?\d{5}\s+\d{5}[\.\s]?\d{6}\s+\d{5}[\.\s]?\d{6}\s+\d\s+\d{14})", texto)
     m_48 = re.search(r"(\d{11}[-\s]?\d\s+\d{11}[-\s]?\d\s+\d{11}[-\s]?\d\s+\d{11}[-\s]?\d)", texto)
@@ -366,9 +370,15 @@ def parse_boleto_dp_pdf(pdf_bytes: bytes, filename: str = "") -> dict[str, Any] 
 
     # Se o próprio PDF do boleto/fatura tiver uma lista de beneficiários (Nome + Valor), extrai automaticamente
     colabs_extra: list[dict[str, Any]] = []
+    _termos_boleto = (
+        "TOTAL", "SUBTOTAL", "CNPJ", "CPF", "PAGINA", "EMISSAO", "BOLETO",
+        "JUROS", "MULTA", "DESCONTO", "VALOR", "DOCUMENTO", "VENCIMENTO",
+        "COBRADO", "PAGAMENTO", "PAGADOR", "CEDENTE", "SACADO", "BENEFICIARIO",
+        "NOSSO NUMERO", "AGENCIA", "CARTEIRA", "ESPECIE", "DATA", "SALDO",
+    )
     for ln in texto.splitlines():
         ln_s = ln.strip()
-        if not ln_s or any(k in ln_s.upper() for k in ("TOTAL", "SUBTOTAL", "CNPJ", "PAGINA", "EMISSAO", "BOLETO", "JUROS", "MULTA", "DESCONTO")):
+        if not ln_s or any(k in ln_s.upper() for k in _termos_boleto):
             continue
         m_lin = re.match(r"^([A-ZÁÀÃÂÉÊÍÓÔÕÚÇ][A-ZÁÀÃÂÉÊÍÓÔÕÚÇa-záàãâéêíóôõúç\s\.]{7,55}?)\s+(?:(\d{3}\.?\d{3}\.?\d{3}-?\d{2})\s+)?(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2})\s*$", ln_s)
         if m_lin:
@@ -504,15 +514,196 @@ def parse_relatorio_beneficios_pdf(pdf_bytes: bytes, filename: str = "") -> dict
     }
 
 
+def parse_reversao_ticket_pdf(pdf_bytes: bytes, filename: str = "") -> dict[str, Any] | None:
+    """Extrai comprovante de Reversão de Saldo Ticket (crédito/estorno abatido de outro pedido)."""
+    reader = PdfReader(io.BytesIO(pdf_bytes))
+    texto = "\n".join((p.extract_text() or "") for p in reader.pages)
+    texto_up = texto.upper()
+    if "REVERSÃO DE SALDO" not in texto_up and "REVERSAO DE SALDO" not in texto_up:
+        return None
+
+    cnpjs = [re.sub(r"\D", "", c) for c in re.findall(r"\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}", texto)]
+    cnpjs_pag = [c for c in cnpjs if c != "47866934000174"]
+    cnpj_pag = next((c for c in cnpjs_pag if c in FILIAL_POR_CNPJ), cnpjs_pag[0] if cnpjs_pag else "")
+    eh_solar = cnpj_pag.startswith("26607445") or "SOLAR" in texto_up or "SOLAR" in filename.upper()
+
+    m_rev = re.search(r"N[ºo°]\s*da\s*revers[ãa]o:\s*(\d+)", texto, re.IGNORECASE)
+    m_val = re.search(r"Valor total revertido:\s*R\$\s*(\d{1,3}(?:\.\d{3})*,\d{2})", texto, re.IGNORECASE) or re.search(
+        r"Valor total solicitado:\s*R\$\s*(\d{1,3}(?:\.\d{3})*,\d{2})", texto, re.IGNORECASE
+    )
+    val_rev = _br_float(m_val.group(1)) if m_val else 0.0
+
+    m_colab = re.search(
+        r"Colaboradores\s*\(\d+\).*?\n\s*Nome.*?\n\s*([A-ZÁÀÃÂÉÊÍÓÔÕÚÇ][A-Za-záàãâéêíóôõúç\s\.\-]+?)\s+\d{3}\.?\d{3}\.?\d{3}-?\d{2}",
+        texto,
+        re.IGNORECASE | re.DOTALL,
+    )
+    colab_nome = re.sub(r"\s+", " ", m_colab.group(1)).strip().upper() if m_colab else ""
+
+    if val_rev <= 0:
+        return None
+    return {
+        "arquivo": filename,
+        "numero_reversao": m_rev.group(1) if m_rev else "",
+        "eh_solar": eh_solar,
+        "valor_revertido": val_rev,
+        "colaborador": colab_nome,
+    }
+
+
+def _chave_filial_exames(texto_ou_nome: str) -> str:
+    up = (texto_ou_nome or "").upper()
+    if "SOLAR" in up:
+        return "SOLAR"
+    if "BARRA" in up or "APIPEMA" in up:
+        return "BARRA"
+    if "PASEO" in up:
+        return "PASEO"
+    if "VILAS" in up:
+        return "VILAS"
+    if "HORTO" in up:
+        return "HORTO"
+    if "MATRIZ" in up:
+        return "MATRIZ"
+    if "LALUA" in up:
+        return "LALUA"
+    return ""
+
+
+def parse_fatura_soc_exames_pdf(pdf_bytes: bytes, filename: str = "") -> dict[str, Any] | None:
+    """Lê Relatórios de Fatura do sistema SOC (Exames Clínicos Ocupacionais)."""
+    reader = PdfReader(io.BytesIO(pdf_bytes))
+    texto = "\n".join((p.extract_text() or "") for p in reader.pages)
+    texto_up = texto.upper()
+
+    eh_soc = (
+        "SISTEMA.SOC.COM.BR" in texto_up
+        or "SOC (REL053R)" in texto_up
+        or (("AVALIAÇÃO CLINICA OCUPACIONAL" in texto_up or "AVALIACAO CLINICA OCUPACIONAL" in texto_up) and "EXAMES" in texto_up)
+    )
+    if not eh_soc:
+        return None
+
+    m_unid = re.search(r"Unidade\s*-\s*([^\n]+)", texto, re.IGNORECASE)
+    fonte_filial = " ".join([filename or "", m_unid.group(1) if m_unid else "", texto[-400:]])
+    chave_filial = _chave_filial_exames(fonte_filial)
+
+    m_tot = re.search(r"Total\s+R\$\s*(\d{1,3}(?:\.\d{3})*,\d{2})", texto, re.IGNORECASE)
+    valor_total = _br_float(m_tot.group(1)) if m_tot else 0.0
+    if valor_total <= 0:
+        return None
+
+    m_venc = re.search(r"EXAMES\s+(\d{2}/\d{2}/\d{4})", texto, re.IGNORECASE)
+    vencimento_iso = ""
+    if m_venc:
+        d, m_, y = m_venc.group(1).split("/")
+        vencimento_iso = f"{y}-{m_}-{d}"
+
+    # Extrai colaboradores do bloco entre "Vl.Cobrar" e "Número de Funcionários"
+    m_bloco = re.search(r"Vl\.Cobrar(?:[^\n]*)\n([\s\S]*?)N[úu]mero de Funcion[áa]rios", texto, re.IGNORECASE)
+    texto_funcs = re.sub(r"\s+", " ", m_bloco.group(1)).strip() if m_bloco else ""
+
+    pat_exame = re.compile(
+        r"(?:ADMINISTRATIVO|OPERACIONAL|VENDAS|FINANCEIRO|COMERCIAL|RH|LOJA|GER[ÊE]NCIA|ESTOQUE|PRODU[ÇC][ÃA]O|LOG[ÍI]STICA|ATENDIMENTO)\s+"
+        r"([A-ZÁÀÃÂÉÊÍÓÔÕÚÇ][A-ZÁÀÃÂÉÊÍÓÔÕÚÇa-záàãâéêíóôõúç\s\.\-]+?)\s+"
+        r"\d{2,4}\s*-\s*.*?(?:Adm|Dem|Per|Mud|Ret)\s*(\d{2}/\d{2}/20\d{2})\s*R\$\s*(\d{1,3}(?:\.\d{3})*,\d{2})",
+        re.IGNORECASE,
+    )
+
+    agrupado: dict[str, dict[str, Any]] = {}
+    competencias: list[str] = []
+    for mx in pat_exame.finditer(texto_funcs):
+        nome_col = re.sub(r"\s+", " ", mx.group(1)).strip().upper()
+        dt_exame = mx.group(2)
+        val_ex = _br_float(mx.group(3))
+        competencias.append(dt_exame[3:])
+        if nome_col in agrupado:
+            agrupado[nome_col]["proventos"] = round(agrupado[nome_col]["proventos"] + val_ex, 2)
+            agrupado[nome_col]["liquido"] = round(agrupado[nome_col]["liquido"] + val_ex, 2)
+        else:
+            agrupado[nome_col] = {
+                "nome": nome_col,
+                "cpf": "",
+                "proventos": val_ex,
+                "descontos": 0.0,
+                "liquido": val_ex,
+                "fgts": 0.0,
+            }
+
+    colaboradores = list(agrupado.values())
+
+    mapa_filiais_soc = {
+        "SOLAR": ("SOLAR - Adm", "Solar - Geral", True, "26607445000128"),
+        "BARRA": ("LALUA - Barra", "Boah - Barra", False, "10436619000288"),
+        "PASEO": ("LALUA - Paseo", "Boah - Paseo", False, "10436619000369"),
+        "VILAS": ("LALUA - Vilas", "Boah - Vilas", False, "10436619000520"),
+        "HORTO": ("LALUA - Horto", "Boah - Horto", False, "10436619000440"),
+        "MATRIZ": ("LALUA - Matriz", "Boah - Matriz", False, "10436619000105"),
+    }
+    if chave_filial in mapa_filiais_soc:
+        filial_label, ccusto, eh_solar, cnpj_pag = mapa_filiais_soc[chave_filial]
+    else:
+        # LALUA sem sufixo (ex.: RELATORIO DE FATURA- LALUA.pdf): resolve pela maioria dos colaboradores
+        votos: dict[str, int] = {}
+        for col in colaboradores:
+            fil_c = resolver_filial_colaborador(col["nome"], fallback="Boah - SDB")
+            votos[fil_c] = votos.get(fil_c, 0) + 1
+        ccusto = max(votos.items(), key=lambda kv: kv[1])[0] if votos else "Boah - SDB"
+        mapa_cc = {
+            "Boah - Barra": ("LALUA - Barra", "10436619000288", False),
+            "Boah - Paseo": ("LALUA - Paseo", "10436619000369", False),
+            "Boah - Horto": ("LALUA - Horto", "10436619000440", False),
+            "Boah - Vilas": ("LALUA - Vilas", "10436619000520", False),
+            "Boah - SDB": ("LALUA - SDB", "10436619000601", False),
+            "Boah - Matriz": ("LALUA - Matriz", "10436619000105", False),
+            "Solar - Geral": ("SOLAR - Adm", "26607445000128", True),
+        }
+        filial_label, cnpj_pag, eh_solar = mapa_cc.get(ccusto, ("LALUA - SDB", "10436619000601", False))
+        if not chave_filial:
+            chave_filial = "LALUA"
+
+    fb_fil = "Solar - Geral" if eh_solar else ccusto
+    for col in colaboradores:
+        if eh_solar or chave_filial in mapa_filiais_soc:
+            col["filial"] = fb_fil
+        else:
+            col["filial"] = resolver_filial_colaborador(col["nome"], fallback=fb_fil)
+
+    competencia = competencias[0] if competencias else ""
+
+    return {
+        "arquivo": filename,
+        "tipo_pdf": "BOLETO_DP",
+        "subtipo_dp": "EXAMES_SOC",
+        "_chave_filial_soc": chave_filial,
+        "filial": filial_label,
+        "ccusto": ccusto,
+        "eh_solar": eh_solar,
+        "cnpj": cnpj_pag,
+        "favorecido": "SST MAIS SAUDE E SEGURANCA",
+        "cnpj_favorecido": "48618124000161",
+        "categoria": "21414 - Exames Clínicos (Dem/Adm/Per)",
+        "forma_pgto": "Boleto Outros Bancos",
+        "linha_dig": "",
+        "vencimento": vencimento_iso,
+        "competencia": competencia,
+        "colaboradores": colaboradores,
+        "total_liquido": valor_total,
+        "total_fgts": 0.0,
+    }
+
+
 def parse_pacote_folha_dp(raw_bytes: bytes, filename: str) -> list[dict[str, Any]]:
     """
-    Recebe um .ZIP (com PDFs de Folha OU Boletos + Relatórios de Transporte/Alimentação) ou um único .PDF.
-    Associa automaticamente relatórios de beneficiários aos respectivos boletos (sem duplicar lançamentos).
+    Recebe um .ZIP (com PDFs de Folha OU Boletos + Relatórios de Transporte/Alimentação + Exames SOC + NFs)
+    ou um único .PDF. Associa automaticamente relatórios/reversões/NFs aos respectivos boletos e faturas.
     """
     extratos: dict[str, dict[str, Any]] = {}
     liquidos_fb: dict[str, dict[str, Any]] = {}
     boletos_dp: list[dict[str, Any]] = []
     relatorios_apoio: list[dict[str, Any]] = []
+    reversoes_ticket: list[dict[str, Any]] = []
+    nfs_escaneadas: list[dict[str, str]] = []
 
     def _processar_pdf(b: bytes, fname: str):
         low = fname.lower()
@@ -535,6 +726,16 @@ def parse_pacote_folha_dp(raw_bytes: bytes, filename: str) -> list[dict[str, Any
         if res2["colaboradores"]:
             liquidos_fb[res2["filial"]] = res2
             return
+        # Reversão de saldo Ticket (não é boleto a pagar; vira obs_credito no boleto correspondente)
+        rev = parse_reversao_ticket_pdf(b, fname)
+        if rev:
+            reversoes_ticket.append(rev)
+            return
+        # Relatório de Fatura SOC (Exames Clínicos Ocupacionais)
+        soc = parse_fatura_soc_exames_pdf(b, fname)
+        if soc:
+            boletos_dp.append(soc)
+            return
         # Verifica se é relatório de apoio (Ticket / Salvadorcard / Metropasse) antes de tratar como boleto
         rel = parse_relatorio_beneficios_pdf(b, fname)
         if rel:
@@ -542,7 +743,21 @@ def parse_pacote_folha_dp(raw_bytes: bytes, filename: str) -> list[dict[str, Any
             return
         bol = parse_boleto_dp_pdf(b, fname)
         if bol:
+            m_ped_arq = re.search(r"Boleto_Pedido_(\d+)", fname, re.IGNORECASE)
+            if m_ped_arq:
+                bol["numero_doc"] = f"PED-{m_ped_arq.group(1)}"
             boletos_dp.append(bol)
+            return
+
+        # PDF escaneado sem texto (ex: NF-14.651 BARRA.pdf, NF 14735.pdf)
+        m_nf = re.match(r"^\s*NF[\s\-\.]*(\d+(?:\.\d+)?)\b", os.path.basename(fname), re.IGNORECASE)
+        if m_nf:
+            nf_num = re.sub(r"\D", "", m_nf.group(1))
+            nfs_escaneadas.append({
+                "arquivo": fname,
+                "nf_num": nf_num,
+                "chave_filial": _chave_filial_exames(fname),
+            })
 
     if filename.lower().endswith(".zip") or raw_bytes[:2] == b"PK":
         with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
@@ -574,12 +789,48 @@ def parse_pacote_folha_dp(raw_bytes: bytes, filename: str) -> list[dict[str, Any
                 break
             if melhor_bol is None:
                 melhor_bol = bol
-        if melhor_bol is not None and not melhor_bol["colaboradores"]:
+        if melhor_bol is not None:
             fb_fil = "Solar - Geral" if melhor_bol["eh_solar"] else "A Classificar"
             for c in rel["colaboradores"]:
-                if not c.get("filial"):
+                if melhor_bol["eh_solar"]:
+                    c["filial"] = "Solar - Geral"
+                elif not c.get("filial"):
                     c["filial"] = resolver_filial_colaborador(c["nome"], fallback=fb_fil)
             melhor_bol["colaboradores"] = rel["colaboradores"]
+            if not melhor_bol["eh_solar"] and melhor_bol.get("ccusto") == "Boah - Matriz":
+                fils_dist = {c.get("filial") for c in rel["colaboradores"] if c.get("filial") and c.get("filial") != "A Classificar"}
+                if len(fils_dist) == 1:
+                    unica_fil = next(iter(fils_dist))
+                    melhor_bol["ccusto"] = unica_fil
+
+    # Vincula reversões de saldo Ticket como observação de crédito no boleto descontado
+    for rev in reversoes_ticket:
+        for bol in boletos_dp:
+            if bol["eh_solar"] != rev["eh_solar"] or "TICKET" not in (bol.get("favorecido") or "").upper():
+                continue
+            soma_colabs = round(sum(float(c.get("liquido") or 0) for c in bol.get("colaboradores", [])), 2)
+            if soma_colabs > 0 and abs((soma_colabs - rev["valor_revertido"]) - float(bol.get("total_liquido") or 0)) < 0.10:
+                bol["obs_credito"] = (
+                    f"Reversão Ticket nº {rev['numero_reversao'] or '-'} "
+                    f"({rev['colaborador'] or 'Saldo'}): -R$ {rev['valor_revertido']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+                    + f" abatido de R$ {soma_colabs:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+                )
+                break
+
+    # Vincula NFs escaneadas (NF-14.651 BARRA.pdf, NF 14735.pdf) às faturas SOC de exames
+    faturas_soc = [b for b in boletos_dp if b.get("subtipo_dp") == "EXAMES_SOC"]
+    for nf in nfs_escaneadas:
+        alvo = None
+        if nf["chave_filial"]:
+            alvo = next((f for f in faturas_soc if f.get("_chave_filial_soc") == nf["chave_filial"] and not f.get("arquivo_nf")), None)
+        if not alvo and not nf["chave_filial"]:
+            alvo = next((f for f in faturas_soc if f.get("_chave_filial_soc") == "SOLAR" and not f.get("arquivo_nf")), None)
+        if alvo:
+            alvo["numero_doc"] = f"NF-{nf['nf_num']}"
+            alvo["arquivo_nf"] = nf["arquivo"]
+
+    for b in boletos_dp:
+        b.pop("_chave_filial_soc", None)
 
     resultado = list(extratos.values())
     for fil, res in liquidos_fb.items():
