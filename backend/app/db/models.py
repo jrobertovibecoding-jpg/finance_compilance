@@ -678,6 +678,22 @@ class GnreGuia(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     )
 
 
+class GnreMicrovixConfig(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
+    __tablename__ = "gnre_microvix_configs"
+
+    microvix_user: Mapped[str] = mapped_column(String(120), default="linx_b2c", nullable=False)
+    microvix_password_enc: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    microvix_chave: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    microvix_cnpj: Mapped[str] = mapped_column(String(20), default="", nullable=False)
+    ultima_sync: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    ultimo_status: Mapped[Optional[str]] = mapped_column(String(240), nullable=True)
+    ativo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", name="uq_gnre_microvix_config_tenant"),
+    )
+
+
 TENANT_SCOPED_TABLES = [
     "empresas",
     "centros_custo",
@@ -706,4 +722,5 @@ TENANT_SCOPED_TABLES = [
     "marketing_solicitacoes",
     "marketing_anexos",
     "gnre_guias",
+    "gnre_microvix_configs",
 ]

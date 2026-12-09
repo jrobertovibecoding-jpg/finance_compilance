@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import base64
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 import io
+import os
 import re
 import time
 from typing import Any, List, Optional
@@ -16,8 +17,8 @@ from sqlalchemy.orm import Session
 
 from ...core import gnre_engine
 from ...core.auth_v2 import TenantContext, require_v2_roles
-from ...core.sefaz_dfe import descriptografar_bytes, descriptografar_texto
-from ...db.models import CertificadoDigital, Empresa, GnreGuia, Titulo
+from ...core.sefaz_dfe import criptografar_texto, descriptografar_bytes, descriptografar_texto
+from ...db.models import CertificadoDigital, Empresa, GnreGuia, GnreMicrovixConfig, Titulo
 from ...db.session import get_db
 from .deps import extrair_ip, registrar_audit_v2, to_dec
 
@@ -42,6 +43,19 @@ class LancarGuiaRequest(BaseModel):
     dt_vencimento: Optional[str] = Field(default=None, max_length=20)
     codigo_barras: Optional[str] = Field(default=None, max_length=100)
     observacao: Optional[str] = Field(default=None, max_length=500)
+
+
+class MicrovixConfigRequest(BaseModel):
+    microvix_user: str = Field(default="linx_b2c", max_length=120)
+    microvix_password: Optional[str] = Field(default=None, max_length=300)
+    microvix_chave: str = Field(default="", max_length=160)
+    microvix_cnpj: str = Field(default="", max_length=20)
+
+
+class SincronizarMicrovixRequest(BaseModel):
+    data_inicial: Optional[str] = Field(default=None, max_length=20)
+    data_fim: Optional[str] = Field(default=None, max_length=20)
+    dt_vencimento: Optional[str] = Field(default=None, max_length=20)
 
 
 def _limpar_digitos(valor: Optional[str]) -> str:
@@ -318,53 +332,36 @@ def listar_guias_gnre(
     return {"guias": [_guia_para_dict(g) for g in itens], "resumo": resumo}
 
 
-@router.post("/importar-nfe")
-async def importar_nfe_gnre(
-    request: Request,
-    arquivos: List[UploadFile] = File(...),
-    dt_vencimento: Optional[str] = Form(default=None),
-    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
-    db: Session = Depends(get_db),
-):
-    if not arquivos:
-        raise HTTPException(status_code=400, detail="Envie ao menos um arquivo .xml ou .zip de NF-e.")
-
-    xml_entries: list[tuple[str, str]] = []
-    erros: list[dict[str, str]] = []
-
-    for arq in arquivos:
-        nome = arq.filename or "arquivo"
-        raw = await arq.read()
-        lower = nome.lower()
-        if lower.endswith(".zip"):
-            try:
-                with zipfile.ZipFile(io.BytesIO(raw)) as zf:
-                    for member in zf.namelist():
-                        if member.lower().endswith(".xml") and not member.startswith("__MACOSX"):
-                            xml_entries.append((member, zf.read(member).decode("utf-8", errors="replace")))
-            except Exception as exc:
-                erros.append({"arquivo": nome, "erro": f"ZIP inválido: {exc}"})
-        elif lower.endswith(".xml"):
-            xml_entries.append((nome, raw.decode("utf-8", errors="replace")))
-        else:
-            erros.append({"arquivo": nome, "erro": "Formato não suportado (use .xml ou .zip)."})
-
-    venc_padrao = (dt_vencimento or "").strip()[:10] or date.today().isoformat()
+def _importar_xmls_nfe(
+    db: Session,
+    tenant_id: str,
+    xml_entries: list[tuple[str, str]],
+    venc_padrao: str,
+    ignorar_sem_difal: bool = False,
+) -> tuple[list[dict[str, Any]], list[dict[str, str]], list[dict[str, str]], int]:
     importadas: list[dict[str, Any]] = []
     ignoradas: list[dict[str, str]] = []
+    erros: list[dict[str, str]] = []
+    sem_difal_ou_internas = 0
 
     for nome_xml, xml_text in xml_entries:
         try:
             dados = gnre_engine.extrair_dados_nfe_difal(xml_text)
         except Exception as exc:
-            erros.append({"arquivo": nome_xml, "erro": str(exc)})
+            msg_exc = str(exc)
+            if ignorar_sem_difal and (
+                "Operação interna" in msg_exc or "sem valor de DIFAL/FCP" in msg_exc
+            ):
+                sem_difal_ou_internas += 1
+                continue
+            erros.append({"arquivo": nome_xml, "erro": msg_exc})
             continue
 
         status_ini = "AGUARDANDO_DARE_SP" if dados["uf_favorecida"] == "SP" else "PENDENTE_EMISSAO"
         existente = (
             db.query(GnreGuia)
             .filter(
-                GnreGuia.tenant_id == ctx.tenant_id,
+                GnreGuia.tenant_id == tenant_id,
                 GnreGuia.chave_nfe == dados["chave_nfe"],
                 GnreGuia.codigo_receita == dados["codigo_receita"],
             )
@@ -392,7 +389,7 @@ async def importar_nfe_gnre(
             importadas.append(_guia_para_dict(existente))
         else:
             nova = GnreGuia(
-                tenant_id=ctx.tenant_id,
+                tenant_id=tenant_id,
                 chave_nfe=dados["chave_nfe"],
                 numero_nf=dados["numero_nf"],
                 serie_nf=dados["serie_nf"],
@@ -421,6 +418,50 @@ async def importar_nfe_gnre(
             db.add(nova)
             db.flush()
             importadas.append(_guia_para_dict(nova))
+
+    return importadas, ignoradas, erros, sem_difal_ou_internas
+
+
+@router.post("/importar-nfe")
+async def importar_nfe_gnre(
+    request: Request,
+    arquivos: List[UploadFile] = File(...),
+    dt_vencimento: Optional[str] = Form(default=None),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    if not arquivos:
+        raise HTTPException(status_code=400, detail="Envie ao menos um arquivo .xml ou .zip de NF-e.")
+
+    xml_entries: list[tuple[str, str]] = []
+    erros_leitura: list[dict[str, str]] = []
+
+    for arq in arquivos:
+        nome = arq.filename or "arquivo"
+        raw = await arq.read()
+        lower = nome.lower()
+        if lower.endswith(".zip"):
+            try:
+                with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+                    for member in zf.namelist():
+                        if member.lower().endswith(".xml") and not member.startswith("__MACOSX"):
+                            xml_entries.append((member, zf.read(member).decode("utf-8", errors="replace")))
+            except Exception as exc:
+                erros_leitura.append({"arquivo": nome, "erro": f"ZIP inválido: {exc}"})
+        elif lower.endswith(".xml"):
+            xml_entries.append((nome, raw.decode("utf-8", errors="replace")))
+        else:
+            erros_leitura.append({"arquivo": nome, "erro": "Formato não suportado (use .xml ou .zip)."})
+
+    venc_padrao = (dt_vencimento or "").strip()[:10] or date.today().isoformat()
+    importadas, ignoradas, erros_parse, _ = _importar_xmls_nfe(
+        db=db,
+        tenant_id=ctx.tenant_id,
+        xml_entries=xml_entries,
+        venc_padrao=venc_padrao,
+        ignorar_sem_difal=False,
+    )
+    erros = erros_leitura + erros_parse
 
     if importadas:
         registrar_audit_v2(
@@ -787,3 +828,170 @@ def excluir_guia_gnre(
     db.delete(guia)
     db.commit()
     return {"ok": True}
+
+
+def _serializar_microvix_cfg(cfg: Optional[GnreMicrovixConfig]) -> dict[str, Any]:
+    if not cfg:
+        return {
+            "microvix_user": "linx_b2c",
+            "microvix_chave": "",
+            "microvix_cnpj": "",
+            "tem_senha": False,
+            "configurada": False,
+            "ultima_sync": None,
+            "ultimo_status": None,
+        }
+    return {
+        "microvix_user": cfg.microvix_user or "linx_b2c",
+        "microvix_chave": cfg.microvix_chave or "",
+        "microvix_cnpj": cfg.microvix_cnpj or "",
+        "tem_senha": bool(cfg.microvix_password_enc),
+        "configurada": bool(cfg.microvix_chave and cfg.microvix_cnpj and cfg.microvix_password_enc),
+        "ultima_sync": cfg.ultima_sync.isoformat() if cfg.ultima_sync else None,
+        "ultimo_status": cfg.ultimo_status,
+    }
+
+
+@router.get("/microvix/config")
+def obter_config_microvix_gnre(
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONSULTOR")),
+    db: Session = Depends(get_db),
+):
+    cfg = (
+        db.query(GnreMicrovixConfig)
+        .filter(GnreMicrovixConfig.tenant_id == ctx.tenant_id)
+        .first()
+    )
+    return {"config": _serializar_microvix_cfg(cfg)}
+
+
+@router.put("/microvix/config")
+def salvar_config_microvix_gnre(
+    req: MicrovixConfigRequest,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    cfg = (
+        db.query(GnreMicrovixConfig)
+        .filter(GnreMicrovixConfig.tenant_id == ctx.tenant_id)
+        .first()
+    )
+    if not cfg:
+        cfg = GnreMicrovixConfig(tenant_id=ctx.tenant_id)
+        db.add(cfg)
+
+    cfg.microvix_user = (req.microvix_user or "linx_b2c").strip()[:120] or "linx_b2c"
+    cfg.microvix_chave = (req.microvix_chave or "").strip()[:160]
+    cfg.microvix_cnpj = _limpar_digitos(req.microvix_cnpj)[:20]
+    if req.microvix_password is not None and req.microvix_password != "":
+        cfg.microvix_password_enc = criptografar_texto(req.microvix_password)
+
+    db.flush()
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "SALVAR_CONFIG_MICROVIX_GNRE",
+        "gnre_microvix_configs",
+        cfg.id,
+        dados_depois={
+            "microvix_user": cfg.microvix_user,
+            "microvix_cnpj": cfg.microvix_cnpj,
+            "tem_senha": bool(cfg.microvix_password_enc),
+        },
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    return {"ok": True, "config": _serializar_microvix_cfg(cfg)}
+
+
+@router.post("/microvix/sincronizar")
+def sincronizar_microvix_b2c_gnre(
+    req: SincronizarMicrovixRequest,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    cfg = (
+        db.query(GnreMicrovixConfig)
+        .filter(GnreMicrovixConfig.tenant_id == ctx.tenant_id)
+        .first()
+    )
+    if not cfg or not cfg.microvix_chave or not cfg.microvix_cnpj or not cfg.microvix_password_enc:
+        raise HTTPException(
+            status_code=400,
+            detail="Configure primeiro Usuário, Senha, Chave e CNPJ da Linx Microvix B2C.",
+        )
+
+    try:
+        senha = descriptografar_texto(cfg.microvix_password_enc)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Falha ao descriptografar senha Linx Microvix: {exc}")
+
+    hoje = date.today()
+    dt_fim = _parse_data_iso(req.data_fim, fallback=hoje).isoformat()
+    dt_ini = _parse_data_iso(req.data_inicial, fallback=(hoje - timedelta(days=3))).isoformat()
+    venc_padrao = (req.dt_vencimento or "").strip()[:10] or hoje.isoformat()
+
+    try:
+        notas = gnre_engine.consultar_nfe_microvix_b2c(
+            user=cfg.microvix_user or "linx_b2c",
+            password=senha,
+            chave=cfg.microvix_chave,
+            cnpj_emp=cfg.microvix_cnpj,
+            data_inicial=dt_ini,
+            data_fim=dt_fim,
+        )
+    except Exception as exc:
+        cfg.ultima_sync = datetime.now(timezone.utc)
+        cfg.ultimo_status = f"Erro B2C: {str(exc)[:210]}"
+        db.commit()
+        raise HTTPException(status_code=502, detail=f"Falha ao consultar Linx Microvix B2C: {exc}")
+
+    xml_entries = [
+        (f"linx_nfe_{n.get('documento') or (n.get('chave_nfe') or '')[:9]}.xml", n["xml"])
+        for n in notas
+    ]
+    importadas, ignoradas, erros, sem_difal_ou_internas = _importar_xmls_nfe(
+        db=db,
+        tenant_id=ctx.tenant_id,
+        xml_entries=xml_entries,
+        venc_padrao=venc_padrao,
+        ignorar_sem_difal=True,
+    )
+
+    msg = (
+        f"{len(notas)} NF-e(s) lida(s) na Linx ({dt_ini} a {dt_fim}): "
+        f"{len(importadas)} guia(s) DIFAL carregada(s), "
+        f"{sem_difal_ou_internas} interna(s)/sem DIFAL."
+    )
+    cfg.ultima_sync = datetime.now(timezone.utc)
+    cfg.ultimo_status = msg[:240]
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "SYNC_MICROVIX_B2C_GNRE",
+        "gnre_microvix_configs",
+        cfg.id,
+        dados_depois={
+            "data_inicial": dt_ini,
+            "data_fim": dt_fim,
+            "total_lidas": len(notas),
+            "importadas": len(importadas),
+            "sem_difal_ou_internas": sem_difal_ou_internas,
+        },
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    return {
+        "total_lidas": len(notas),
+        "sem_difal_ou_internas": sem_difal_ou_internas,
+        "importadas": importadas,
+        "ignoradas": ignoradas,
+        "erros": erros,
+        "mensagem": msg,
+        "config": _serializar_microvix_cfg(cfg),
+    }

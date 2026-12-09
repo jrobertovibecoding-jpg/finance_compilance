@@ -308,3 +308,131 @@ def test_fluxo_completo_gnre_dua_es_lote_sp_e_lancamento(client, monkeypatch):
     guias_cp = [t for t in itens if t.get("forma_pgto") == "GUIA"]
     assert len(guias_cp) == 3
     assert any(t.get("cod_barras") == "85890000000850000280202612200000000020020001" for t in guias_cp)
+
+
+def test_microvix_b2c_envelope_e_parser(monkeypatch):
+    import json
+    import requests
+
+    xml_req = gnre_engine.montar_xml_b2c_consulta_nfe(
+        user="linx_b2c",
+        password="segredo&<1>",
+        chave="CHAVE-GUID-123",
+        cnpj_emp="10.436.619/0001-05",
+        data_inicial="2026-12-01",
+        data_fim="2026-12-09",
+        timestamp=0,
+    )
+    assert "<Name>B2CConsultaNFe</Name>" in xml_req
+    assert '<Parameter id="cnpjEmp">10436619000105</Parameter>' in xml_req
+    assert "segredo&amp;&lt;1&gt;" in xml_req
+
+    chave_sp = "29261210436619000105550010000030011000003001"
+    xml_nfe_ok = _xml_nfe(chave_sp, "3001", "BA", "SP")
+
+    class _FakeResp:
+        status_code = 200
+        text = "\ufeff" + json.dumps({
+            "ResponseData": [
+                {"documento": "3001", "chave_nfe": chave_sp, "xml": xml_nfe_ok, "valor_nota": 500.0},
+                {"documento": "3001", "chave_nfe": chave_sp, "xml": xml_nfe_ok, "valor_nota": 500.0},
+                {"documento": "3002", "chave_nfe": "X", "xml": "<xml/>", "valor_nota": 10.0},
+            ]
+        })
+
+    monkeypatch.setattr(requests, "post", lambda *a, **kw: _FakeResp())
+    notas = gnre_engine.consultar_nfe_microvix_b2c(
+        user="linx_b2c",
+        password="123",
+        chave="CHAVE-GUID-123",
+        cnpj_emp="10436619000105",
+        data_inicial="2026-12-01",
+        data_fim="2026-12-09",
+    )
+    assert len(notas) == 1
+    assert notas[0]["documento"] == "3001"
+    assert notas[0]["chave_nfe"] == chave_sp
+
+
+def test_fluxo_microvix_b2c_config_e_sincronizacao(client, monkeypatch):
+    reg = client.post(
+        "/api/v2/auth/register-tenant",
+        json={
+            "nome_empresa": "LALUA Microvix B2C",
+            "cnpj": "10436619000105",
+            "is_bpo_partner": False,
+            "admin_nome": "Roberto B2C",
+            "admin_email": "roberto.b2c@boah.com.br",
+            "admin_senha": "SenhaEnterprise@2026",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+
+    cfg_put = client.put(
+        "/api/v2/gnre/microvix/config",
+        headers=headers,
+        json={
+            "microvix_user": "linx_b2c",
+            "microvix_password": "SenhaB2C@SuperSecreta",
+            "microvix_chave": "chave-integracao-abc",
+            "microvix_cnpj": "10.436.619/0001-05",
+        },
+    )
+    assert cfg_put.status_code == 200, cfg_put.text
+    cfg_data = cfg_put.json()["config"]
+    assert cfg_data["tem_senha"] is True
+    assert cfg_data["configurada"] is True
+    assert "SenhaB2C@SuperSecreta" not in cfg_put.text
+
+    cfg_get = client.get("/api/v2/gnre/microvix/config", headers=headers)
+    assert cfg_get.status_code == 200
+    assert cfg_get.json()["config"]["microvix_cnpj"] == "10436619000105"
+
+    chave_ba = "29261210436619000105550010000040011000004001"
+    chave_sp = "29261210436619000105550010000040021000004002"
+    chave_es = "29261210436619000105550010000040031000004003"
+
+    monkeypatch.setattr(
+        gnre_engine,
+        "consultar_nfe_microvix_b2c",
+        lambda **kw: [
+            {
+                "documento": "4001",
+                "chave_nfe": chave_ba,
+                "xml": _xml_nfe(chave_ba, "4001", "BA", "BA"),
+            },
+            {
+                "documento": "4002",
+                "chave_nfe": chave_sp,
+                "xml": _xml_nfe(chave_sp, "4002", "BA", "SP", mun_dest="SAO PAULO", ibge_dest="3550308", v_difal="90.00", v_fcp="10.00"),
+            },
+            {
+                "documento": "4003",
+                "chave_nfe": chave_es,
+                "xml": _xml_nfe(chave_es, "4003", "BA", "ES", mun_dest="VITORIA", ibge_dest="3205309", v_difal="70.00", v_fcp="0.00"),
+            },
+        ],
+    )
+
+    sync1 = client.post(
+        "/api/v2/gnre/microvix/sincronizar",
+        headers=headers,
+        json={"data_inicial": "2026-12-01", "data_fim": "2026-12-09", "dt_vencimento": "2026-12-20"},
+    )
+    assert sync1.status_code == 200, sync1.text
+    s1 = sync1.json()
+    assert s1["total_lidas"] == 3
+    assert s1["sem_difal_ou_internas"] == 1
+    assert len(s1["importadas"]) == 2
+    assert len(s1["erros"]) == 0
+
+    # Re-execução idempotente sem duplicar registros
+    sync2 = client.post(
+        "/api/v2/gnre/microvix/sincronizar",
+        headers=headers,
+        json={"data_inicial": "2026-12-01", "data_fim": "2026-12-09", "dt_vencimento": "2026-12-20"},
+    )
+    assert sync2.status_code == 200, sync2.text
+    lista = client.get("/api/v2/gnre/guias", headers=headers).json()["guias"]
+    assert len(lista) == 2

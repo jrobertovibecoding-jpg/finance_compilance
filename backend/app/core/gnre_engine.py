@@ -12,6 +12,7 @@ from datetime import date, datetime
 from decimal import Decimal
 import html
 import io
+import json
 import os
 import re
 import time
@@ -977,3 +978,123 @@ def parse_retorno_dare_sp(raw_bytes: bytes, filename: str = "") -> list[dict[str
         raise ValueError("Formato inválido. Envie o .ZIP ou .PDF gerado no portal DARE-SP.")
 
     return resultados
+
+
+# ---------------------------------------------------------------------------
+# Linx Microvix B2C (B2CConsultaNFe)
+# ---------------------------------------------------------------------------
+
+MICROVIX_B2C_ENDPOINT = "https://webapi.microvix.com.br/1.0/api/integracao"
+
+
+def montar_xml_b2c_consulta_nfe(
+    user: str,
+    password: str,
+    chave: str,
+    cnpj_emp: str,
+    data_inicial: str,
+    data_fim: str,
+    timestamp: int = 0,
+) -> str:
+    """Monta o envelope XML <LinxMicrovix> para o comando B2CConsultaNFe."""
+    cnpj_limpo = re.sub(r"\D", "", str(cnpj_emp or ""))
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+<LinxMicrovix>
+    <Authentication user="{_escape_xml(user)}" password="{_escape_xml(password)}" />
+    <ResponseFormat>json</ResponseFormat>
+    <Command>
+        <Name>B2CConsultaNFe</Name>
+        <Parameters>
+            <Parameter id="chave">{_escape_xml(chave)}</Parameter>
+            <Parameter id="cnpjEmp">{_escape_xml(cnpj_limpo)}</Parameter>
+            <Parameter id="data_inicial">{_escape_xml(data_inicial)}</Parameter>
+            <Parameter id="data_fim">{_escape_xml(data_fim)}</Parameter>
+            <Parameter id="timestamp">{int(timestamp or 0)}</Parameter>
+        </Parameters>
+    </Command>
+</LinxMicrovix>"""
+
+
+def consultar_nfe_microvix_b2c(
+    user: str,
+    password: str,
+    chave: str,
+    cnpj_emp: str,
+    data_inicial: str,
+    data_fim: str,
+    timestamp: int = 0,
+    timeout: int = 35,
+) -> list[dict[str, Any]]:
+    """Consulta NF-es no WebAPI Linx Microvix (B2CConsultaNFe) e retorna XMLs deduplicados."""
+    xml_body = montar_xml_b2c_consulta_nfe(
+        user=user,
+        password=password,
+        chave=chave,
+        cnpj_emp=cnpj_emp,
+        data_inicial=data_inicial,
+        data_fim=data_fim,
+        timestamp=timestamp,
+    )
+    resp = requests.post(
+        MICROVIX_B2C_ENDPOINT,
+        data=xml_body.encode("utf-8"),
+        headers={"Content-Type": "text/xml; charset=utf-8"},
+        timeout=timeout,
+    )
+    if not (200 <= resp.status_code < 300):
+        raise ValueError(f"Linx Microvix retornou HTTP {resp.status_code}: {resp.text[:200]}")
+
+    raw = (resp.text or "").lstrip("\ufeff").strip()
+    if not raw:
+        return []
+
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        m_json = re.search(r"(\[[\s\S]*\]|\{[\s\S]*\})", raw)
+        if not m_json:
+            raise ValueError(f"Resposta da Linx Microvix não é JSON válido: {raw[:300]}")
+        parsed = json.loads(m_json.group(1))
+
+    if isinstance(parsed, list):
+        notas = parsed
+    elif isinstance(parsed, dict):
+        notas = parsed.get("ResponseData") or parsed.get("data") or parsed.get("notas") or parsed.get("result") or []
+    else:
+        notas = []
+
+    if not isinstance(notas, list):
+        raise ValueError(f"Estrutura de resposta da Linx inesperada: {str(parsed)[:300]}")
+
+    resultado: list[dict[str, Any]] = []
+    chaves_vistas: set[str] = set()
+    docs_vistos: set[str] = set()
+
+    for n in notas:
+        if not isinstance(n, dict):
+            continue
+        xml_str = str(n.get("xml") or "").strip()
+        if len(xml_str) <= 100:
+            continue
+        chave_nfe = str(n.get("chave_nfe") or n.get("chaveNFe") or "").strip()
+        doc = str(n.get("documento") or n.get("nNF") or "").strip()
+        if chave_nfe and chave_nfe in chaves_vistas:
+            continue
+        if doc and doc in docs_vistos:
+            continue
+        if chave_nfe:
+            chaves_vistas.add(chave_nfe)
+        if doc:
+            docs_vistos.add(doc)
+
+        resultado.append({
+            "documento": doc,
+            "chave_nfe": chave_nfe,
+            "nProt": str(n.get("nProt") or n.get("protocolo") or "").strip(),
+            "data_emissao": str(n.get("data_emissao") or n.get("dhEmi") or "").strip(),
+            "valor_nota": float(n.get("valor_nota") or n.get("vNF") or 0),
+            "xml": xml_str,
+            "timestamp": int(n.get("timestamp") or 0),
+        })
+
+    return resultado

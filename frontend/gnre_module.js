@@ -24,6 +24,12 @@
     return new Date().toISOString().slice(0, 10);
   }
 
+  function diasAtrasISO(dias) {
+    const d = new Date();
+    d.setDate(d.getDate() - Number(dias || 0));
+    return d.toISOString().slice(0, 10);
+  }
+
   async function reqAuth(url, options) {
     if (typeof window.apiFetch === "function") {
       return window.apiFetch(url, options || {});
@@ -125,6 +131,44 @@
             </label>
           </div>
 
+          <div class="gnre-card" style="background:#f0fdfa;border-color:#99f6e4;flex-direction:column;align-items:stretch;">
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;">
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
+                <div>
+                  <label class="gnre-lbl" style="color:#0f766e;">2. Linx Microvix B2C — Data Inicial</label>
+                  <input type="date" id="gnre-b2c-dt-ini" class="gnre-inp" value="${diasAtrasISO(3)}">
+                </div>
+                <div>
+                  <label class="gnre-lbl" style="color:#0f766e;">Data Final</label>
+                  <input type="date" id="gnre-b2c-dt-fim" class="gnre-inp" value="${hojeISO()}">
+                </div>
+                <button type="button" id="gnre-btn-b2c-sync" class="gnre-btn" style="background:#0f766e;color:#fff;">🔄 Buscar NF-es Linx B2C</button>
+                <button type="button" id="gnre-btn-b2c-config-toggle" class="gnre-btn" style="background:#fff;border-color:#0f766e;color:#0f766e;">⚙️ Config. Linx B2C</button>
+              </div>
+              <div id="gnre-b2c-status-badge" style="font-size:11px;color:#115e59;font-weight:600;">Credenciais B2C: não configuradas</div>
+            </div>
+
+            <div id="gnre-b2c-config-painel" style="display:none;margin-top:8px;padding-top:10px;border-top:1px dashed #5eead4;gap:8px;flex-wrap:wrap;align-items:flex-end;">
+              <div>
+                <label class="gnre-lbl">Usuário WebAPI</label>
+                <input type="text" id="gnre-b2c-user" class="gnre-inp" value="linx_b2c" placeholder="linx_b2c" style="width:130px;">
+              </div>
+              <div>
+                <label class="gnre-lbl">Senha WebAPI</label>
+                <input type="password" id="gnre-b2c-pass" class="gnre-inp" placeholder="Deixe vazio p/ manter" style="width:165px;">
+              </div>
+              <div>
+                <label class="gnre-lbl">Chave de Integração (Key)</label>
+                <input type="text" id="gnre-b2c-chave" class="gnre-inp" placeholder="GUID / Chave Microvix" style="width:240px;">
+              </div>
+              <div>
+                <label class="gnre-lbl">CNPJ Empresa (Microvix)</label>
+                <input type="text" id="gnre-b2c-cnpj" class="gnre-inp" placeholder="Somente números" style="width:155px;">
+              </div>
+              <button type="button" id="gnre-btn-b2c-salvar" class="gnre-btn" style="background:#0369a1;color:#fff;">💾 Salvar Credenciais</button>
+            </div>
+          </div>
+
           <div class="gnre-card" style="background:#f1f5f9;">
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
               <button type="button" id="gnre-btn-emitir" class="gnre-btn" style="background:#0f766e;color:#fff;">⚡ Emitir Selecionadas (GNRE / DUA-ES)</button>
@@ -176,6 +220,12 @@
     });
 
     document.getElementById("gnre-btn-importar").addEventListener("click", importarNfes);
+    document.getElementById("gnre-btn-b2c-sync").addEventListener("click", sincronizarMicrovixB2C);
+    document.getElementById("gnre-btn-b2c-config-toggle").addEventListener("click", function () {
+      const p = document.getElementById("gnre-b2c-config-painel");
+      if (p) p.style.display = p.style.display === "none" ? "flex" : "none";
+    });
+    document.getElementById("gnre-btn-b2c-salvar").addEventListener("click", salvarConfigMicrovixB2C);
     document.getElementById("gnre-btn-emitir").addEventListener("click", emitirSelecionadas);
     document.getElementById("gnre-btn-lote-sp").addEventListener("click", baixarLoteSpXml);
     document.getElementById("gnre-btn-retorno-sp").addEventListener("click", function () {
@@ -523,12 +573,113 @@
     }
   }
 
+  async function carregarConfigMicrovixB2C() {
+    try {
+      const resp = await reqAuth(`${GNRE_API}/microvix/config`);
+      if (!resp.ok) return;
+      const data = await resp.json().catch(() => ({}));
+      const cfg = data.config || {};
+      const elUser = document.getElementById("gnre-b2c-user");
+      const elChave = document.getElementById("gnre-b2c-chave");
+      const elCnpj = document.getElementById("gnre-b2c-cnpj");
+      const elPass = document.getElementById("gnre-b2c-pass");
+      const badge = document.getElementById("gnre-b2c-status-badge");
+      if (elUser) elUser.value = cfg.microvix_user || "linx_b2c";
+      if (elChave) elChave.value = cfg.microvix_chave || "";
+      if (elCnpj) elCnpj.value = cfg.microvix_cnpj || "";
+      if (elPass) {
+        elPass.value = "";
+        elPass.placeholder = cfg.tem_senha ? "•••••••• (salva)" : "Senha WebAPI";
+      }
+      if (badge) {
+        if (cfg.configurada) {
+          badge.textContent = cfg.ultimo_status
+            ? `✓ B2C Ativa • ${cfg.ultimo_status}`
+            : `✓ B2C Configurada (CNPJ ${cfg.microvix_cnpj})`;
+        } else {
+          badge.textContent = "Credenciais B2C: clique em Config. Linx B2C para configurar";
+        }
+      }
+    } catch (_) {
+      /* silencioso */
+    }
+  }
+
+  async function salvarConfigMicrovixB2C() {
+    const user = (document.getElementById("gnre-b2c-user").value || "linx_b2c").trim();
+    const pass = document.getElementById("gnre-b2c-pass").value;
+    const chave = (document.getElementById("gnre-b2c-chave").value || "").trim();
+    const cnpj = (document.getElementById("gnre-b2c-cnpj").value || "").trim();
+
+    if (!chave || !cnpj) {
+      setStatusMsg("Informe Chave de Integração e CNPJ da Empresa na Linx Microvix.", "erro");
+      return;
+    }
+
+    setStatusMsg("Salvando credenciais Linx Microvix B2C...", "info");
+    try {
+      const payload = {
+        microvix_user: user,
+        microvix_chave: chave,
+        microvix_cnpj: cnpj,
+      };
+      if (pass) payload.microvix_password = pass;
+
+      const resp = await reqAuth(`${GNRE_API}/microvix/config`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.detail || `Erro HTTP ${resp.status}`);
+
+      setStatusMsg("Credenciais Linx Microvix B2C salvas com criptografia!", "ok");
+      const p = document.getElementById("gnre-b2c-config-painel");
+      if (p) p.style.display = "none";
+      await carregarConfigMicrovixB2C();
+    } catch (e) {
+      setStatusMsg(`Erro ao salvar config B2C: ${e.message}`, "erro");
+    }
+  }
+
+  async function sincronizarMicrovixB2C() {
+    const dtIni = document.getElementById("gnre-b2c-dt-ini").value || diasAtrasISO(3);
+    const dtFim = document.getElementById("gnre-b2c-dt-fim").value || hojeISO();
+    const dtVenc = document.getElementById("gnre-dt-vencimento").value || hojeISO();
+    const btn = document.getElementById("gnre-btn-b2c-sync");
+    if (btn) btn.disabled = true;
+
+    setStatusMsg(`Consultando NF-es B2C na Linx Microvix (${dtIni} a ${dtFim})...`, "info");
+    try {
+      const resp = await reqAuth(`${GNRE_API}/microvix/sincronizar`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          data_inicial: dtIni,
+          data_fim: dtFim,
+          dt_vencimento: dtVenc,
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.detail || `Erro HTTP ${resp.status}`);
+
+      (data.importadas || []).forEach((g) => _selecionadas.add(g.id));
+      const msg = data.mensagem || `${(data.importadas || []).length} guia(s) DIFAL carregada(s) da Linx B2C.`;
+      setStatusMsg(msg, "ok");
+      await Promise.all([carregarGuias(), carregarConfigMicrovixB2C()]);
+    } catch (e) {
+      setStatusMsg(`Falha B2C Microvix: ${e.message}`, "erro");
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
   window.abrirModalGnreEmissao = async function () {
     garantirModalDom();
     const modal = document.getElementById("modal-gnre-emissao");
     modal.classList.add("aberto");
     setStatusMsg("", "info");
-    await carregarGuias();
+    await Promise.all([carregarGuias(), carregarConfigMicrovixB2C()]);
   };
 
   window.fecharModalGnreEmissao = function () {
