@@ -24168,6 +24168,23 @@
     }
   }
 
+  async function reanalisarAnexosMarketing() {
+    const btn = document.getElementById('mkt-btn-reanalisar');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ Analisando...'; }
+    try {
+      const resp = await apiFetch('/api/v2/marketing/reanalisar', { method: 'POST' });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        alert(data.detail || 'Erro ao reanalisar anexos.');
+        return;
+      }
+      alert(`Análise concluída: ${data.atualizadas || 0} de ${data.analisadas || 0} solicitação(ões) atualizada(s)!`);
+      await carregarMarketingInbox();
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '🔍 Reanalisar PDFs'; }
+    }
+  }
+
   async function importarArquivosMarketing(ev) {
     const files = ev?.target?.files;
     if (!files || files.length === 0) return;
@@ -24188,6 +24205,20 @@
     if (!resp.ok) { alert('Erro ao baixar anexo.'); return; }
     const blob = await resp.blob();
     const url = URL.createObjectURL(blob);
+    const lower = String(nome || '').toLowerCase();
+    if (/\.(pdf|png|jpe?g|webp|gif)$/i.test(lower)) {
+      const win = window.open(url, '_blank');
+      if (!win) {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = nome || 'anexo';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      return;
+    }
     const a = document.createElement('a');
     a.href = url;
     a.download = nome || 'anexo';
@@ -24268,6 +24299,7 @@
       <div style="display: flex; gap: 6px; align-items: center;">
         <input type="file" id="mkt-input-eml-pdf" accept=".eml,.pdf" multiple style="display:none;" onchange="importarArquivosMarketing(event)">
         <button type="button" class="tool-btn" onclick="document.getElementById('mkt-input-eml-pdf').click()" style="background:#ffffff;color:#0f172a;font-size:11px;padding:5px 10px;">📎 Importar .eml / .pdf</button>
+        <button type="button" id="mkt-btn-reanalisar" class="tool-btn" onclick="reanalisarAnexosMarketing()" style="background:#4338ca;color:#ffffff;border-color:#3730a3;font-size:11px;font-weight:700;padding:5px 10px;" title="Reanalisar PDFs e corpo dos e-mails para extrair valores, vencimentos e fornecedores">🔍 Reanalisar PDFs</button>
         <button type="button" id="mkt-btn-sync" class="tool-btn" onclick="sincronizarOutlookMarketing()" style="background:#0f766e;color:#ffffff;border-color:#115e59;font-size:11px;font-weight:700;padding:5px 12px;">🔄 Sincronizar Outlook</button>
       </div>
     </div>

@@ -83,12 +83,12 @@ def test_fluxo_completo_marketing_config_eml_aprovacao_e_lancamento(client):
     assert cfg_resp.status_code == 200, cfg_resp.text
     assert cfg_resp.json()["config"]["tem_senha"] is True
 
-    # 2. Importa e-mail da Sarah com anexo
+    # 2. Importa e-mail da Sarah com anexo e valor no corpo
     eml_sarah = _montar_eml(
         remetente="Sarah Fernandes <srhfnd@gmail.com>",
         destinatario="contasapagar@boah.com.br",
         assunto="Solicitação Reembolso Ensaio Presenteáveis",
-        corpo="Boa tarde! Segue solicitação de reembolso e recibos.",
+        corpo="Boa tarde! Segue solicitação de reembolso no valor de R$ 450,00.",
         anexo_nome="Recibo_Ensaio.pdf",
         anexo_bytes=b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF",
     )
@@ -115,7 +115,11 @@ def test_fluxo_completo_marketing_config_eml_aprovacao_e_lancamento(client):
     assert imp2.status_code == 200, imp2.text
     assert imp2.json()["aprovacoes_detectadas"] == 1
 
-    # 4. Lista solicitações e valida status + anexo + lançamento
+    reanalisar = client.post("/api/v2/marketing/reanalisar", headers=headers)
+    assert reanalisar.status_code == 200, reanalisar.text
+    assert reanalisar.json()["analisadas"] == 1
+
+    # 4. Lista solicitações e valida status + anexo + valor extraído + lançamento
     lst = client.get("/api/v2/marketing/solicitacoes", headers=headers)
     assert lst.status_code == 200, lst.text
     body = lst.json()
@@ -123,6 +127,7 @@ def test_fluxo_completo_marketing_config_eml_aprovacao_e_lancamento(client):
     sol = body["itens"][0]
     assert sol["status"] == "APROVADO_COORDENADOR"
     assert sol["aprovador_email"] == "marceloladeiro@gmail.com"
+    assert sol["valor_sugerido"] == 450.0
     assert len(sol["anexos"]) == 1
 
     dl = client.get(f"/api/v2/marketing/anexos/{sol['anexos'][0]['id']}/download", headers=headers)
@@ -148,3 +153,34 @@ def test_fluxo_completo_marketing_config_eml_aprovacao_e_lancamento(client):
     assert lst2.json()["itens"][0]["status"] == "LANCADO"
     assert lst2.json()["resumo"]["lancado_total"] == 450.0
     assert lst2.json()["resumo"]["saldo_disponivel"] == 14550.0
+
+
+def test_extrair_dados_texto_danfe_nfse_e_rejeita_chave_44_digitos():
+    from decimal import Decimal
+    from app.core.marketing_inbox import extrair_dados_texto_marketing
+
+    danfe = (
+        "DANFE\n"
+        "RAZÃO SOCIAL\nCNPJ/CPF DATA DA EMISSÃO\n"
+        "CHAVE DE ACESSO\n2926 1257 0191 4700 0140 6500 1000 0265 2919 0578 3110\n"
+        "VALOR TOTAL DA NOTA\n1.450,00\n"
+    )
+    res_danfe = extrair_dados_texto_marketing(danfe)
+    assert res_danfe["valor"] == Decimal("1450.00")
+    assert "codigo_barras" not in res_danfe
+    assert "fornecedor" not in res_danfe
+
+    nfse = (
+        "Portal Nacional NFS-e\n"
+        "Prestador de Serviços: MARCELO LADEIRO LTDA\n"
+        "Valor Líquido da NFS-e\nR$ 4.500,00\n"
+        "Vencimento: 10/12/2026\n"
+    )
+    res_nfse = extrair_dados_texto_marketing(nfse)
+    assert res_nfse["valor"] == Decimal("4500.00")
+    assert res_nfse["dt_vencimento"] == "2026-12-10"
+    assert res_nfse["fornecedor"] == "MARCELO LADEIRO LTDA"
+
+    boleto = "Linha digitável: 23793.38128 60000.000003 00000.000402 1 84340000012345"
+    res_bol = extrair_dados_texto_marketing(boleto)
+    assert res_bol["codigo_barras"] == "23793381286000000000300000000402184340000012345"

@@ -12,12 +12,14 @@ from sqlalchemy.orm import Session
 
 from ...core.auth_v2 import TenantContext, require_v2_roles
 from ...core.marketing_inbox import (
+    _fornecedor_eh_invalido,
     _split_csv_tokens,
     buscar_emails_imap,
     criptografar_segredo_imap,
     descriptografar_segredo_imap,
     detectar_decisao_coordenador,
     extrair_dados_pdf_marketing,
+    extrair_dados_texto_marketing,
     normalizar_assunto,
     normalizar_thread_key,
     parse_eml_bytes,
@@ -158,6 +160,50 @@ def _serializar_solicitacao(sol: MarketingSolicitacao, anexos: list[MarketingAne
     }
 
 
+def _aplicar_extracao_solicitacao(
+    sol: MarketingSolicitacao,
+    dados: dict[str, Any],
+    sobrescrever_invalido: bool = False,
+) -> bool:
+    """Aplica dados extraídos (valor, vencimento, boleto, PIX, fornecedor) sem apagar dados válidos já preenchidos."""
+    alterou = False
+
+    if sobrescrever_invalido and sol.codigo_barras_sugerido:
+        digs_atual = re.sub(r"\D", "", sol.codigo_barras_sugerido)
+        if len(digs_atual) == 44:
+            sol.codigo_barras_sugerido = None
+            alterou = True
+
+    if sobrescrever_invalido and sol.fornecedor_sugerido and _fornecedor_eh_invalido(sol.fornecedor_sugerido):
+        sol.fornecedor_sugerido = None
+        alterou = True
+
+    if dados.get("valor") and Decimal(sol.valor_sugerido or 0) <= 0:
+        sol.valor_sugerido = dados["valor"]
+        alterou = True
+    if dados.get("dt_vencimento") and not sol.dt_vencimento_sugerida:
+        sol.dt_vencimento_sugerida = dados["dt_vencimento"]
+        alterou = True
+    if dados.get("codigo_barras") and not sol.codigo_barras_sugerido:
+        sol.codigo_barras_sugerido = dados["codigo_barras"]
+        alterou = True
+    if dados.get("pix") and not sol.pix_sugerido:
+        sol.pix_sugerido = dados["pix"]
+        alterou = True
+
+    forn_cand = dados.get("fornecedor")
+    if forn_cand and not _fornecedor_eh_invalido(forn_cand):
+        if (
+            not sol.fornecedor_sugerido
+            or sol.fornecedor_sugerido == sol.remetente_nome
+            or _fornecedor_eh_invalido(sol.fornecedor_sugerido)
+        ):
+            sol.fornecedor_sugerido = forn_cand[:200]
+            alterou = True
+
+    return alterou
+
+
 def _processar_mensagem_marketing(
     db: Session,
     tenant_id: str,
@@ -203,6 +249,10 @@ def _processar_mensagem_marketing(
         ):
             return False, False
 
+        forn_inicial = (msg.get("remetente_nome") or "")[:200]
+        if _fornecedor_eh_invalido(forn_inicial):
+            forn_inicial = (msg.get("assunto") or "(Sem assunto)")[:200]
+
         sol = MarketingSolicitacao(
             tenant_id=tenant_id,
             thread_key=thread_key,
@@ -212,24 +262,25 @@ def _processar_mensagem_marketing(
             remetente_email=remetente_email[:180],
             corpo_resumo=(msg.get("corpo_resumo") or "")[:2000],
             data_email=msg.get("data_email"),
-            fornecedor_sugerido=(msg.get("remetente_nome") or "")[:200],
+            fornecedor_sugerido=forn_inicial,
             status="AGUARDANDO_APROVACAO",
         )
         db.add(sol)
         db.flush()
         criou = True
 
-    # Salva anexos inéditos e extrai metadados de PDFs
-    nomes_existentes = {
-        a.nome_arquivo
-        for a in db.query(MarketingAnexo)
+    # Salva anexos inéditos (deduplicados por nome + tamanho) e extrai metadados de PDFs
+    existentes_rows = (
+        db.query(MarketingAnexo)
         .filter(MarketingAnexo.tenant_id == tenant_id, MarketingAnexo.solicitacao_id == sol.id)
         .all()
-    }
+    )
+    anexos_existentes = {(a.nome_arquivo, a.tamanho_bytes) for a in existentes_rows}
     for anx in msg.get("anexos") or []:
         nome_anx = anx["nome_arquivo"]
         raw_anx = anx["conteudo"]
-        if nome_anx not in nomes_existentes:
+        chave_anx = (nome_anx, anx["tamanho_bytes"])
+        if chave_anx not in anexos_existentes:
             db.add(
                 MarketingAnexo(
                     tenant_id=tenant_id,
@@ -240,24 +291,18 @@ def _processar_mensagem_marketing(
                     conteudo_b64=base64.b64encode(raw_anx).decode("ascii"),
                 )
             )
-            nomes_existentes.add(nome_anx)
+            anexos_existentes.add(chave_anx)
 
         if nome_anx.lower().endswith(".pdf") or anx["content_type"] == "application/pdf":
             dados_pdf = extrair_dados_pdf_marketing(raw_anx, nome_anx)
-            if dados_pdf.get("valor") and Decimal(sol.valor_sugerido or 0) <= 0:
-                sol.valor_sugerido = dados_pdf["valor"]
-            if dados_pdf.get("dt_vencimento") and not sol.dt_vencimento_sugerida:
-                sol.dt_vencimento_sugerida = dados_pdf["dt_vencimento"]
-            if dados_pdf.get("codigo_barras") and not sol.codigo_barras_sugerido:
-                sol.codigo_barras_sugerido = dados_pdf["codigo_barras"]
-            if dados_pdf.get("pix") and not sol.pix_sugerido:
-                sol.pix_sugerido = dados_pdf["pix"]
-            if dados_pdf.get("fornecedor") and (
-                not sol.fornecedor_sugerido or sol.fornecedor_sugerido == sol.remetente_nome
-            ):
-                sol.fornecedor_sugerido = dados_pdf["fornecedor"]
+            _aplicar_extracao_solicitacao(sol, dados_pdf, sobrescrever_invalido=True)
 
-    sol.qtd_anexos = len(nomes_existentes)
+    dados_corpo = extrair_dados_texto_marketing(msg.get("corpo_resumo") or "")
+    _aplicar_extracao_solicitacao(sol, dados_corpo, sobrescrever_invalido=True)
+    if _fornecedor_eh_invalido(sol.fornecedor_sugerido):
+        sol.fornecedor_sugerido = (sol.assunto or "")[:200]
+
+    sol.qtd_anexos = len(anexos_existentes)
 
     if decisao and sol.status in ("AGUARDANDO_APROVACAO", "REPROVADO_COORDENADOR"):
         sol.status = decisao
@@ -362,6 +407,69 @@ def sincronizar_outlook_marketing(
         "novos": novos,
         "aprovacoes_detectadas": aprovacoes,
         "mensagem": cfg.ultimo_status,
+    }
+
+
+@router.post("/reanalisar")
+def reanalisar_anexos_marketing(
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    """Reprocessa anexos PDF e corpo dos e-mails já salvos (não lançados) para extrair valor, vencimento e fornecedor."""
+    sols = (
+        db.query(MarketingSolicitacao)
+        .filter(
+            MarketingSolicitacao.tenant_id == ctx.tenant_id,
+            MarketingSolicitacao.status != "LANCADO",
+        )
+        .all()
+    )
+    atualizadas = 0
+    for sol in sols:
+        mudou = False
+        anexos = (
+            db.query(MarketingAnexo)
+            .filter(MarketingAnexo.tenant_id == ctx.tenant_id, MarketingAnexo.solicitacao_id == sol.id)
+            .all()
+        )
+        vistos: set[tuple[str, int]] = set()
+        for anx in anexos:
+            chave = (anx.nome_arquivo, anx.tamanho_bytes)
+            if chave in vistos:
+                db.delete(anx)
+                mudou = True
+                continue
+            vistos.add(chave)
+
+            if anx.nome_arquivo.lower().endswith(".pdf") or anx.content_type == "application/pdf":
+                try:
+                    raw = base64.b64decode(anx.conteudo_b64.encode("ascii"))
+                    dados_pdf = extrair_dados_pdf_marketing(raw, anx.nome_arquivo)
+                    if _aplicar_extracao_solicitacao(sol, dados_pdf, sobrescrever_invalido=True):
+                        mudou = True
+                except Exception:
+                    pass
+
+        dados_corpo = extrair_dados_texto_marketing(sol.corpo_resumo or "")
+        if _aplicar_extracao_solicitacao(sol, dados_corpo, sobrescrever_invalido=True):
+            mudou = True
+
+        if not sol.fornecedor_sugerido or _fornecedor_eh_invalido(sol.fornecedor_sugerido):
+            sol.fornecedor_sugerido = (sol.assunto or "")[:200]
+            mudou = True
+
+        if sol.qtd_anexos != len(vistos):
+            sol.qtd_anexos = len(vistos)
+            mudou = True
+
+        if mudou:
+            atualizadas += 1
+
+    db.commit()
+    return {
+        "ok": True,
+        "analisadas": len(sols),
+        "atualizadas": atualizadas,
     }
 
 
