@@ -2,9 +2,13 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+import html
+import json
 import uuid
 
-from app.core import faccao_auditoria, sefaz_dfe
+import pytest
+
+from app.core import faccao_auditoria, gnre_engine, sefaz_dfe
 from app.db.models import (
     CertificadoDigital,
     GnreMicrovixConfig,
@@ -178,6 +182,74 @@ def test_auditoria_regras_item_historico_duplicidade():
     assert "AVIAMENTO_NAO_MULTIPLO" in codigos
 
 
+def test_microvix_linx_xml_documentos_envelope_e_parser(monkeypatch):
+    xml_req = gnre_engine.montar_xml_linx_xml_documentos(
+        user="linx_export",
+        password="linx_export",
+        chave="CHAVE-TESTE",
+        cnpj_emp="10.436.619/0001-05",
+        data_inicial="2026-12-07",
+        data_fim="2026-12-11",
+        chave_nfe=CHAVE_55246,
+    )
+    assert "<Name>LinxXMLDocumentos</Name>" in xml_req
+    assert '<Parameter id="cnpjEmp">10436619000105</Parameter>' in xml_req
+    assert f'<Parameter id="chave_nfe">{CHAVE_55246}</Parameter>' in xml_req
+    assert '<Parameter id="data_inicial">2026-12-07</Parameter>' in xml_req
+
+    xml_escapado = html.escape(_xml_remessa_55246())
+
+    class _FakeResp:
+        def __init__(self, status_code, text):
+            self.status_code = status_code
+            self.text = text
+
+    # 1. Sucesso extraindo xmlDistribuicao escapado em JSON
+    payload_ok = json.dumps(
+        {
+            "ResponseSuccess": True,
+            "ResponseData": [{"chave_nfe": CHAVE_55246, "xmlDistribuicao": xml_escapado}],
+        }
+    )
+    monkeypatch.setattr(
+        gnre_engine.requests,
+        "post",
+        lambda *args, **kwargs: _FakeResp(200, payload_ok),
+    )
+    docs = gnre_engine.consultar_xml_documentos_microvix(
+        user="linx_export",
+        password="linx_export",
+        chave="CHAVE-TESTE",
+        cnpj_emp="10436619000105",
+        data_inicial="2026-12-07",
+        data_fim="2026-12-11",
+        chave_nfe=CHAVE_55246,
+    )
+    assert len(docs) == 1
+    assert docs[0]["chave_nfe"] == CHAVE_55246
+    assert docs[0]["documento"] == "55246"
+    assert "<nNF>55246</nNF>" in docs[0]["xml"]
+
+    # 2. Erro lógico da Linx levanta ValueError com a mensagem real
+    monkeypatch.setattr(
+        gnre_engine.requests,
+        "post",
+        lambda *args, **kwargs: _FakeResp(
+            200,
+            '{"ResponseSuccess": false, "ResponseError": "Metodo LinxXMLDocumentos sem permissao"}',
+        ),
+    )
+    with pytest.raises(ValueError, match="sem permissao"):
+        gnre_engine.consultar_xml_documentos_microvix(
+            user="linx_export",
+            password="linx_export",
+            chave="CHAVE-TESTE",
+            cnpj_emp="10436619000105",
+            data_inicial="2026-12-07",
+            data_fim="2026-12-11",
+        )
+
+
 def test_sefaz_consChNFe_soap_builder():
     env, action = sefaz_dfe._build_distdfe_chave_soap("29", "10.436.619/0001-05", CHAVE_55246, "1")
     assert "NFeDistribuicaoDFe" in action
@@ -309,7 +381,11 @@ def test_endpoints_faccao_importar_auditar_e_buscar(client, monkeypatch):
     assert tec["severidade"] == "CRITICO"
     assert tec["historico"]["desvio_pct"] == 31.6
 
-    # 3. Buscar via Linx Microvix B2C mockado
+    # 3. Buscar via fallback B2CConsultaNFe (quando LinxXMLDocumentos vier vazio)
+    monkeypatch.setattr(
+        "app.core.gnre_engine.consultar_xml_documentos_microvix",
+        lambda **kwargs: [],
+    )
     monkeypatch.setattr(
         "app.core.gnre_engine.consultar_nfe_microvix_b2c",
         lambda **kwargs: [
@@ -331,7 +407,8 @@ def test_endpoints_faccao_importar_auditar_e_buscar(client, monkeypatch):
     assert d_busc["origem"] == "MICROVIX_B2C"
     assert d_busc["nfe"]["numero_nf"] == "55246"
 
-    # 4. Cadastrar Certificado A1 ativo e buscar via SEFAZ A1 consChNFe (mockado)
+    # 4. Cadastrar Certificado A1 ativo (mesmo CNPJ 10436619000105) e testar chave própria:
+    #    SEFAZ consChNFe NÃO deve ser chamada (evita cStat=641), e LinxXMLDocumentos resolve e grava em cache
     db2 = SessionLocal()
     try:
         set_rls_context(db2, tenant_id)
@@ -352,30 +429,48 @@ def test_endpoints_faccao_importar_auditar_e_buscar(client, monkeypatch):
     finally:
         db2.close()
 
-    monkeypatch.setattr(
-        "app.api.v2.faccao.consultar_nfe_por_chave",
-        lambda **kwargs: {
+    sefaz_calls: list[str] = []
+
+    def _mock_sefaz_por_chave(**kwargs):
+        sefaz_calls.append(kwargs.get("chave_acesso", ""))
+        return {
             "cStat": "138",
             "xMotivo": "Documento localizado",
             "docs": [
                 {
                     "schema_dfe": "procNFe_v4.00.xsd",
                     "nsu": "000000000000101",
-                    "chave_acesso": CHAVE_55246,
-                    "xml_completo": _xml_remessa_55246(),
+                    "chave_acesso": kwargs.get("chave_acesso", ""),
+                    "xml_completo": _xml_remessa_55246(emit_cnpj="99999999000199").replace(
+                        CHAVE_55246, kwargs.get("chave_acesso", CHAVE_55246)
+                    ),
                 }
             ],
-        },
+        }
+
+    monkeypatch.setattr("app.api.v2.faccao.consultar_nfe_por_chave", _mock_sefaz_por_chave)
+    monkeypatch.setattr(
+        "app.core.gnre_engine.consultar_xml_documentos_microvix",
+        lambda **kwargs: [
+            {
+                "documento": "55246",
+                "chave_nfe": CHAVE_55246,
+                "valor_nota": 0.0,
+                "xml": _xml_remessa_55246(),
+            }
+        ],
     )
-    r_sefaz = client.post(
+
+    r_mv_xml = client.post(
         "/api/v2/faccao/buscar-remessa",
         headers=headers,
-        json={"chave_acesso": CHAVE_55246},
+        json={"chave_acesso": CHAVE_55246, "data_emissao": "2026-12-04"},
     )
-    assert r_sefaz.status_code == 200, r_sefaz.text
-    assert r_sefaz.json()["origem"] == "SEFAZ_A1"
+    assert r_mv_xml.status_code == 200, r_mv_xml.text
+    assert r_mv_xml.json()["origem"] == "MICROVIX_XML_DOCS"
+    assert sefaz_calls == []  # pulou consChNFe para emitente == empresa!
 
-    # 5. Subsequente deve responder diretamente do Cache SEFAZ local
+    # Subsequente para a mesma chave já responde do Cache SEFAZ local
     r_cache = client.post(
         "/api/v2/faccao/buscar-remessa",
         headers=headers,
@@ -383,3 +478,14 @@ def test_endpoints_faccao_importar_auditar_e_buscar(client, monkeypatch):
     )
     assert r_cache.status_code == 200, r_cache.text
     assert r_cache.json()["origem"] == "SEFAZ_CACHE"
+
+    # 5. Chave de terceiro (CNPJ != empresa) aciona SEFAZ A1 (consChNFe)
+    chave_terceiro = "29261299999999000199550020000123451000123451"
+    r_sefaz = client.post(
+        "/api/v2/faccao/buscar-remessa",
+        headers=headers,
+        json={"chave_acesso": chave_terceiro},
+    )
+    assert r_sefaz.status_code == 200, r_sefaz.text
+    assert r_sefaz.json()["origem"] == "SEFAZ_A1"
+    assert sefaz_calls == [chave_terceiro]

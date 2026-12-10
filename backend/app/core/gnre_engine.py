@@ -17,6 +17,7 @@ import os
 import re
 import time
 import unicodedata
+import xml.etree.ElementTree as ET
 import zipfile
 from typing import Any, Optional
 
@@ -1112,6 +1113,228 @@ def consultar_nfe_microvix_b2c(
             "valor_nota": _parse_float_seguro(n.get("valor_nota") or n.get("vNF")),
             "xml": xml_str,
             "timestamp": _parse_int_seguro(n.get("timestamp")),
+        })
+
+    return resultado
+
+
+def montar_xml_linx_xml_documentos(
+    user: str,
+    password: str,
+    chave: str,
+    cnpj_emp: str,
+    data_inicial: str,
+    data_fim: str,
+    timestamp: int = 0,
+    chave_nfe: str = "",
+) -> str:
+    """Monta o envelope XML <LinxMicrovix> para o comando LinxXMLDocumentos (NF-e / Remessas)."""
+    cnpj_limpo = re.sub(r"\D", "", str(cnpj_emp or ""))
+    chave_nfe_limpa = re.sub(r"\D", "", str(chave_nfe or ""))
+    extra_chave = (
+        f'\n            <Parameter id="chave_nfe">{_escape_xml(chave_nfe_limpa)}</Parameter>'
+        if len(chave_nfe_limpa) == 44
+        else ""
+    )
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+<LinxMicrovix>
+    <Authentication user="{_escape_xml(user)}" password="{_escape_xml(password)}" />
+    <ResponseFormat>json</ResponseFormat>
+    <Command>
+        <Name>LinxXMLDocumentos</Name>
+        <Parameters>
+            <Parameter id="chave">{_escape_xml(chave)}</Parameter>
+            <Parameter id="cnpjEmp">{_escape_xml(cnpj_limpo)}</Parameter>
+            <Parameter id="timestamp">{int(timestamp or 0)}</Parameter>
+            <Parameter id="data_inicial">{_escape_xml(data_inicial)}</Parameter>
+            <Parameter id="data_fim">{_escape_xml(data_fim)}</Parameter>{extra_chave}
+        </Parameters>
+    </Command>
+</LinxMicrovix>"""
+
+
+def _parse_linx_xml_documentos_rows_xml(raw_xml: str) -> list[dict[str, Any]]:
+    """Fallback para ler resposta XML da Linx (<R>/<C> ou tags diretas) quando não vier JSON."""
+    root = ET.fromstring(raw_xml)
+    err_tags = ("responseerror", "mensagem", "erro", "message")
+    for el in root.iter():
+        tag_l = (el.tag.split("}", 1)[1] if "}" in el.tag else el.tag).lower()
+        if tag_l in err_tags and (el.text or "").strip():
+            raise ValueError(f"LinxXMLDocumentos retornou erro: {el.text.strip()[:300]}")
+
+    colunas: list[str] = []
+    for el in root.iter():
+        tag_l = (el.tag.split("}", 1)[1] if "}" in el.tag else el.tag).lower()
+        if tag_l == "c":
+            colunas = [(c.text or "").strip() for c in el]
+            break
+
+    rows: list[dict[str, Any]] = []
+    for el in root.iter():
+        tag_l = (el.tag.split("}", 1)[1] if "}" in el.tag else el.tag).lower()
+        if tag_l == "r":
+            vals = [(c.text or "") for c in el]
+            if colunas and len(vals) == len(colunas):
+                rows.append(dict(zip(colunas, vals)))
+            elif any(v.strip() for v in vals):
+                # Caso <R> tenha filhos nomeados em vez de <D>
+                row_named: dict[str, Any] = {}
+                for c in el:
+                    ctag = c.tag.split("}", 1)[1] if "}" in c.tag else c.tag
+                    row_named[ctag] = c.text or ""
+                if row_named:
+                    rows.append(row_named)
+
+    if not rows:
+        # Procura nós diretos contendo <xml> ou <xmlDistribuicao>
+        for parent in root.iter():
+            row_direct: dict[str, Any] = {}
+            for child in parent:
+                ctag = child.tag.split("}", 1)[1] if "}" in child.tag else child.tag
+                if ctag.lower() in ("xml", "xmldistribuicao", "nfe_xml", "chave_nfe", "chavenfe", "documento", "nnf", "cstat", "timestamp", "data_emissao"):
+                    row_direct[ctag] = child.text or ""
+            if any(k.lower() in ("xml", "xmldistribuicao", "nfe_xml") for k in row_direct):
+                rows.append(row_direct)
+    return rows
+
+
+def consultar_xml_documentos_microvix(
+    user: str,
+    password: str,
+    chave: str,
+    cnpj_emp: str,
+    data_inicial: str,
+    data_fim: str,
+    timestamp: int = 0,
+    chave_nfe: str = "",
+    timeout: int = 35,
+) -> list[dict[str, Any]]:
+    """Consulta XMLs fiscais emitidos (incluindo CFOP 5901 / Série 2) via LinxXMLDocumentos."""
+    xml_body = montar_xml_linx_xml_documentos(
+        user=user,
+        password=password,
+        chave=chave,
+        cnpj_emp=cnpj_emp,
+        data_inicial=data_inicial,
+        data_fim=data_fim,
+        timestamp=timestamp,
+        chave_nfe=chave_nfe,
+    )
+    resp = requests.post(
+        MICROVIX_B2C_ENDPOINT,
+        data=xml_body.encode("utf-8"),
+        headers={"Content-Type": "text/xml; charset=utf-8"},
+        timeout=timeout,
+    )
+    if not (200 <= resp.status_code < 300):
+        raise ValueError(f"LinxXMLDocumentos retornou HTTP {resp.status_code}: {resp.text[:200]}")
+
+    raw = (resp.text or "").lstrip("\ufeff").strip()
+    if not raw:
+        return []
+
+    notas: list[dict[str, Any]] = []
+    parsed: Any = None
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        m_json = re.search(r"(\[[\s\S]*\]|\{[\s\S]*\})", raw)
+        if m_json and raw.lstrip().startswith(("{", "[")):
+            try:
+                parsed = json.loads(m_json.group(1))
+            except ValueError:
+                parsed = None
+
+    if parsed is not None:
+        if isinstance(parsed, dict):
+            if parsed.get("ResponseSuccess") is False:
+                err_msg = (
+                    parsed.get("ResponseError")
+                    or parsed.get("Message")
+                    or parsed.get("Mensagem")
+                    or parsed.get("erro")
+                    or str(parsed)[:300]
+                )
+                raise ValueError(f"LinxXMLDocumentos recusou a consulta: {err_msg}")
+            if parsed.get("ResponseError"):
+                raise ValueError(f"LinxXMLDocumentos erro: {parsed.get('ResponseError')}")
+            notas = (
+                parsed.get("ResponseData")
+                or parsed.get("data")
+                or parsed.get("notas")
+                or parsed.get("result")
+                or []
+            )
+            if notas is None:
+                notas = []
+        elif isinstance(parsed, list):
+            notas = parsed
+        else:
+            notas = []
+    else:
+        # Resposta veio em XML da WebAPI Linx
+        if "<" in raw:
+            try:
+                notas = _parse_linx_xml_documentos_rows_xml(raw)
+            except ET.ParseError as exc:
+                raise ValueError(f"Resposta da LinxXMLDocumentos não reconhecida: {raw[:250]}") from exc
+        else:
+            raise ValueError(f"Resposta da LinxXMLDocumentos inválida: {raw[:250]}")
+
+    if not isinstance(notas, list):
+        raise ValueError(f"Estrutura inesperada da LinxXMLDocumentos: {str(notas)[:250]}")
+
+    def _parse_int_seg(val: Any) -> int:
+        dig = re.sub(r"\D", "", str(val or ""))
+        return int(dig) if dig else 0
+
+    resultado: list[dict[str, Any]] = []
+    chaves_vistas: set[str] = set()
+    docs_vistos: set[str] = set()
+
+    for n in notas:
+        if not isinstance(n, dict):
+            continue
+        xml_bruto = (
+            n.get("xmlDistribuicao")
+            or n.get("xml")
+            or n.get("nfe_xml")
+            or n.get("xml_distribuicao")
+            or ""
+        )
+        xml_str = html.unescape(str(xml_bruto)).strip()
+        if len(xml_str) <= 100 or "<" not in xml_str:
+            continue
+
+        chave_item = re.sub(r"\D", "", str(n.get("chave_nfe") or n.get("chaveNFe") or ""))
+        if len(chave_item) != 44:
+            m_ch = re.search(r'Id=["\']NFe(\d{44})["\']', xml_str, re.IGNORECASE)
+            if m_ch:
+                chave_item = m_ch.group(1)
+
+        doc = str(n.get("documento") or n.get("nNF") or "").strip()
+        if not doc:
+            m_nnf = re.search(r"<(?:[a-zA-Z0-9_]+:)?nNF>(\d+)</", xml_str)
+            if m_nnf:
+                doc = str(int(m_nnf.group(1)))
+
+        if chave_item and chave_item in chaves_vistas:
+            continue
+        if doc and not chave_item and doc in docs_vistos:
+            continue
+        if chave_item:
+            chaves_vistas.add(chave_item)
+        if doc:
+            docs_vistos.add(doc)
+
+        resultado.append({
+            "documento": doc,
+            "chave_nfe": chave_item,
+            "cStat": str(n.get("cStat") or "").strip(),
+            "data_emissao": str(n.get("data_emissao") or n.get("dhEmi") or "").strip(),
+            "valor_nota": 0.0,
+            "xml": xml_str,
+            "timestamp": _parse_int_seg(n.get("timestamp")),
         })
 
     return resultado

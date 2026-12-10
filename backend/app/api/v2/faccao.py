@@ -330,6 +330,25 @@ def _janela_microvix(
     return (hoje - timedelta(days=20)).isoformat(), hoje.isoformat()
 
 
+def _selecionar_nota_microvix(
+    notas: list[dict[str, Any]],
+    chave_limpa: str,
+    nf_norm: str,
+) -> Optional[dict[str, Any]]:
+    for n_mv in notas or []:
+        ch_mv = re.sub(r"\D", "", str(n_mv.get("chave_nfe") or ""))
+        doc_mv = normalizar_numero_nf(str(n_mv.get("documento") or ""))
+        if chave_limpa and ch_mv == chave_limpa:
+            return n_mv
+        if nf_norm and doc_mv == nf_norm:
+            return n_mv
+        if nf_norm and not doc_mv and n_mv.get("xml"):
+            m_nnf = re.search(r"<(?:[a-zA-Z0-9_]+:)?nNF>(\d+)</", str(n_mv.get("xml")))
+            if m_nnf and normalizar_numero_nf(m_nnf.group(1)) == nf_norm:
+                return n_mv
+    return None
+
+
 @router.post("/buscar-remessa")
 def buscar_remessa_faccao(
     req: BuscarRemessaRequest,
@@ -339,8 +358,9 @@ def buscar_remessa_faccao(
     """
     Localiza a NF-e de Industrialização (5901) para quem recebeu o DANFE físico:
       1. Cache local SEFAZ DFe
-      2. SEFAZ Nacional A1 (consChNFe quando chave 44 dígitos informada)
-      3. Linx Microvix B2C (B2CConsultaNFe)
+      2. SEFAZ Nacional A1 (consChNFe quando chave 44 dígitos e emitente != empresa)
+      3A. Linx Microvix LinxXMLDocumentos (todas as NF-es emitidas, incluindo CFOP 5901 / Série 2)
+      3B. Linx Microvix B2CConsultaNFe (fallback B2C)
     """
     chave_limpa = re.sub(r"\D", "", str(req.chave_acesso or ""))
     if chave_limpa and len(chave_limpa) != 44:
@@ -372,29 +392,36 @@ def buscar_remessa_faccao(
     else:
         tentativas.append("Cache SEFAZ local: não encontrada")
 
+    cert_ativo: Optional[CertificadoDigital] = (
+        db.query(CertificadoDigital)
+        .filter(CertificadoDigital.tenant_id == ctx.tenant_id, CertificadoDigital.ativo.is_(True))
+        .order_by(CertificadoDigital.criado_em.desc())
+        .first()
+    )
+
     # 2. SEFAZ Nacional via Certificado A1 (consChNFe) se houver chave de 44 dígitos
     if not nfe_parsed and len(chave_limpa) == 44:
-        cert = (
-            db.query(CertificadoDigital)
-            .filter(CertificadoDigital.tenant_id == ctx.tenant_id, CertificadoDigital.ativo.is_(True))
-            .order_by(CertificadoDigital.criado_em.desc())
-            .first()
-        )
-        if cert:
-            valido_ate = _ensure_utc(cert.valido_ate)
+        if cert_ativo:
+            valido_ate = _ensure_utc(cert_ativo.valido_ate)
+            cnpj_cert = re.sub(r"\D", "", str(cert_ativo.cnpj or ""))
+            cnpj_emit_chave = chave_limpa[6:20]
             if valido_ate and datetime.now(timezone.utc) > valido_ate:
                 tentativas.append(f"SEFAZ A1 (consChNFe): certificado vencido em {valido_ate.strftime('%d/%m/%Y')}")
+            elif cnpj_cert and cnpj_emit_chave == cnpj_cert:
+                tentativas.append(
+                    "SEFAZ A1: pulada (NF emitida pela própria empresa — SEFAZ bloqueia cStat=641 para o emitente)"
+                )
             else:
                 try:
-                    pfx_bytes = descriptografar_bytes(cert.pfx_criptografado)
-                    senha_cert = descriptografar_texto(cert.senha_criptografada)
+                    pfx_bytes = descriptografar_bytes(cert_ativo.pfx_criptografado)
+                    senha_cert = descriptografar_texto(cert_ativo.senha_criptografada)
                     res_sefaz = consultar_nfe_por_chave(
                         pfx_bytes=pfx_bytes,
                         senha=senha_cert,
-                        cnpj=cert.cnpj,
+                        cnpj=cert_ativo.cnpj,
                         chave_acesso=chave_limpa,
-                        uf_autor=cert.uf_autor or "BA",
-                        ambiente=cert.ambiente or "PRODUCAO",
+                        uf_autor=cert_ativo.uf_autor or "BA",
+                        ambiente=cert_ativo.ambiente or "PRODUCAO",
                     )
                     for doc_s in res_sefaz.get("docs") or []:
                         xml_s = str(doc_s.get("xml_completo") or "")
@@ -407,19 +434,24 @@ def buscar_remessa_faccao(
                         if parsed_s.get("itens"):
                             nfe_parsed = parsed_s
                             origem = "SEFAZ_A1"
-                            _salvar_xml_cache_sefaz(db, ctx.tenant_id, cert.id, doc_s, parsed_s)
+                            _salvar_xml_cache_sefaz(db, ctx.tenant_id, cert_ativo.id, doc_s, parsed_s)
                             tentativas.append("SEFAZ A1 (consChNFe): XML completo obtido")
                             break
                     if not nfe_parsed:
-                        c_stat = res_sefaz.get("cStat") or ""
+                        c_stat = str(res_sefaz.get("cStat") or "").strip()
                         x_mot = res_sefaz.get("xMotivo") or "sem XML completo"
-                        tentativas.append(f"SEFAZ A1 (consChNFe): cStat={c_stat} ({x_mot})")
+                        if c_stat == "641":
+                            tentativas.append(
+                                "SEFAZ A1 (consChNFe): cStat=641 (NF-e indisponível para o próprio emitente — buscando no ERP)"
+                            )
+                        else:
+                            tentativas.append(f"SEFAZ A1 (consChNFe): cStat={c_stat} ({x_mot})")
                 except Exception as exc:
                     tentativas.append(f"SEFAZ A1 (consChNFe): erro ({str(exc)[:120]})")
         else:
             tentativas.append("SEFAZ A1 (consChNFe): certificado A1 não configurado")
 
-    # 3. Linx Microvix B2C (B2CConsultaNFe)
+    # 3. Linx Microvix WebAPI: primeiro LinxXMLDocumentos (NF-es emitidas/remessas), depois fallback B2CConsultaNFe
     if not nfe_parsed:
         cfg = (
             db.query(GnreMicrovixConfig)
@@ -433,43 +465,90 @@ def buscar_remessa_faccao(
                 data_inicial=req.data_inicial,
                 data_fim=req.data_fim,
             )
-            try:
-                senha_mv = descriptografar_texto(cfg.microvix_password_enc)
-                notas_mv = gnre_engine.consultar_nfe_microvix_b2c(
-                    user=cfg.microvix_user or "linx_b2c",
-                    password=senha_mv,
-                    chave=cfg.microvix_chave,
-                    cnpj_emp=cfg.microvix_cnpj,
-                    data_inicial=dt_ini,
-                    data_fim=dt_fim,
-                )
-                alvo_mv = None
-                for n_mv in notas_mv:
-                    ch_mv = re.sub(r"\D", "", str(n_mv.get("chave_nfe") or ""))
-                    doc_mv = normalizar_numero_nf(str(n_mv.get("documento") or ""))
-                    if chave_limpa and ch_mv == chave_limpa:
-                        alvo_mv = n_mv
-                        break
-                    if nf_norm and doc_mv == nf_norm:
-                        alvo_mv = n_mv
-                        break
-                    if nf_norm and not doc_mv and n_mv.get("xml"):
-                        m_nnf = re.search(r"<(?:[a-zA-Z0-9_]+:)?nNF>(\d+)</", str(n_mv.get("xml")))
-                        if m_nnf and normalizar_numero_nf(m_nnf.group(1)) == nf_norm:
-                            alvo_mv = n_mv
-                            break
-                if alvo_mv and alvo_mv.get("xml"):
-                    nfe_parsed = parse_xml_nfe_remessa(str(alvo_mv["xml"]))
-                    origem = "MICROVIX_B2C"
-                    tentativas.append(f"Linx Microvix B2C ({dt_ini} a {dt_fim}): encontrada ({len(nfe_parsed.get('itens') or [])} itens)")
-                else:
-                    tentativas.append(
-                        f"Linx Microvix B2C ({dt_ini} a {dt_fim}): {len(notas_mv)} NF(s) lida(s), nenhuma bateu com NF {nf_norm or chave_limpa}"
+            senha_mv = descriptografar_texto(cfg.microvix_password_enc)
+
+            # 3A. LinxXMLDocumentos
+            cred_pairs: list[tuple[str, str]] = [("linx_export", "linx_export")]
+            cfg_pair = (cfg.microvix_user or "linx_b2c", senha_mv)
+            if cfg_pair not in cred_pairs:
+                cred_pairs.append(cfg_pair)
+
+            for u_mv, p_mv in cred_pairs:
+                try:
+                    notas_xml = gnre_engine.consultar_xml_documentos_microvix(
+                        user=u_mv,
+                        password=p_mv,
+                        chave=cfg.microvix_chave,
+                        cnpj_emp=cfg.microvix_cnpj,
+                        data_inicial=dt_ini,
+                        data_fim=dt_fim,
+                        chave_nfe=chave_limpa,
                     )
-            except Exception as exc:
-                tentativas.append(f"Linx Microvix B2C ({dt_ini} a {dt_fim}): falha ({str(exc)[:120]})")
+                    if not notas_xml and len(chave_limpa) == 44:
+                        notas_xml = gnre_engine.consultar_xml_documentos_microvix(
+                            user=u_mv,
+                            password=p_mv,
+                            chave=cfg.microvix_chave,
+                            cnpj_emp=cfg.microvix_cnpj,
+                            data_inicial=dt_ini,
+                            data_fim=dt_fim,
+                            chave_nfe="",
+                        )
+                    alvo_xml = _selecionar_nota_microvix(notas_xml, chave_limpa, nf_norm)
+                    if alvo_xml and alvo_xml.get("xml"):
+                        nfe_parsed = parse_xml_nfe_remessa(str(alvo_xml["xml"]))
+                        origem = "MICROVIX_XML_DOCS"
+                        tentativas.append(
+                            f"LinxXMLDocumentos ({u_mv}, {dt_ini} a {dt_fim}): encontrada ({len(nfe_parsed.get('itens') or [])} itens)"
+                        )
+                        if cert_ativo:
+                            try:
+                                _salvar_xml_cache_sefaz(
+                                    db,
+                                    ctx.tenant_id,
+                                    cert_ativo.id,
+                                    {
+                                        "chave_acesso": nfe_parsed.get("chave_acesso") or chave_limpa,
+                                        "schema_dfe": "procNFe_v4.00.xsd",
+                                        "xml_completo": str(alvo_xml["xml"]),
+                                    },
+                                    nfe_parsed,
+                                )
+                            except Exception:
+                                pass
+                        break
+                    tentativas.append(
+                        f"LinxXMLDocumentos ({u_mv}, {dt_ini} a {dt_fim}): {len(notas_xml)} XML(s) lido(s), nenhum bateu com NF {nf_norm or chave_limpa}"
+                    )
+                except Exception as exc:
+                    tentativas.append(f"LinxXMLDocumentos ({u_mv}, {dt_ini} a {dt_fim}): {str(exc)[:140]}")
+
+            # 3B. Fallback B2CConsultaNFe
+            if not nfe_parsed:
+                try:
+                    notas_mv = gnre_engine.consultar_nfe_microvix_b2c(
+                        user=cfg.microvix_user or "linx_b2c",
+                        password=senha_mv,
+                        chave=cfg.microvix_chave,
+                        cnpj_emp=cfg.microvix_cnpj,
+                        data_inicial=dt_ini,
+                        data_fim=dt_fim,
+                    )
+                    alvo_mv = _selecionar_nota_microvix(notas_mv, chave_limpa, nf_norm)
+                    if alvo_mv and alvo_mv.get("xml"):
+                        nfe_parsed = parse_xml_nfe_remessa(str(alvo_mv["xml"]))
+                        origem = "MICROVIX_B2C"
+                        tentativas.append(
+                            f"Linx Microvix B2C ({dt_ini} a {dt_fim}): encontrada ({len(nfe_parsed.get('itens') or [])} itens)"
+                        )
+                    else:
+                        tentativas.append(
+                            f"Linx Microvix B2C ({dt_ini} a {dt_fim}): {len(notas_mv)} NF(s) lida(s), nenhuma bateu com NF {nf_norm or chave_limpa}"
+                        )
+                except Exception as exc:
+                    tentativas.append(f"Linx Microvix B2C ({dt_ini} a {dt_fim}): falha ({str(exc)[:120]})")
         else:
-            tentativas.append("Linx Microvix B2C: credenciais não configuradas")
+            tentativas.append("Linx Microvix: credenciais não configuradas")
 
     if not nfe_parsed:
         detalhe_tentativas = " | ".join(tentativas)
