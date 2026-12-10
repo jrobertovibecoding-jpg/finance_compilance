@@ -12,7 +12,7 @@ import uuid
 
 import ofxparse
 import requests
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_
@@ -31,6 +31,13 @@ from ...core.cnab240_multibanco import (
     parse_pdf_consulta_pagamentos_itau,
 )
 from ...core.colaboradores_filial import resolver_filial_colaborador
+from ...core.domingos_feriados_parser import (
+    calcular_regra_domingo_feriado,
+    mesclar_fontes_domingos_feriados,
+    normalizar_equipe_filial,
+    parse_pdf_registros_ponto,
+    parse_texto_email_domingos_feriados,
+)
 from ...core.folha_dp_parser import parse_pacote_folha_dp
 from ...core.itau_sispag import filtrar_titulos_cnab_validos, gerar_cnab240_sispag_itau
 from ...core.security import gerar_hash_senha, verificar_senha
@@ -5425,3 +5432,397 @@ async def compat_parse_lista_beneficiarios(
         )
 
     return {"success": True, "beneficiarios": beneficiarios, "total": len(beneficiarios)}
+
+
+# ---------------------------------------------------------------------------
+# CAPA DE PAGAMENTO & LANÇAMENTO INDIVIDUAL DE DOMINGOS E FERIADOS (PONTO + E-MAIL)
+# ---------------------------------------------------------------------------
+
+class DomingoFeriadoColabGravar(BaseModel):
+    nome: str
+    cpf: Optional[str] = ""
+    filial: str = "Boah - Matriz"
+    valor: float = 0.0
+    forma_pgto: Optional[str] = "PIX"
+    pix_chave: Optional[str] = ""
+    dados_banco: Optional[str] = ""
+    fornecedor_id: Optional[str] = ""
+    batidas: List[str] = []
+    horas_trabalhadas: Optional[str] = ""
+    alerta_ponto: Optional[str] = ""
+    regra_desc: Optional[str] = ""
+    incluir: bool = True
+
+
+class DomingosFeriadosGravarRequest(BaseModel):
+    tipo_dia: str = "DOMINGO"
+    data_trabalho: str
+    vencimento: str
+    categoria: str = "21412 - Domingos e Feriados Trabalhados"
+    emitido_por: Optional[str] = ""
+    observacao_geral: Optional[str] = ""
+    atualizar_pix_cadastro: bool = True
+    colaboradores: List[DomingoFeriadoColabGravar]
+
+
+def _formatar_data_br_iso_df(raw_dt: str) -> tuple[str, str]:
+    s = (raw_dt or "").strip()
+    m_br = re.match(r"^(\d{2})/(\d{2})/(\d{4})$", s)
+    if m_br:
+        return f"{m_br.group(3)}-{m_br.group(2)}-{m_br.group(1)}", s
+    m_iso = re.match(r"^(\d{4})-(\d{2})-(\d{2})", s)
+    if m_iso:
+        iso = f"{m_iso.group(1)}-{m_iso.group(2)}-{m_iso.group(3)}"
+        return iso, f"{m_iso.group(3)}/{m_iso.group(2)}/{m_iso.group(1)}"
+    hoje = date.today()
+    return hoje.isoformat(), hoje.strftime("%d/%m/%Y")
+
+
+@router.post("/pessoal/parse-domingos-feriados")
+async def compat_parse_domingos_feriados(
+    file: Optional[UploadFile] = File(None),
+    texto_email: Optional[str] = Form(None),
+    tipo_dia: Optional[str] = Form(None),
+    valor_vilas_domingo: float = Form(70.0),
+    valor_vilas_feriado: float = Form(70.0),
+    valor_demais_domingo: float = Form(33.75),
+    valor_demais_feriado: float = Form(0.0),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    raw_pdf = await file.read() if file is not None else b""
+    txt_em = (texto_email or "").strip()
+    if not raw_pdf and not txt_em:
+        raise HTTPException(
+            status_code=422,
+            detail="Envie o PDF 'Registros de ponto' ou cole o texto do e-mail de Domingo/Feriado.",
+        )
+
+    res_pdf = None
+    res_email = None
+    try:
+        if raw_pdf:
+            res_pdf = parse_pdf_registros_ponto(raw_pdf)
+        if txt_em:
+            res_email = parse_texto_email_domingos_feriados(txt_em)
+        merged = mesclar_fontes_domingos_feriados(res_pdf, res_email)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Não foi possível interpretar o arquivo/texto: {exc}")
+
+    colabs_raw = merged.get("colaboradores") or []
+    if not colabs_raw:
+        raise HTTPException(
+            status_code=422,
+            detail="Nenhum colaborador reconhecido no PDF ou no texto do e-mail.",
+        )
+
+    tipo_final = (
+        tipo_dia.strip().upper()
+        if tipo_dia and tipo_dia.strip().upper() in {"DOMINGO", "FERIADO"}
+        else (merged.get("tipo_dia") or "DOMINGO")
+    )
+    data_iso = merged.get("data_trabalho") or date.today().isoformat()
+    data_br = merged.get("data_trabalho_br") or datetime.strptime(data_iso, "%Y-%m-%d").strftime("%d/%m/%Y")
+
+    forn_all = db.query(Fornecedor).filter(Fornecedor.tenant_id == ctx.tenant_id).all()
+    _, forn_by_doc, forn_by_nome, forn_lista_norm = _indexar_fornecedores(forn_all)
+
+    titulos_mesma_data = (
+        db.query(Titulo)
+        .filter(
+            Titulo.tenant_id == ctx.tenant_id,
+            Titulo.tipo_documento == "DOMINGO_FERIADO",
+            Titulo.status != "CANCELADO",
+            or_(
+                Titulo.descricao.ilike(f"%{data_br}%"),
+                Titulo.observacao.ilike(f"%{data_br}%"),
+            ),
+        )
+        .all()
+    )
+    nomes_ja_lancados = {_norm_nome_forn(t.favorecido_nome or "") for t in titulos_mesma_data if t.favorecido_nome}
+
+    colaboradores_out: list[dict[str, Any]] = []
+    resumo_filiais_map: dict[str, dict[str, Any]] = {}
+    total_geral = 0.0
+    qtd_pagar = 0
+    qtd_pago_folha = 0
+    qtd_alertas_ponto = 0
+    qtd_sem_dados_pgto = 0
+
+    for col in colabs_raw:
+        nome_col = (col.get("nome") or "").strip().upper()
+        f_obj = _buscar_forn_colaborador(nome_col, "", forn_by_doc, forn_by_nome, forn_lista_norm)
+        if not f_obj:
+            f_obj = forn_by_nome.get(_norm_nome_forn(nome_col))
+
+        cpf_col = (f_obj.cnpj_cpf or "").strip() if f_obj else ""
+        pix_col = (f_obj.pix_chave or "").strip() if f_obj else ""
+        banco_col = (f_obj.dados_banco or "").strip() if f_obj else ""
+        forn_id = f_obj.id if f_obj else ""
+
+        filial_orig = (col.get("filial") or "").strip()
+        if not filial_orig:
+            fil_cad = (f_obj.categoria_padrao.strip() if f_obj and f_obj.categoria_padrao and f_obj.categoria_padrao.startswith(("Boah -", "Solar -")) else "")
+            filial_orig = fil_cad or resolver_filial_colaborador(nome_col, fallback="Boah - Matriz")
+
+        regra = calcular_regra_domingo_feriado(
+            filial=filial_orig,
+            tipo_dia=tipo_final,
+            valor_vilas_domingo=valor_vilas_domingo,
+            valor_vilas_feriado=valor_vilas_feriado,
+            valor_demais_domingo=valor_demais_domingo,
+            valor_demais_feriado=valor_demais_feriado,
+        )
+        filial_norm = regra["filial"]
+        ja_lancado = _norm_nome_forn(nome_col) in nomes_ja_lancados
+        incluir_item = bool(regra["incluir"]) and not ja_lancado
+
+        if pix_col:
+            forma_pgto = "PIX"
+        elif banco_col:
+            forma_pgto = "FOLHA ITAÚ (C/C)"
+        else:
+            forma_pgto = "PIX"
+
+        dados_pgto_ok = bool(pix_col or banco_col)
+        alerta_ponto = col.get("alerta_ponto") or ""
+        if alerta_ponto:
+            qtd_alertas_ponto += 1
+
+        if incluir_item:
+            total_geral = round(total_geral + float(regra["valor"]), 2)
+            qtd_pagar += 1
+            if not dados_pgto_ok:
+                qtd_sem_dados_pgto += 1
+        elif regra["pago_na_folha"]:
+            qtd_pago_folha += 1
+
+        rf = resumo_filiais_map.setdefault(
+            filial_norm,
+            {"filial": filial_norm, "qtd_total": 0, "qtd_pagar": 0, "qtd_pago_folha": 0, "subtotal": 0.0},
+        )
+        rf["qtd_total"] += 1
+        if incluir_item:
+            rf["qtd_pagar"] += 1
+            rf["subtotal"] = round(rf["subtotal"] + float(regra["valor"]), 2)
+        elif regra["pago_na_folha"]:
+            rf["qtd_pago_folha"] += 1
+
+        colaboradores_out.append({
+            "nome": nome_col,
+            "filial": filial_norm,
+            "equipe": col.get("equipe") or "",
+            "eh_vilas": regra["eh_vilas"],
+            "fornecedor_id": forn_id,
+            "cpf": cpf_col,
+            "pix_chave": pix_col,
+            "dados_banco": banco_col,
+            "forma_pgto": forma_pgto,
+            "conta_ok": bool(banco_col),
+            "pix_ok": bool(pix_col),
+            "dados_pgto_ok": dados_pgto_ok,
+            "batidas": col.get("batidas") or [],
+            "qtd_batidas": int(col.get("qtd_batidas") or 0),
+            "horas_trabalhadas_fmt": col.get("horas_trabalhadas_fmt") or "",
+            "alerta_ponto": alerta_ponto,
+            "origem": col.get("origem") or "",
+            "valor": regra["valor"],
+            "incluir": incluir_item,
+            "pago_na_folha": regra["pago_na_folha"],
+            "regra_desc": regra["regra_desc"],
+            "ja_lancado": ja_lancado,
+        })
+
+    return {
+        "success": True,
+        "data_trabalho": data_iso,
+        "data_trabalho_br": data_br,
+        "tipo_dia": tipo_final,
+        "emitido_por": merged.get("emitido_por") or "",
+        "emitido_em": merged.get("emitido_em") or "",
+        "equipes": merged.get("equipes") or [],
+        "colaboradores": colaboradores_out,
+        "resumo_filiais": list(resumo_filiais_map.values()),
+        "total_geral": round(total_geral, 2),
+        "qtd_total": len(colaboradores_out),
+        "qtd_pagar": qtd_pagar,
+        "qtd_pago_folha": qtd_pago_folha,
+        "qtd_alertas_ponto": qtd_alertas_ponto,
+        "qtd_sem_dados_pgto": qtd_sem_dados_pgto,
+    }
+
+
+@router.post("/pessoal/gravar-domingos-feriados")
+def compat_gravar_domingos_feriados(
+    req: DomingosFeriadosGravarRequest,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    selecionados = [c for c in req.colaboradores if c.incluir and c.valor and c.valor > 0]
+    if not selecionados:
+        raise HTTPException(
+            status_code=422,
+            detail="Nenhum colaborador selecionado com valor maior que zero para lançamento.",
+        )
+
+    tipo_dia = "FERIADO" if (req.tipo_dia or "").strip().upper() == "FERIADO" else "DOMINGO"
+    label_dia = "Feriado" if tipo_dia == "FERIADO" else "Domingo"
+    prefixo_doc = "FER" if tipo_dia == "FERIADO" else "DOM"
+    data_iso, data_br = _formatar_data_br_iso_df(req.data_trabalho)
+    data_slug = data_iso.replace("-", "")
+    dt_venc = _parse_date(req.vencimento, date.today())
+
+    emp_padrao = _resolver_empresa_padrao(db, ctx.tenant_id)
+    todas_emps = db.query(Empresa).filter(Empresa.tenant_id == ctx.tenant_id, Empresa.ativo.is_(True)).all()
+    emp_solar = next(
+        (e for e in todas_emps if "26607445" in limpar_documento(e.cnpj or "") or "SOLAR" in (e.nome_fantasia or "").upper()),
+        None,
+    )
+
+    forn_all = db.query(Fornecedor).filter(Fornecedor.tenant_id == ctx.tenant_id).all()
+    forn_by_id, forn_by_doc, forn_by_nome, forn_lista_norm = _indexar_fornecedores(forn_all)
+
+    criados: list[dict[str, Any]] = []
+    soma_total = Decimal("0.00")
+
+    for idx, c in enumerate(selecionados, start=1):
+        nome_col = (c.nome or "").strip().upper()[:200]
+        if not nome_col:
+            continue
+        _, filial_norm, _ = normalizar_equipe_filial(c.filial)
+        eh_solar = "solar" in filial_norm.lower()
+        emp_alvo = emp_solar if (eh_solar and emp_solar) else emp_padrao
+
+        _, pc_obj = _resolver_plano_e_ccusto(db, ctx.tenant_id, emp_alvo.id, req.categoria)
+        cc_obj, _ = _resolver_plano_e_ccusto(db, ctx.tenant_id, emp_alvo.id, filial_norm)
+
+        cpf_limpo = limpar_documento(c.cpf or "")
+        forn_obj = (
+            forn_by_id.get((c.fornecedor_id or "").strip())
+            or _buscar_forn_colaborador(nome_col, cpf_limpo, forn_by_doc, forn_by_nome, forn_lista_norm)
+            or forn_by_nome.get(_norm_nome_forn(nome_col))
+        )
+        pix_in = (c.pix_chave or "").strip()
+        banco_in = (c.dados_banco or "").strip()
+
+        if not forn_obj and (cpf_limpo or pix_in or banco_in):
+            forn_obj = Fornecedor(
+                tenant_id=ctx.tenant_id,
+                razao_social=nome_col,
+                cnpj_cpf=cpf_limpo or None,
+                tipo="COLABORADOR",
+                categoria_padrao=filial_norm,
+                forma_pgto_padrao="PIX" if pix_in else ("FOLHA ITAÚ (C/C)" if banco_in else "PIX"),
+                pix_chave=pix_in or None,
+                dados_banco=banco_in or None,
+                ativo=True,
+            )
+            db.add(forn_obj)
+            db.flush()
+            forn_by_id[forn_obj.id] = forn_obj
+            forn_by_nome[_norm_nome_forn(nome_col)] = forn_obj
+            if cpf_limpo:
+                forn_by_doc[cpf_limpo] = forn_obj
+        elif forn_obj and req.atualizar_pix_cadastro:
+            if pix_in and pix_in != (forn_obj.pix_chave or "").strip():
+                forn_obj.pix_chave = pix_in[:140]
+            if banco_in and not (forn_obj.dados_banco or "").strip():
+                forn_obj.dados_banco = banco_in
+
+        pix_final = pix_in or ((forn_obj.pix_chave or "").strip() if forn_obj else "")
+        banco_final = banco_in or ((forn_obj.dados_banco or "").strip() if forn_obj else "")
+        cpf_final = cpf_limpo or (limpar_documento(forn_obj.cnpj_cpf or "") if forn_obj and forn_obj.cnpj_cpf else "")
+
+        forma_raw = (c.forma_pgto or "").strip().upper()
+        if not forma_raw:
+            forma_raw = "PIX" if pix_final else ("FOLHA ITAÚ (C/C)" if banco_final else "PIX")
+        if "FOLHA" in forma_raw or "C/C" in forma_raw:
+            forma_norm = "FOLHA ITAÚ (C/C)"
+        else:
+            forma_norm = "PIX"
+
+        val_dec = to_dec(c.valor)
+        soma_total += val_dec
+        num_tx = f"DF-{uuid.uuid4().hex[:8].upper()}"
+        num_doc = f"{prefixo_doc}-{data_slug}-{idx:02d}"
+        batidas_str = ", ".join(c.batidas[:6]) if c.batidas else ""
+        desc_parts = [f"{label_dia} Trabalhado ({data_br})", filial_norm]
+        if batidas_str:
+            desc_parts.append(f"Ponto: {batidas_str}" + (f" ({c.horas_trabalhadas})" if c.horas_trabalhadas else ""))
+        obs_parts = [f"Capa Pagamento {label_dia} {data_br}", filial_norm]
+        if c.regra_desc:
+            obs_parts.append(c.regra_desc)
+        if req.observacao_geral:
+            obs_parts.append(req.observacao_geral.strip())
+
+        titulo = Titulo(
+            tenant_id=ctx.tenant_id,
+            empresa_id=emp_alvo.id,
+            fornecedor_id=forn_obj.id if forn_obj else None,
+            centro_custo_id=cc_obj.id if cc_obj else None,
+            plano_conta_id=pc_obj.id if pc_obj else None,
+            tipo_movimento="PAGAR",
+            tipo_documento="DOMINGO_FERIADO",
+            numero_tx=num_tx,
+            numero_documento=num_doc[:60],
+            favorecido_nome=nome_col,
+            favorecido_doc=cpf_final[:20] or None,
+            dt_emissao=date.today(),
+            dt_vencimento=dt_venc,
+            valor_bruto=val_dec,
+            valor_liquido=val_dec,
+            status="PENDENTE",
+            forma_pgto=forma_norm[:30],
+            pix_chave=(pix_final if forma_norm == "PIX" else "") or None,
+            descricao=" • ".join(desc_parts),
+            observacao=" | ".join(obs_parts),
+            solicitante=(req.emitido_por or "RH").strip()[:120] or "RH",
+            conciliado=False,
+        )
+        db.add(titulo)
+        db.flush()
+
+        db.add(
+            TituloRateio(
+                tenant_id=ctx.tenant_id,
+                titulo_id=titulo.id,
+                centro_custo_id=cc_obj.id if cc_obj else None,
+                plano_conta_id=pc_obj.id if pc_obj else None,
+                rubrica=req.categoria[:60],
+                valor=val_dec,
+                percentual=Decimal("100.0000"),
+                observacao=f"{label_dia} Trabalhado {data_br} ({filial_norm})"[:240],
+            )
+        )
+
+        criados.append({
+            "id": titulo.id,
+            "numero_doc": titulo.numero_documento,
+            "favorecido": titulo.favorecido_nome,
+            "filial": filial_norm,
+            "valor": float(val_dec),
+            "forma_pgto": titulo.forma_pgto,
+            "pix_chave": titulo.pix_chave or "",
+        })
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "GRAVAR_DOMINGOS_FERIADOS",
+        "titulos",
+        f"{prefixo_doc}-{data_slug}",
+        dados_depois={"tipo_dia": tipo_dia, "data": data_br, "titulos_criados": len(criados), "total": float(soma_total)},
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    return {
+        "success": True,
+        "titulos_criados": len(criados),
+        "total_lancado": float(soma_total),
+        "data_trabalho_br": data_br,
+        "tipo_dia": tipo_dia,
+        "titulos": criados,
+    }

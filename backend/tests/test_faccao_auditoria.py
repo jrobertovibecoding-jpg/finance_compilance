@@ -12,6 +12,7 @@ from app.core import faccao_auditoria, gnre_engine, sefaz_dfe
 from app.db.models import (
     CertificadoDigital,
     GnreMicrovixConfig,
+    PlanoConta,
     SefazDocumentoDFe,
     Titulo,
     TituloItem,
@@ -604,3 +605,307 @@ def test_auditoria_conferencia_romaneio_fisico_lado_a_lado(client):
     assert "ROMANEIO_QTD_DIFERENTE" in cods_ep
     assert "ROMANEIO_ITEM_EXCEDENTE" in cods_ep
     assert "ROMANEIO_ITEM_FALTANTE" in cods_ep
+
+
+def test_camada1_persistencia_remessa_e_historico_interno_e_modelo(client):
+    reg = client.post(
+        "/api/v2/auth/register-tenant",
+        json={
+            "nome_empresa": "LALUA CAMADA1 TEST",
+            "cnpj": "10436619000105",
+            "is_bpo_partner": False,
+            "admin_nome": "Roberto Camada1",
+            "admin_email": "roberto.camada1@boah.com.br",
+            "admin_senha": "SenhaEnterprise@2026",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+
+    r_imp = client.post(
+        "/api/v2/faccao/importar-arquivo",
+        headers=headers,
+        files={"file": ("nf55246.xml", _xml_remessa_55246().encode("utf-8"), "application/xml")},
+    )
+    assert r_imp.status_code == 200, r_imp.text
+    nfe = r_imp.json()["nfe"]
+
+    # Salvar remessa 55246 na nuvem (Camada 1)
+    r_save = client.post(
+        "/api/v2/faccao/remessas/salvar",
+        headers=headers,
+        json={
+            "modelo": "VESTIDO CROPPED JOYA",
+            "faccionista_nome": "ALINE DOS SANTOS SILVA",
+            "qtd_pecas": 25,
+            "vlr_mao_obra_peca": 32.00,
+            "persistir": True,
+            "origem": "XML_LOCAL",
+            **nfe,
+        },
+    )
+    assert r_save.status_code == 200, r_save.text
+    d_save = r_save.json()
+    assert d_save["ok"] is True
+    assert d_save["remessa"]["remessa"] == "55246"
+    assert len(d_save["remessa"]["itens"]) == 8
+
+    # Reabrir de qualquer computador via GET /remessas/{numero_nf}
+    r_get = client.get("/api/v2/faccao/remessas/000055246", headers=headers)
+    assert r_get.status_code == 200, r_get.text
+    rem_get = r_get.json()["remessa"]
+    assert rem_get["remessa"] == "55246"
+    assert rem_get["modelo"] == "VESTIDO CROPPED JOYA"
+    assert rem_get["qtd"] == 25.0
+    assert len(rem_get["itens"]) == 8
+
+    # Auditar um 2o lote (55300) com tecido 19585 30% mais caro (34.22 vs 26.32) e lote total > 12%
+    itens_lote2 = []
+    for it in nfe["itens"]:
+        copia = dict(it)
+        if copia["codigo_produto"] == "19585":
+            copia["valor_unitario"] = 34.22
+            copia["valor_total"] = round(copia["quantidade"] * 34.22, 2)
+        itens_lote2.append(copia)
+    valor_nf2 = round(sum(i["valor_total"] for i in itens_lote2), 2)
+
+    r_aud2 = client.post(
+        "/api/v2/faccao/auditar",
+        headers=headers,
+        json={
+            "modelo": "VESTIDO CROPPED JOYA",
+            "faccionista_nome": "ALINE DOS SANTOS SILVA",
+            "qtd_pecas": 25,
+            "vlr_mao_obra_peca": 32.00,
+            "numero_nf": "55300",
+            "cfop_principal": "5901",
+            "data_emissao": "2026-12-08",
+            "valor_nf": valor_nf2,
+            "itens": itens_lote2,
+        },
+    )
+    assert r_aud2.status_code == 200, r_aud2.text
+    aud2 = r_aud2.json()["auditoria"]
+    tec2 = next(i for i in aud2["itens_auditados"] if i["codigo_produto"] == "19585")
+    assert tec2["historico"] is not None
+    assert tec2["historico"]["origem_historico"] == "HISTORICO_5901"
+    assert tec2["historico"]["desvio_pct"] == 30.0
+    assert any(a["codigo"] == "PRECO_FORA_CURVA_CRITICO" for a in tec2["alertas"])
+    assert any(a["codigo"] == "MODELO_VARIACAO_LOTE_ANTERIOR" for a in aud2["alertas_gerais"])
+
+
+def test_camada2_3_4_bi_producao_modelos_markup_e_depara(client):
+    reg = client.post(
+        "/api/v2/auth/register-tenant",
+        json={
+            "nome_empresa": "LALUA BI CAMADAS TEST",
+            "cnpj": "10436619000105",
+            "is_bpo_partner": False,
+            "admin_nome": "Roberto BI",
+            "admin_email": "roberto.bi@boah.com.br",
+            "admin_senha": "SenhaEnterprise@2026",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    reg_json = reg.json()
+    tenant_id = reg_json["tenant"]["id"]
+    empresa_id = reg_json["empresa_padrao_id"]
+    headers = {"Authorization": f"Bearer {reg_json['access_token']}"}
+
+    def _get_or_create_pc(db_sess, cod: str, nome: str) -> PlanoConta:
+        row = (
+            db_sess.query(PlanoConta)
+            .filter(PlanoConta.tenant_id == tenant_id, PlanoConta.codigo == cod)
+            .first()
+        )
+        if not row:
+            row = PlanoConta(
+                tenant_id=tenant_id,
+                codigo=cod,
+                nome=nome,
+                macro_grupo="121 - Custo Variável",
+                tipo="DESPESA",
+                dre_grupo="CMV",
+            )
+            db_sess.add(row)
+            db_sess.flush()
+        return row
+
+    SessionLocal = get_sessionmaker()
+    db = SessionLocal()
+    try:
+        set_rls_context(db, tenant_id)
+        pc_tec = _get_or_create_pc(db, "12101", "Tecidos")
+        pc_aviam = _get_or_create_pc(db, "12102", "Aviamentos")
+        pc_fac = _get_or_create_pc(db, "12111", "Serviços de Facção")
+
+        t_tec = Titulo(
+            id=str(uuid.uuid4()),
+            tenant_id=tenant_id,
+            empresa_id=empresa_id,
+            plano_conta_id=pc_tec.id,
+            tipo_movimento="PAGAR",
+            tipo_documento="NFE",
+            numero_documento="88001",
+            favorecido_nome="TECELAGEM PAULISTA LTDA",
+            dt_emissao=date(2026, 12, 2),
+            dt_vencimento=date(2026, 12, 15),
+            valor_bruto=Decimal("5000.00"),
+            valor_liquido=Decimal("5000.00"),
+            status="PENDENTE",
+        )
+        db.add(t_tec)
+        db.flush()
+        db.add(
+            TituloItem(
+                id=str(uuid.uuid4()),
+                tenant_id=tenant_id,
+                titulo_id=t_tec.id,
+                numero_item=1,
+                codigo_produto="LINHO-KG-01",
+                descricao="LINHO WASHED PREMIUM KG",
+                unidade="KG",
+                quantidade=Decimal("90.9091"),
+                valor_unitario=Decimal("55.0000"),
+                valor_total=Decimal("5000.00"),
+                numero_nf="88001",
+                dt_emissao=date(2026, 12, 2),
+            )
+        )
+        db.add(
+            Titulo(
+                id=str(uuid.uuid4()),
+                tenant_id=tenant_id,
+                empresa_id=empresa_id,
+                plano_conta_id=pc_aviam.id,
+                tipo_movimento="PAGAR",
+                tipo_documento="NFE",
+                numero_documento="88002",
+                favorecido_nome="ARMARINHO ZÍPERES LTDA",
+                dt_emissao=date(2026, 12, 3),
+                dt_vencimento=date(2026, 12, 18),
+                valor_bruto=Decimal("500.00"),
+                valor_liquido=Decimal("500.00"),
+                status="PENDENTE",
+            )
+        )
+        db.add(
+            Titulo(
+                id=str(uuid.uuid4()),
+                tenant_id=tenant_id,
+                empresa_id=empresa_id,
+                plano_conta_id=pc_fac.id,
+                tipo_movimento="PAGAR",
+                tipo_documento="FACCAO_ROMANEIO",
+                numero_documento="ROM-JOYA",
+                favorecido_nome="ALINE DOS SANTOS SILVA",
+                dt_emissao=date(2026, 12, 5),
+                dt_vencimento=date(2026, 12, 10),
+                valor_bruto=Decimal("800.00"),
+                valor_liquido=Decimal("800.00"),
+                status="PENDENTE",
+                observacao="[FACCAO|modelo=VESTIDO CROPPED JOYA|qtd=25|vlr_peca=32.00|remessa=55246|mp=1726.49]",
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    # Camada 3: Cadastrar modelo com extras CMV e PV
+    r_mod = client.put(
+        "/api/v2/faccao/modelos",
+        headers=headers,
+        json={
+            "modelo_nome": "VESTIDO CROPPED JOYA",
+            "referencia_acabado": "REF-JOYA-01",
+            "colecao": "VERAO 2027",
+            "extras_cmv_peca": 8.50,
+            "preco_venda": 299.90,
+            "meta_markup": 3.5,
+        },
+    )
+    assert r_mod.status_code == 200, r_mod.text
+
+    # Camada 4: Cadastrar De/Para Curva A (55.00 / 2.2 = 25.00/MT)
+    r_dp = client.put(
+        "/api/v2/faccao/depara",
+        headers=headers,
+        json={
+            "codigo_microvix": "19585",
+            "descricao_microvix": "TECIDO WASHED LINEN BEE",
+            "termo_busca_compra": "LINHO WASHED",
+            "fator_conversao": 2.2,
+        },
+    )
+    assert r_dp.status_code == 200, r_dp.text
+    dp_id = r_dp.json()["depara"]["id"]
+
+    # Salvar remessa 55246 e conferir Camada 3 + Camada 4 na auditoria
+    r_imp = client.post(
+        "/api/v2/faccao/importar-arquivo",
+        headers=headers,
+        files={"file": ("nf55246.xml", _xml_remessa_55246().encode("utf-8"), "application/xml")},
+    )
+    assert r_imp.status_code == 200, r_imp.text
+    nfe = r_imp.json()["nfe"]
+
+    r_save = client.post(
+        "/api/v2/faccao/remessas/salvar",
+        headers=headers,
+        json={
+            "modelo": "VESTIDO CROPPED JOYA",
+            "faccionista_nome": "ALINE DOS SANTOS SILVA",
+            "qtd_pecas": 25,
+            "vlr_mao_obra_peca": 32.00,
+            "persistir": True,
+            **nfe,
+        },
+    )
+    assert r_save.status_code == 200, r_save.text
+    aud = r_save.json()["auditoria"]
+    res = aud["resumo"]
+    assert res["extras_cmv_peca"] == 8.5
+    assert res["cmv_completo_peca"] == round(res["custo_real_peca"] + 8.5, 2)
+    assert res["preco_venda_peca"] == 299.9
+    assert res["markup_real"] == round(299.9 / res["cmv_completo_peca"], 2)
+    assert res["margem_bruta_pct"] is not None and res["margem_bruta_pct"] > 50
+    assert any(a["codigo"] == "MARKUP_ABAIXO_META" for a in aud["alertas_gerais"])
+
+    tec = next(i for i in aud["itens_auditados"] if i["codigo_produto"] == "19585")
+    assert tec["historico"] is not None
+    assert tec["historico"]["origem_historico"] == "COMPRA_DEPARA"
+    assert tec["historico"]["preco_medio"] == 25.0
+
+    # Camada 2: BI Produção
+    r_bi = client.get(
+        "/api/v2/faccao/bi-producao?data_ini=2026-12-01&data_fim=2026-12-31",
+        headers=headers,
+    )
+    assert r_bi.status_code == 200, r_bi.text
+    bi = r_bi.json()
+    macro = bi["macro"]
+    assert macro["compras_tecidos"] == 5000.0
+    assert macro["compras_aviamentos"] == 500.0
+    assert macro["total_compras_insumos"] == 5500.0
+    assert macro["total_mp_remessas_5901"] == 1726.49
+    assert macro["saldo_capital_insumos"] == round(5500.0 - 1726.49, 2)
+    assert macro["total_mao_obra_faccao"] == 800.0
+    assert macro["qtd_remessas_auditadas"] == 1
+
+    mod_bi = next(m for m in bi["modelos"] if m["modelo"] == "VESTIDO CROPPED JOYA")
+    assert mod_bi["extras_cmv_peca"] == 8.5
+    assert mod_bi["preco_venda"] == 299.9
+    assert mod_bi["markup_real"] is not None
+    assert mod_bi["margem_bruta_pct"] is not None
+
+    ins_bi = next(i for i in bi["top_insumos"] if i["codigo_produto"] == "19585")
+    assert ins_bi["depara"] is not None
+    assert ins_bi["preco_compra_depara"] == 25.0
+
+    # Remover vínculo De/Para
+    r_del = client.delete(f"/api/v2/faccao/depara/{dp_id}", headers=headers)
+    assert r_del.status_code == 200, r_del.text
+    r_list_dp = client.get("/api/v2/faccao/depara", headers=headers)
+    assert r_list_dp.status_code == 200
+    assert len(r_list_dp.json()["deparas"]) == 0
+

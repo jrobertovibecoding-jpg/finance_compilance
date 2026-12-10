@@ -479,9 +479,13 @@ def auditar_remessa_faccao(
     modelo: str = "",
     faccionista_nome: str = "",
     historico_precos: Optional[dict[str, dict[str, Any]]] = None,
+    historico_modelo: Optional[dict[str, Any]] = None,
     remessa_duplicada: Optional[dict[str, Any]] = None,
     observacoes_romaneio: str = "",
     itens_faltantes_romaneio: Optional[list[dict[str, Any]]] = None,
+    extras_cmv_peca: float = 0.0,
+    preco_venda_peca: Optional[float] = None,
+    meta_markup: float = 3.5,
 ) -> dict[str, Any]:
     """
     Executa a auditoria Raio-X item a item da NF-e 5901 cruzada com o lote da facção.
@@ -580,6 +584,9 @@ def auditar_remessa_faccao(
                 "ultima_nf": str(hist.get("ultima_nf") or ""),
                 "ultima_data": str(hist.get("ultima_data") or ""),
                 "desvio_pct": desvio_pct,
+                "origem_historico": str(hist.get("origem_historico") or "TITULO_ITEM"),
+                "preco_compra_depara": hist.get("preco_compra_depara"),
+                "fator_conversao": hist.get("fator_conversao"),
             }
 
         alertas_item: list[dict[str, str]] = []
@@ -809,6 +816,49 @@ def auditar_remessa_faccao(
             ),
         })
 
+    # Comparativo contra lotes anteriores do mesmo modelo (Camada 1)
+    if historico_modelo and float(historico_modelo.get("mp_media_peca") or 0.0) > 0 and mp_por_peca > 0:
+        mp_hist = float(historico_modelo["mp_media_peca"])
+        desvio_mod_pct = ((mp_por_peca - mp_hist) / mp_hist) * 100.0
+        if abs(desvio_mod_pct) >= 12.0:
+            sinal_m = "+" if desvio_mod_pct > 0 else ""
+            ult_nf_m = historico_modelo.get("ultima_nf") or "-"
+            qtd_lotes_m = int(historico_modelo.get("lotes_anteriores") or 1)
+            alertas_gerais.append({
+                "severidade": "ATENCAO",
+                "codigo": "MODELO_VARIACAO_LOTE_ANTERIOR",
+                "titulo": f"MP/peça do modelo variou {sinal_m}{desvio_mod_pct:.1f}% vs lotes anteriores",
+                "detalhe": (
+                    f"MP/peça atual = R$ {mp_por_peca:.2f} vs média de R$ {mp_hist:.2f} "
+                    f"em {qtd_lotes_m} lote(s) anterior(es) deste modelo (últ. NF {ult_nf_m})."
+                ),
+            })
+
+    # Produto Acabado: Extras CMV (etiquetas/piloto) + Preço de Venda + Markup + Margem (Camada 3)
+    extras_cmv = max(0.0, round(float(extras_cmv_peca or 0.0), 2))
+    cmv_completo_peca = round(custo_real_peca + extras_cmv, 2)
+    pv_val = round(float(preco_venda_peca), 2) if preco_venda_peca and float(preco_venda_peca) > 0 else None
+    meta_mkp = max(1.0, round(float(meta_markup or 3.5), 2))
+    markup_real: Optional[float] = None
+    margem_bruta_pct: Optional[float] = None
+    lucro_bruto_lote: Optional[float] = None
+    if pv_val is not None and pv_val > 0:
+        if cmv_completo_peca > 0:
+            markup_real = round(pv_val / cmv_completo_peca, 2)
+        margem_bruta_pct = round(((pv_val - cmv_completo_peca) / pv_val) * 100.0, 1)
+        if qtd > 0:
+            lucro_bruto_lote = round((pv_val - cmv_completo_peca) * qtd, 2)
+        if markup_real is not None and markup_real < meta_mkp:
+            alertas_gerais.append({
+                "severidade": "ATENCAO",
+                "codigo": "MARKUP_ABAIXO_META",
+                "titulo": f"Markup real ({markup_real:.2f}x) abaixo da meta ({meta_mkp:.2f}x)",
+                "detalhe": (
+                    f"Com CMV completo de R$ {cmv_completo_peca:.2f}/pç e Preço de Venda R$ {pv_val:.2f}, "
+                    f"a margem bruta ficou em {margem_bruta_pct:.1f}% (abaixo do markup alvo {meta_mkp:.2f}x)."
+                ),
+            })
+
     # Repercute itens críticos/atenção no resumo global preservando severidade de cada alerta
     itens_criticos = [it for it in itens_auditados if it["severidade"] == "CRITICO"]
     itens_atencao = [it for it in itens_auditados if it["severidade"] == "ATENCAO"]
@@ -887,6 +937,13 @@ def auditar_remessa_faccao(
             "valor_nf_informado": valor_nf_informado,
             "mp_por_peca": mp_por_peca,
             "custo_real_peca": custo_real_peca,
+            "extras_cmv_peca": extras_cmv,
+            "cmv_completo_peca": cmv_completo_peca,
+            "preco_venda_peca": pv_val,
+            "meta_markup": meta_mkp,
+            "markup_real": markup_real,
+            "margem_bruta_pct": margem_bruta_pct,
+            "lucro_bruto_lote": lucro_bruto_lote,
             "custo_esperado_peca": round(custo_esp, 2) if custo_esp is not None else None,
             "delta_peca": delta_peca,
             "delta_lote": delta_lote,
@@ -894,6 +951,7 @@ def auditar_remessa_faccao(
             "itens_criticos": len(itens_criticos),
             "itens_atencao": len(itens_atencao),
             "observacoes_romaneio": observacoes_romaneio.strip(),
+            "historico_modelo": historico_modelo,
         },
         "alertas_gerais": alertas_gerais,
         "hipoteses_divergencia": hipoteses,

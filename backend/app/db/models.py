@@ -694,6 +694,104 @@ class GnreMicrovixConfig(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base)
     )
 
 
+class FaccaoRemessa(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
+    __tablename__ = "faccao_remessas"
+
+    titulo_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("titulos.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    numero_nf: Mapped[str] = mapped_column(String(30), nullable=False, index=True)
+    serie: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
+    chave_acesso: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    data_emissao: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    cfop_principal: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
+    origem: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    modelo: Mapped[str] = mapped_column(String(200), default="", nullable=False, index=True)
+    faccionista_nome: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    qtd_pecas: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), nullable=False)
+    vlr_mao_obra_peca: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), nullable=False)
+    valor_nf_mp: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0.00"), nullable=False)
+    custo_esperado_peca: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 2), nullable=True)
+    extras_cmv_peca: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), nullable=False)
+    preco_venda_peca: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 2), nullable=True)
+    status_auditoria: Mapped[str] = mapped_column(String(20), default="CONFORME", nullable=False)
+    qtd_criticos: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    qtd_atencoes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    inf_cpl: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    observacoes_romaneio: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    itens_faltantes_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    auditoria_resumo_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    itens: Mapped[list["FaccaoRemessaItem"]] = relationship(
+        back_populates="remessa", cascade="all, delete-orphan"
+    )
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "numero_nf", name="uq_faccao_remessa_tenant_nf"),
+    )
+
+
+class FaccaoRemessaItem(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
+    __tablename__ = "faccao_remessa_itens"
+
+    remessa_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("faccao_remessas.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    numero_item: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    codigo_produto: Mapped[Optional[str]] = mapped_column(String(60), nullable=True, index=True)
+    descricao: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    ncm: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    cfop: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
+    unidade: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    categoria: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    quantidade: Mapped[Decimal] = mapped_column(Numeric(15, 4), default=Decimal("0.0000"), nullable=False)
+    consumo_por_peca: Mapped[Decimal] = mapped_column(Numeric(15, 4), default=Decimal("0.0000"), nullable=False)
+    valor_unitario: Mapped[Decimal] = mapped_column(Numeric(15, 4), default=Decimal("0.0000"), nullable=False)
+    valor_total: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    romaneio_status: Mapped[str] = mapped_column(String(30), default="OK", nullable=False)
+    romaneio_codigo: Mapped[Optional[str]] = mapped_column(String(60), nullable=True)
+    romaneio_qtd: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 4), nullable=True)
+    severidade: Mapped[str] = mapped_column(String(20), default="OK", nullable=False)
+
+    remessa: Mapped["FaccaoRemessa"] = relationship(back_populates="itens")
+
+    __table_args__ = (
+        Index("ix_faccao_rem_itens_tenant_cod", "tenant_id", "codigo_produto"),
+    )
+
+
+class FaccaoModeloCatalogo(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
+    __tablename__ = "faccao_modelos_catalogo"
+
+    modelo_chave: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
+    modelo_nome: Mapped[str] = mapped_column(String(200), nullable=False)
+    referencia_acabado: Mapped[Optional[str]] = mapped_column(String(60), nullable=True)
+    colecao: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    extras_cmv_peca: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), nullable=False)
+    cmv_planejado_peca: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 2), nullable=True)
+    preco_venda: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 2), nullable=True)
+    meta_markup: Mapped[Decimal] = mapped_column(Numeric(8, 2), default=Decimal("3.50"), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "modelo_chave", name="uq_faccao_modelo_tenant_chave"),
+    )
+
+
+class FaccaoInsumoDePara(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
+    __tablename__ = "faccao_insumo_depara"
+
+    codigo_microvix: Mapped[str] = mapped_column(String(60), nullable=False, index=True)
+    descricao_microvix: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    codigo_fornecedor: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    termo_busca_compra: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    fator_conversao: Mapped[Decimal] = mapped_column(Numeric(12, 4), default=Decimal("1.0000"), nullable=False)
+    observacao: Mapped[Optional[str]] = mapped_column(String(240), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "codigo_microvix", name="uq_faccao_depara_tenant_cod"),
+    )
+
+
 TENANT_SCOPED_TABLES = [
     "empresas",
     "centros_custo",
@@ -723,4 +821,8 @@ TENANT_SCOPED_TABLES = [
     "marketing_anexos",
     "gnre_guias",
     "gnre_microvix_configs",
+    "faccao_remessas",
+    "faccao_remessa_itens",
+    "faccao_modelos_catalogo",
+    "faccao_insumo_depara",
 ]
