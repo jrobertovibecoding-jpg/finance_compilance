@@ -2553,7 +2553,7 @@
 
         <div style="padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; font-size: 11.5px;">
           <!-- BLOCO 1: ROMANEIO & LOTE -->
-          <div style="background: #faf5ff; border: 1px solid #e9d5ff; border-radius: 8px; padding: 10px 12px;">
+          <div style="flex-shrink: 0; background: #faf5ff; border: 1px solid #e9d5ff; border-radius: 8px; padding: 10px 12px;">
             <div style="font-size: 10.5px; font-weight: 800; color: #6b21a8; text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 8px;">1. Dados do Romaneio &amp; Lote</div>
             <div style="display: grid; grid-template-columns: 2fr 0.8fr 1fr 1.1fr; gap: 10px;">
               <div>
@@ -2576,7 +2576,7 @@
           </div>
 
           <!-- BLOCO 2: CAPTURA DA NF-e DE INDUSTRIALIZAÇÃO (5901) -->
-          <div style="background: #f0f9ff; border: 1px solid #bae6fd; border-radius: 8px; padding: 10px 12px;">
+          <div style="flex-shrink: 0; background: #f0f9ff; border: 1px solid #bae6fd; border-radius: 8px; padding: 10px 12px;">
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;">
               <div style="font-size: 10.5px; font-weight: 800; color: #0369a1; text-transform: uppercase; letter-spacing: 0.4px;">2. Captura da NF-e de Industrialização (CFOP 5901) — Físico / Microvix / SEFAZ / XML / PDF</div>
               <span id="fac-origem-badge" style="font-size: 10px; font-weight: 700; color: #0c4a6e; background: #e0f2fe; border: 1px solid #7dd3fc; padding: 2px 8px; border-radius: 999px;">Preenchimento manual</span>
@@ -2612,7 +2612,7 @@
           </div>
 
           <!-- BLOCO 3: CARDS DE CUSTO & DIAGNÓSTICO AUTOMÁTICO -->
-          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; text-align: center;">
+          <div style="flex-shrink: 0; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; text-align: center;">
             <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px 8px;">
               <div style="font-size: 9.5px; font-weight: 700; color: #475569; text-transform: uppercase;">MP / Peça (5901)</div>
               <div id="fac-prev-mp" style="font-size: 14px; font-weight: 800; color: #0369a1; font-family: monospace;">R$ 0,00</div>
@@ -2631,32 +2631,36 @@
             </div>
           </div>
 
-          <div id="fac-alertas-box" style="display: none; border-radius: 6px; padding: 8px 10px; border: 1px solid #cbd5e1; background: #fff;"></div>
-          <div id="fac-hipoteses-box" style="display: none; border-radius: 6px; padding: 8px 10px; border: 1px solid #fde68a; background: #fffbeb; color: #78350f; font-size: 11px;"></div>
+          <div id="fac-alertas-box" style="flex-shrink: 0; display: none; border-radius: 6px; padding: 8px 10px; border: 1px solid #cbd5e1; background: #fff;"></div>
+          <div id="fac-hipoteses-box" style="flex-shrink: 0; display: none; border-radius: 6px; padding: 8px 10px; border: 1px solid #fde68a; background: #fffbeb; color: #78350f; font-size: 11px;"></div>
 
-          <!-- BLOCO 4: TABELA RAIO-X ITEM A ITEM DA NF-e 5901 -->
-          <div style="border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden;">
-            <div style="background: #f1f5f9; padding: 6px 10px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #cbd5e1;">
-              <span style="font-size: 11px; font-weight: 800; color: #0f172a;">3. Raio-X Item a Item da NF-e 5901 (ordenado por impacto financeiro)</span>
-              <span id="fac-resumo-itens-lbl" style="font-size: 10.5px; color: #475569; font-weight: 600;">Nenhum item carregado ainda</span>
+          <!-- BLOCO 4: TABELA RAIO-X ITEM A ITEM DA NF-e 5901 + CONFERÊNCIA LADO A LADO -->
+          <div style="flex-shrink: 0; border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden;">
+            <div style="background: #f1f5f9; padding: 6px 10px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; border-bottom: 1px solid #cbd5e1;">
+              <span style="font-size: 11px; font-weight: 800; color: #0f172a;">3. Raio-X Item a Item (NF-e 5901 × Romaneio Físico)</span>
+              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <span id="fac-resumo-itens-lbl" style="font-size: 10.5px; color: #475569; font-weight: 600;">Nenhum item carregado ainda</span>
+                <button type="button" class="tool-btn" onclick="adicionarItemFaltanteRomaneioFaccao()" style="font-size: 10.5px; padding: 3px 8px; background: #fff7ed; border-color: #fdba74; color: #9a3412; font-weight: 700;" title="Registre aqui se algum insumo entregue no Romaneio físico ficou fora da NF-e 5901">+ Item Faltou na NF (Romaneio)</button>
+              </div>
             </div>
-            <div id="fac-tabela-itens-wrap" style="max-height: 230px; overflow: auto; background: #ffffff;">
+            <div id="fac-tabela-itens-wrap" style="min-height: 170px; max-height: 290px; overflow: auto; background: #ffffff;">
               <div style="padding: 16px; text-align: center; color: #64748b; font-size: 11px;">
                 Bipe a <strong>Chave de Acesso (44 dígitos)</strong>, informe o <strong>Nº da NF 5901</strong> e clique em <strong>Buscar NF-e</strong>, ou importe o <strong>XML / PDF do DANFE</strong> para auditar linha a linha.
               </div>
             </div>
+            <div id="fac-faltantes-wrap" style="display: none; background: #fff7ed; border-top: 1px solid #fed7aa; padding: 8px 10px;"></div>
           </div>
 
-          <!-- BLOCO 5: OBSERVAÇÕES DO ROMANEIO FÍSICO (FASE 1 + PREPARO FASE 2) -->
-          <div style="display: flex; flex-direction: column; gap: 4px;">
+          <!-- BLOCO 5: OBSERVAÇÕES DO ROMANEIO FÍSICO -->
+          <div style="flex-shrink: 0; display: flex; flex-direction: column; gap: 4px;">
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
-              <label style="font-weight: 700; color: #0f172a;">4. Divergências / Anotações do Romaneio Físico (impressas no Laudo PDF)</label>
-              <span style="font-size: 10px; color: #64748b;">Fase 2 (em breve): cruzamento automático por foto/PDF do romaneio</span>
+              <label style="font-weight: 700; color: #0f172a;">4. Divergências / Anotações Gerais do Romaneio Físico (impressas no Laudo PDF)</label>
+              <span style="font-size: 10px; color: #64748b;">Divergências por item podem ser marcadas direto na coluna <strong>Conf. Romaneio</strong> acima</span>
             </div>
-            <textarea id="fac-obs-romaneio" rows="2" placeholder="Ex: No romaneio físico saiu Entretela Ref 9929 (na NF 55246 foi faturado código 4026); Etiquetas de marca e composição (25 un) ficaram fora da NF-e." style="width: 100%; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 11.5px; resize: vertical;"></textarea>
+            <textarea id="fac-obs-romaneio" rows="2" placeholder="Ex: No romaneio físico saiu Entretela Ref 9929 (na NF 55246 foi faturado código 4026); obs adicionais para o PDF..." style="width: 100%; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 11.5px; resize: vertical;"></textarea>
           </div>
 
-          <label style="display: flex; align-items: center; gap: 6px; font-size: 11px; color: #334155; cursor: pointer;">
+          <label style="flex-shrink: 0; display: flex; align-items: center; gap: 6px; font-size: 11px; color: #334155; cursor: pointer;">
             <input type="checkbox" id="fac-atualizar-bruto" checked>
             <span>Atualizar o Valor Bruto do lançamento com (Qtd × Vlr Mão de Obra/Peça)</span>
           </label>
@@ -11431,6 +11435,7 @@
         custo_esperado: Number(d.custo_esperado || 0),
         obs_romaneio: d.obs_romaneio || '',
         itens: Array.isArray(d.itens) ? d.itens : [],
+        itens_faltantes_romaneio: Array.isArray(d.itens_faltantes_romaneio) ? d.itens_faltantes_romaneio : [],
         auditoria: d.auditoria || null,
         salvo_em: new Date().toISOString(),
       };
@@ -11535,6 +11540,7 @@
       obs_romaneio,
       faccionista_nome,
       itens: Array.isArray(prev.itens) ? prev.itens : [],
+      itens_faltantes_romaneio: Array.isArray(prev.itens_faltantes_romaneio) ? prev.itens_faltantes_romaneio : [],
     });
   }
 
@@ -11616,6 +11622,7 @@
     _atualizarOrigemBadgeFaccao(d.origem);
     recalcularPreviewFaccao();
     renderizarTabelaItensFaccao();
+    renderizarFaltantesRomaneioFaccao();
     renderizarAuditoriaFaccaoModal();
 
     const modal = document.getElementById('modal-dados-faccao');
@@ -11741,6 +11748,88 @@
     }
   }
 
+  function _normalizarListaItensFaccao(lista) {
+    return (lista || []).map((x, i) => ({
+      numero_item: x.numero_item || (i + 1),
+      codigo_produto: x.codigo_produto || '',
+      descricao: x.descricao || '',
+      ncm: x.ncm || '',
+      cfop: x.cfop || '5901',
+      unidade: x.unidade || 'UN',
+      quantidade: Number(x.quantidade || 0),
+      valor_unitario: Number(x.valor_unitario || 0),
+      valor_total: Number(x.valor_total || 0),
+      romaneio_status: x.romaneio_status || 'OK',
+      romaneio_codigo: x.romaneio_codigo || '',
+      romaneio_qtd: (x.romaneio_qtd !== undefined && x.romaneio_qtd !== null && x.romaneio_qtd !== '') ? Number(x.romaneio_qtd) : null,
+    }));
+  }
+
+  function renderizarFaltantesRomaneioFaccao() {
+    const d = window.dadosFaccaoAtual || {};
+    const faltantes = Array.isArray(d.itens_faltantes_romaneio) ? d.itens_faltantes_romaneio : [];
+    const box = document.getElementById('fac-faltantes-wrap');
+    if (!box) return;
+    if (!faltantes.length) {
+      box.style.display = 'none';
+      box.innerHTML = '';
+      return;
+    }
+    box.style.display = 'block';
+    box.innerHTML = `
+      <div style="font-size:10.5px;font-weight:800;color:#9a3412;margin-bottom:4px;text-transform:uppercase;">
+        Itens Entregues no Romaneio Físico Ausentes na NF-e 5901 (${faltantes.length})
+      </div>
+      <div style="display:flex;flex-direction:column;gap:4px;">
+        ${faltantes.map((f, idx) => `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;background:#fff;border:1px solid #fdba74;border-radius:4px;padding:4px 8px;font-size:11px;">
+            <div>
+              <span style="display:inline-block;padding:1px 5px;border-radius:3px;font-size:9px;font-weight:800;background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;">FALTOU NA NF</span>
+              <strong style="font-family:monospace;margin-left:4px;">Ref. ${escapeHtml(f.codigo_romaneio || '-')}</strong> —
+              ${escapeHtml(f.descricao || 'Insumo')}
+              <strong>(${Number(f.quantidade_romaneio || 0)} ${escapeHtml(f.unidade || 'UN')})</strong>
+            </div>
+            <button type="button" onclick="removerItemFaltanteRomaneioFaccao(${idx})" style="border:none;background:none;color:#dc2626;cursor:pointer;font-weight:800;" title="Remover item faltante">✕</button>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  function adicionarItemFaltanteRomaneioFaccao() {
+    const cod = (prompt('Código / Ref. do item no Romaneio físico que faltou na NF:', '') || '').trim();
+    const desc = (prompt('Descrição do item (ex: ENTRETELA, FORRO, BOTÃO...):', '') || '').trim();
+    if (!desc && !cod) return;
+    const un = (prompt('Unidade (MT, UN, KG, ROLO):', 'UN') || 'UN').trim().toUpperCase();
+    const qtd = parseFloat(String(prompt('Quantidade entregue no Romaneio:', '1') || '1').replace(',', '.')) || 0;
+    const d = _coletarEstadoModalFaccao();
+    d.itens_faltantes_romaneio = Array.isArray(d.itens_faltantes_romaneio) ? d.itens_faltantes_romaneio.slice() : [];
+    d.itens_faltantes_romaneio.push({
+      codigo_romaneio: cod,
+      descricao: desc,
+      unidade: un || 'UN',
+      quantidade_romaneio: qtd,
+    });
+    window.dadosFaccaoAtual = d;
+    _salvarAuditoriaFaccaoLocal(d);
+    renderizarFaltantesRomaneioFaccao();
+    executarAuditoriaFaccaoBackend();
+  }
+
+  function removerItemFaltanteRomaneioFaccao(idx) {
+    const d = _coletarEstadoModalFaccao();
+    d.itens_faltantes_romaneio = (d.itens_faltantes_romaneio || []).filter((_, i) => i !== idx);
+    window.dadosFaccaoAtual = d;
+    _salvarAuditoriaFaccaoLocal(d);
+    renderizarFaltantesRomaneioFaccao();
+    if ((d.itens && d.itens.length > 0) || d.itens_faltantes_romaneio.length > 0) {
+      agendarAuditoriaFaccaoBackend();
+    } else {
+      d.auditoria = null;
+      renderizarAuditoriaFaccaoModal();
+    }
+  }
+
   function renderizarTabelaItensFaccao() {
     const d = window.dadosFaccaoAtual || {};
     const aud = d.auditoria || null;
@@ -11781,21 +11870,29 @@
       const diagTxt = Array.isArray(it.alertas) && it.alertas.length
         ? it.alertas.map(a => escapeHtml(a.mensagem)).join(' • ')
         : 'Sem alerta';
+      const rStatus = it.romaneio_status || 'OK';
+      const rCod = it.romaneio_codigo || '';
+      const rQtd = (it.romaneio_qtd !== undefined && it.romaneio_qtd !== null) ? it.romaneio_qtd : '';
+      const confExtraHtml = rStatus === 'CODIGO_TROCADO'
+        ? `<input type="text" value="${escapeHtml(rCod)}" placeholder="Ref. papel (ex: 9929)" onchange="alterarConferenciaRomaneioFaccao(${idx}, 'romaneio_codigo', this.value)" style="width:100%;margin-top:3px;font-size:10.5px;font-family:monospace;padding:2px 4px;border:1px solid #f87171;border-radius:3px;background:#fff;">`
+        : (rStatus === 'QTD_DIFERENTE'
+          ? `<input type="number" step="0.01" value="${rQtd}" placeholder="Qtd. papel" onchange="alterarConferenciaRomaneioFaccao(${idx}, 'romaneio_qtd', this.value)" style="width:100%;margin-top:3px;font-size:10.5px;font-family:monospace;padding:2px 4px;border:1px solid #f87171;border-radius:3px;background:#fff;">`
+          : '');
 
       return `
         <tr style="background:${rowBg};border-bottom:1px solid #e2e8f0;">
           <td style="padding:5px 6px;white-space:nowrap;">${_badgeSeveridadeFaccao(sev)}</td>
           <td style="padding:5px 6px;font-family:monospace;font-weight:700;color:#0f172a;">${escapeHtml(it.codigo_produto || String(it.numero_item || idx + 1))}</td>
-          <td style="padding:5px 6px;max-width:210px;">
+          <td style="padding:5px 6px;max-width:190px;">
             <input type="text" value="${escapeHtml(it.descricao || '')}" onchange="editarItemFaccaoCampo(${idx}, 'descricao', this.value)" style="width:100%;border:1px solid transparent;background:transparent;font-size:11px;font-weight:600;color:#0f172a;padding:1px 3px;">
           </td>
           <td style="padding:5px 6px;text-align:center;font-weight:700;">${escapeHtml(it.unidade || 'UN')}</td>
           <td style="padding:5px 6px;text-align:right;">
-            <input type="number" step="0.01" value="${q}" onchange="editarItemFaccaoCampo(${idx}, 'quantidade', this.value)" style="width:62px;text-align:right;font-family:monospace;font-size:11px;border:1px solid #cbd5e1;border-radius:3px;padding:2px 4px;">
+            <input type="number" step="0.01" value="${q}" onchange="editarItemFaccaoCampo(${idx}, 'quantidade', this.value)" style="width:60px;text-align:right;font-family:monospace;font-size:11px;border:1px solid #cbd5e1;border-radius:3px;padding:2px 4px;">
           </td>
           <td style="padding:5px 6px;text-align:right;font-family:monospace;color:#334155;">${qtdPecas > 0 ? consPç.toFixed(2) : '-'}</td>
           <td style="padding:5px 6px;text-align:right;">
-            <input type="number" step="0.0001" value="${vu}" onchange="editarItemFaccaoCampo(${idx}, 'valor_unitario', this.value)" style="width:70px;text-align:right;font-family:monospace;font-size:11px;border:1px solid #cbd5e1;border-radius:3px;padding:2px 4px;">
+            <input type="number" step="0.0001" value="${vu}" onchange="editarItemFaccaoCampo(${idx}, 'valor_unitario', this.value)" style="width:68px;text-align:right;font-family:monospace;font-size:11px;border:1px solid #cbd5e1;border-radius:3px;padding:2px 4px;">
             ${histTxt}
           </td>
           <td style="padding:5px 6px;text-align:right;font-family:monospace;font-weight:700;color:#0f172a;">${formatarMoeda(vt)}</td>
@@ -11803,7 +11900,16 @@
             <div style="font-weight:700;color:#0369a1;">${qtdPecas > 0 ? formatarMoeda(custoPç) : '-'}</div>
             <div style="font-size:9.5px;color:#64748b;">${partPct.toFixed(1)}%</div>
           </td>
-          <td style="padding:5px 6px;font-size:10.5px;color:#334155;min-width:150px;">${diagTxt}</td>
+          <td style="padding:5px 6px;min-width:128px;">
+            <select onchange="alterarConferenciaRomaneioFaccao(${idx}, 'romaneio_status', this.value)" style="width:100%;font-size:10.5px;font-weight:700;padding:2px 4px;border:1px solid ${rStatus === 'OK' ? '#cbd5e1' : '#ef4444'};border-radius:3px;background:${rStatus === 'OK' ? '#fff' : '#fef2f2'};color:${rStatus === 'OK' ? '#166534' : '#991b1b'};">
+              <option value="OK" ${rStatus === 'OK' ? 'selected' : ''}>✓ Bate c/ papel</option>
+              <option value="CODIGO_TROCADO" ${rStatus === 'CODIGO_TROCADO' ? 'selected' : ''}>⚠ Cód. Trocado</option>
+              <option value="QTD_DIFERENTE" ${rStatus === 'QTD_DIFERENTE' ? 'selected' : ''}>⚠ Qtd. Diferente</option>
+              <option value="EXCEDENTE_NF" ${rStatus === 'EXCEDENTE_NF' ? 'selected' : ''}>✕ Excedente NF</option>
+            </select>
+            ${confExtraHtml}
+          </td>
+          <td style="padding:5px 6px;font-size:10.5px;color:#334155;min-width:140px;">${diagTxt}</td>
           <td style="padding:5px 6px;text-align:center;">
             <button type="button" onclick="removerItemFaccao(${idx})" style="border:none;background:none;color:#dc2626;cursor:pointer;font-weight:800;" title="Remover item">✕</button>
           </td>
@@ -11824,6 +11930,7 @@
             <th style="padding:5px 6px;text-align:right;">V.Unit (Hist.)</th>
             <th style="padding:5px 6px;text-align:right;">Total</th>
             <th style="padding:5px 6px;text-align:right;">Custo/pç</th>
+            <th style="padding:5px 6px;text-align:left;">Conf. Romaneio</th>
             <th style="padding:5px 6px;text-align:left;">Diagnóstico</th>
             <th style="padding:5px 6px;text-align:center;">✕</th>
           </tr>
@@ -11831,6 +11938,35 @@
         <tbody>${linhasHtml}</tbody>
       </table>
     `;
+  }
+
+  function alterarConferenciaRomaneioFaccao(idx, campo, valor) {
+    const d = _coletarEstadoModalFaccao();
+    const audItens = d.auditoria?.itens_auditados;
+    const lista = (audItens && audItens.length === d.itens.length) ? audItens : d.itens;
+    if (!lista || !lista[idx]) return;
+    const alvo = Object.assign({}, lista[idx]);
+    if (campo === 'romaneio_status') {
+      alvo.romaneio_status = String(valor || 'OK');
+      if (alvo.romaneio_status === 'OK' || alvo.romaneio_status === 'EXCEDENTE_NF') {
+        alvo.romaneio_codigo = '';
+        alvo.romaneio_qtd = null;
+      }
+    } else if (campo === 'romaneio_codigo') {
+      alvo.romaneio_codigo = String(valor || '').trim();
+    } else if (campo === 'romaneio_qtd') {
+      alvo.romaneio_qtd = valor === '' ? null : (parseFloat(valor) || 0);
+    }
+    lista[idx] = alvo;
+    d.itens = _normalizarListaItensFaccao(lista);
+    window.dadosFaccaoAtual = d;
+    _salvarAuditoriaFaccaoLocal(d);
+    renderizarTabelaItensFaccao();
+    if (campo === 'romaneio_status' && (valor === 'CODIGO_TROCADO' || valor === 'QTD_DIFERENTE')) {
+      agendarAuditoriaFaccaoBackend();
+    } else {
+      executarAuditoriaFaccaoBackend();
+    }
   }
 
   function editarItemFaccaoCampo(idx, campo, valor) {
@@ -11850,17 +11986,7 @@
       alvo.valor_total = Number(((Number(alvo.quantidade) || 0) * alvo.valor_unitario).toFixed(2));
     }
     lista[idx] = alvo;
-    d.itens = lista.map((x, i) => ({
-      numero_item: x.numero_item || (i + 1),
-      codigo_produto: x.codigo_produto || '',
-      descricao: x.descricao || '',
-      ncm: x.ncm || '',
-      cfop: x.cfop || '5901',
-      unidade: x.unidade || 'UN',
-      quantidade: Number(x.quantidade || 0),
-      valor_unitario: Number(x.valor_unitario || 0),
-      valor_total: Number(x.valor_total || 0),
-    }));
+    d.itens = _normalizarListaItensFaccao(lista);
     const novoTotalMp = d.itens.reduce((acc, x) => acc + (Number(x.valor_total) || 0), 0);
     d.mp = Number(novoTotalMp.toFixed(2));
     d.valor_nf = d.mp;
@@ -11877,17 +12003,7 @@
     const d = _coletarEstadoModalFaccao();
     const audItens = d.auditoria?.itens_auditados;
     const base = (audItens && audItens.length === d.itens.length) ? audItens : d.itens;
-    const restante = base.filter((_, i) => i !== idx).map((x, i) => ({
-      numero_item: x.numero_item || (i + 1),
-      codigo_produto: x.codigo_produto || '',
-      descricao: x.descricao || '',
-      ncm: x.ncm || '',
-      cfop: x.cfop || '5901',
-      unidade: x.unidade || 'UN',
-      quantidade: Number(x.quantidade || 0),
-      valor_unitario: Number(x.valor_unitario || 0),
-      valor_total: Number(x.valor_total || 0),
-    }));
+    const restante = _normalizarListaItensFaccao(base.filter((_, i) => i !== idx));
     d.itens = restante;
     const novoTotalMp = restante.reduce((acc, x) => acc + (Number(x.valor_total) || 0), 0);
     d.mp = Number(novoTotalMp.toFixed(2));
@@ -11897,7 +12013,7 @@
     if (elMp) elMp.value = novoTotalMp > 0 ? novoTotalMp.toFixed(2) : '';
     recalcularPreviewFaccao();
     renderizarTabelaItensFaccao();
-    if (restante.length > 0) agendarAuditoriaFaccaoBackend();
+    if (restante.length > 0 || (d.itens_faltantes_romaneio || []).length > 0) agendarAuditoriaFaccaoBackend();
     else {
       d.auditoria = null;
       renderizarAuditoriaFaccaoModal();
@@ -11923,6 +12039,9 @@
       quantidade: qtd,
       valor_unitario: vu,
       valor_total: Number((qtd * vu).toFixed(2)),
+      romaneio_status: 'OK',
+      romaneio_codigo: '',
+      romaneio_qtd: null,
     });
     const novoTotalMp = d.itens.reduce((acc, x) => acc + (Number(x.valor_total) || 0), 0);
     d.mp = Number(novoTotalMp.toFixed(2));
@@ -11940,7 +12059,7 @@
   function agendarAuditoriaFaccaoBackend() {
     clearTimeout(_faccaoAuditTimer);
     const d = window.dadosFaccaoAtual || {};
-    if (!Array.isArray(d.itens) || d.itens.length === 0) return;
+    if ((!Array.isArray(d.itens) || d.itens.length === 0) && (!Array.isArray(d.itens_faltantes_romaneio) || d.itens_faltantes_romaneio.length === 0)) return;
     _faccaoAuditTimer = setTimeout(() => {
       executarAuditoriaFaccaoBackend();
     }, 350);
@@ -11949,13 +12068,16 @@
   async function executarAuditoriaFaccaoBackend() {
     const d = _coletarEstadoModalFaccao();
     window.dadosFaccaoAtual = d;
-    if (!Array.isArray(d.itens) || d.itens.length === 0) {
+    const temFaltantes = Array.isArray(d.itens_faltantes_romaneio) && d.itens_faltantes_romaneio.length > 0;
+    if ((!Array.isArray(d.itens) || d.itens.length === 0) && !temFaltantes) {
       renderizarAuditoriaFaccaoModal();
       renderizarTabelaItensFaccao();
+      renderizarFaltantesRomaneioFaccao();
       return null;
     }
     if (!isBackendOnline) {
       renderizarTabelaItensFaccao();
+      renderizarFaltantesRomaneioFaccao();
       return null;
     }
 
@@ -11980,16 +12102,12 @@
           dest_cnpj: d.dest_cnpj || '',
           inf_cpl: d.inf_cpl || '',
           valor_nf: Number(d.valor_nf || d.mp || 0),
-          itens: d.itens.map((x, i) => ({
-            numero_item: Number(x.numero_item || (i + 1)),
-            codigo_produto: String(x.codigo_produto || ''),
-            descricao: String(x.descricao || ''),
-            ncm: String(x.ncm || ''),
-            cfop: String(x.cfop || ''),
-            unidade: String(x.unidade || 'UN'),
-            quantidade: Number(x.quantidade || 0),
-            valor_unitario: Number(x.valor_unitario || 0),
-            valor_total: Number(x.valor_total || 0),
+          itens: _normalizarListaItensFaccao(d.itens),
+          itens_faltantes_romaneio: (d.itens_faltantes_romaneio || []).map(f => ({
+            codigo_romaneio: String(f.codigo_romaneio || ''),
+            descricao: String(f.descricao || ''),
+            unidade: String(f.unidade || 'UN'),
+            quantidade_romaneio: Number(f.quantidade_romaneio || 0),
           })),
         }),
       });
@@ -11999,10 +12117,14 @@
       }
       const data = await resp.json();
       d.auditoria = data.auditoria || null;
+      if (d.auditoria?.itens_auditados?.length) {
+        d.itens = _normalizarListaItensFaccao(d.auditoria.itens_auditados);
+      }
       window.dadosFaccaoAtual = d;
       _salvarAuditoriaFaccaoLocal(d);
       renderizarAuditoriaFaccaoModal();
       renderizarTabelaItensFaccao();
+      renderizarFaltantesRomaneioFaccao();
       atualizarBadgeFaccaoBtn();
       return d.auditoria;
     } catch (e) {
@@ -12160,6 +12282,9 @@
     const itensList = (Array.isArray(aud?.itens_auditados) && aud.itens_auditados.length)
       ? aud.itens_auditados
       : (Array.isArray(d.itens) ? d.itens : []);
+    const faltantesList = (Array.isArray(aud?.itens_faltantes_romaneio) && aud.itens_faltantes_romaneio.length)
+      ? aud.itens_faltantes_romaneio
+      : (Array.isArray(d.itens_faltantes_romaneio) ? d.itens_faltantes_romaneio : []);
 
     const blocoAlertasHtml = alertas.length
       ? `<div class="sec">
@@ -12182,6 +12307,14 @@
            <div class="alerta-row alerta-ok"><span class="sev-pill sev-ok">CONFORME</span> Nenhuma inconsistência detectada automaticamente na NF-e 5901.</div>
          </div>`;
 
+    const _fmtConfRomaneioPdf = (it) => {
+      const rs = it.romaneio_status || 'OK';
+      if (rs === 'CODIGO_TROCADO') return `Cód. papel: ${it.romaneio_codigo || '-'}`;
+      if (rs === 'QTD_DIFERENTE') return `Qtd. papel: ${it.romaneio_qtd ?? '-'}`;
+      if (rs === 'EXCEDENTE_NF') return 'Excedente (não consta no romaneio)';
+      return '✓ Confere';
+    };
+
     const linhasItensPdf = itensList.length
       ? itensList.map((it, idx) => {
           const q = Number(it.quantidade || 0);
@@ -12193,6 +12326,8 @@
           const medHist = it.historico?.preco_medio > 0 ? `R$ ${Number(it.historico.preco_medio).toFixed(4)} (${it.historico.desvio_pct >= 0 ? '+' : ''}${Number(it.historico.desvio_pct).toFixed(1)}%)` : '-';
           const diag = Array.isArray(it.alertas) && it.alertas.length ? it.alertas.map(a => a.mensagem).join(' | ') : 'Conforme';
           const sevCls = String(it.severidade || 'OK').toLowerCase();
+          const confTxt = _fmtConfRomaneioPdf(it);
+          const confStyle = (it.romaneio_status && it.romaneio_status !== 'OK') ? 'color:#991b1b;font-weight:800;' : 'color:#166534;';
           return `
             <tr class="tr-${escapeHtml(sevCls)}">
               <td><code>${escapeHtml(it.codigo_produto || String(it.numero_item || idx + 1))}</code></td>
@@ -12204,11 +12339,40 @@
               <td class="tr">${escapeHtml(medHist)}</td>
               <td class="tr"><strong>${formatarMoeda(vt)}</strong></td>
               <td class="tr">${cPç}<br><small>${pct}</small></td>
+              <td style="${confStyle}">${escapeHtml(confTxt)}</td>
               <td><span class="sev-pill sev-${escapeHtml(sevCls)}">${escapeHtml(it.severidade || 'OK')}</span> ${escapeHtml(diag)}</td>
             </tr>
           `;
         }).join('')
-      : `<tr><td colspan="10" class="tc" style="padding:12px;color:#64748b;">Nenhum item detalhado importado para esta NF-e 5901 (informado apenas valor total de MP: ${formatarMoeda(totMp)}).</td></tr>`;
+      : `<tr><td colspan="11" class="tc" style="padding:12px;color:#64748b;">Nenhum item detalhado importado para esta NF-e 5901 (informado apenas valor total de MP: ${formatarMoeda(totMp)}).</td></tr>`;
+
+    const blocoFaltantesPdf = faltantesList.length
+      ? `<div style="margin-top:8px;">
+           <div style="font-size:9.8px;font-weight:800;color:#9a3412;margin-bottom:4px;text-transform:uppercase;">Itens Entregues no Romaneio Físico Ausentes na NF-e 5901 (${faltantesList.length})</div>
+           <table>
+             <thead>
+               <tr>
+                 <th>Ref. Romaneio</th>
+                 <th>Descrição do Item Entregue</th>
+                 <th class="tc">UN</th>
+                 <th class="tr">Qtd. Entregue</th>
+                 <th>Ocorrência</th>
+               </tr>
+             </thead>
+             <tbody>
+               ${faltantesList.map(f => `
+                 <tr class="tr-critico">
+                   <td><code>${escapeHtml(f.codigo_romaneio || '-')}</code></td>
+                   <td><strong>${escapeHtml(f.descricao || '-')}</strong></td>
+                   <td class="tc">${escapeHtml(f.unidade || 'UN')}</td>
+                   <td class="tr">${Number(f.quantidade_romaneio || 0).toLocaleString('pt-BR', { maximumFractionDigits: 4 })}</td>
+                   <td><span class="sev-pill sev-critico">FALTANTE</span> Consta no romaneio físico, ausente na NF-e 5901</td>
+                 </tr>
+               `).join('')}
+             </tbody>
+           </table>
+         </div>`
+      : '';
 
     const obsPdf = (d.obs_romaneio || '').trim();
     const safeTitle = `Laudo_Auditoria_Faccao_NF5901_${nfLabel}`;
@@ -12341,7 +12505,7 @@
     </div>
 
     <div class="sec">
-      <div class="sec-title">3. Raio-X Item a Item da NF-e 5901</div>
+      <div class="sec-title">3. Raio-X Item a Item (NF-e 5901 &times; Romaneio Físico)</div>
       <table>
         <thead>
           <tr>
@@ -12354,11 +12518,13 @@
             <th class="tr">Média Hist.</th>
             <th class="tr">Total NF</th>
             <th class="tr">Custo/pç (% MP)</th>
+            <th>Conf. Romaneio</th>
             <th>Status / Apontamento</th>
           </tr>
         </thead>
         <tbody>${linhasItensPdf}</tbody>
       </table>
+      ${blocoFaltantesPdf}
     </div>
 
     ${blocoAlertasHtml}

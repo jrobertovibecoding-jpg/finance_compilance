@@ -106,7 +106,7 @@ def test_auditoria_cenario_real_aline_55246():
     codigos_gerais = {a["codigo"] for a in aud["alertas_gerais"]}
     assert "DIVERGENCIA_CUSTO_ESPERADO" in codigos_gerais
     assert "SEM_RASTREABILIDADE_INFCPL" in codigos_gerais
-    assert "ETIQUETAS_AUSENTES_NFE" in codigos_gerais
+    assert "ETIQUETAS_AUSENTES_NFE" not in codigos_gerais
     assert "POSSIVEL_ROLO_INTEIRO" in codigos_gerais
 
     lastex = next(it for it in aud["itens_auditados"] if it["codigo_produto"] == "9621")
@@ -507,3 +507,100 @@ def test_endpoints_faccao_importar_auditar_e_buscar(client, monkeypatch):
     assert r_sefaz.status_code == 200, r_sefaz.text
     assert r_sefaz.json()["origem"] == "SEFAZ_A1"
     assert sefaz_calls == [chave_terceiro]
+
+
+def test_auditoria_conferencia_romaneio_fisico_lado_a_lado(client):
+    itens = [
+        {
+            "numero_item": 1,
+            "codigo_produto": "4026",
+            "descricao": "ENTRETELA DE MALHA OFF WHITE",
+            "unidade": "MT",
+            "quantidade": 10.0,
+            "valor_unitario": 5.34,
+            "valor_total": 53.40,
+            "romaneio_status": "CODIGO_TROCADO",
+            "romaneio_codigo": "9929",
+        },
+        {
+            "numero_item": 2,
+            "codigo_produto": "11996",
+            "descricao": "TECIDO FORRO VISCOSE POPELINE",
+            "unidade": "MT",
+            "quantidade": 40.0,
+            "valor_unitario": 8.49,
+            "valor_total": 339.60,
+            "romaneio_status": "QTD_DIFERENTE",
+            "romaneio_qtd": 35.0,
+        },
+        {
+            "numero_item": 3,
+            "codigo_produto": "8888",
+            "descricao": "BOTAO EXCEDENTE NF",
+            "unidade": "UN",
+            "quantidade": 25.0,
+            "valor_unitario": 1.00,
+            "valor_total": 25.00,
+            "romaneio_status": "EXCEDENTE_NF",
+        },
+    ]
+    faltantes = [
+        {
+            "codigo_romaneio": "7777",
+            "descricao": "FITA CETIM FALTANTE NA NF",
+            "unidade": "MT",
+            "quantidade_romaneio": 12.0,
+        }
+    ]
+
+    aud = faccao_auditoria.auditar_remessa_faccao(
+        itens=itens,
+        qtd_pecas=25,
+        vlr_mao_obra_peca=32.0,
+        modelo="VESTIDO CROPPED JOYA",
+        itens_faltantes_romaneio=faltantes,
+    )
+    assert aud["status_auditoria"] == "DIVERGENTE"
+    codigos = {a["codigo"] for a in aud["alertas_gerais"]}
+    assert "ROMANEIO_CODIGO_TROCADO" in codigos
+    assert "ROMANEIO_QTD_DIFERENTE" in codigos
+    assert "ROMANEIO_ITEM_EXCEDENTE" in codigos
+    assert "ROMANEIO_ITEM_FALTANTE" in codigos
+    assert len(aud["itens_faltantes_romaneio"]) == 1
+    assert aud["itens_faltantes_romaneio"][0]["codigo_romaneio"] == "7777"
+
+    reg = client.post(
+        "/api/v2/auth/register-tenant",
+        json={
+            "nome_empresa": "LALUA CONF TEST",
+            "cnpj": "10436619000105",
+            "is_bpo_partner": False,
+            "admin_nome": "Roberto Conf",
+            "admin_email": "roberto.conf@boah.com.br",
+            "admin_senha": "SenhaEnterprise@2026",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+    r_aud = client.post(
+        "/api/v2/faccao/auditar",
+        headers=headers,
+        json={
+            "modelo": "VESTIDO CROPPED JOYA",
+            "qtd_pecas": 25,
+            "vlr_mao_obra_peca": 32.0,
+            "numero_nf": "55246",
+            "cfop_principal": "5901",
+            "valor_nf": 418.0,
+            "itens": itens,
+            "itens_faltantes_romaneio": faltantes,
+        },
+    )
+    assert r_aud.status_code == 200, r_aud.text
+    aud_ep = r_aud.json()["auditoria"]
+    assert aud_ep["status_auditoria"] == "DIVERGENTE"
+    cods_ep = {a["codigo"] for a in aud_ep["alertas_gerais"]}
+    assert "ROMANEIO_CODIGO_TROCADO" in cods_ep
+    assert "ROMANEIO_QTD_DIFERENTE" in cods_ep
+    assert "ROMANEIO_ITEM_EXCEDENTE" in cods_ep
+    assert "ROMANEIO_ITEM_FALTANTE" in cods_ep

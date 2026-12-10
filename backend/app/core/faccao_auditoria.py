@@ -481,6 +481,7 @@ def auditar_remessa_faccao(
     historico_precos: Optional[dict[str, dict[str, Any]]] = None,
     remessa_duplicada: Optional[dict[str, Any]] = None,
     observacoes_romaneio: str = "",
+    itens_faltantes_romaneio: Optional[list[dict[str, Any]]] = None,
 ) -> dict[str, Any]:
     """
     Executa a auditoria Raio-X item a item da NF-e 5901 cruzada com o lote da facção.
@@ -513,6 +514,13 @@ def auditar_remessa_faccao(
         if v_un <= 0 and q_it > 0 and v_tot > 0:
             v_un = round(v_tot / q_it, 4)
 
+        rom_status = str(raw.get("romaneio_status") or "OK").strip().upper()
+        if rom_status not in {"OK", "CODIGO_TROCADO", "QTD_DIFERENTE", "EXCEDENTE_NF"}:
+            rom_status = "OK"
+        rom_cod = str(raw.get("romaneio_codigo") or "").strip()
+        rom_qtd_raw = raw.get("romaneio_qtd")
+        rom_qtd = round(float(rom_qtd_raw), 4) if rom_qtd_raw not in (None, "") else None
+
         itens_norm.append({
             "numero_item": int(raw.get("numero_item") or (idx + 1)),
             "codigo_produto": str(raw.get("codigo_produto") or "").strip(),
@@ -523,6 +531,9 @@ def auditar_remessa_faccao(
             "quantidade": round(q_it, 4),
             "valor_unitario": round(v_un, 4),
             "valor_total": round(v_tot, 2),
+            "romaneio_status": rom_status,
+            "romaneio_codigo": rom_cod,
+            "romaneio_qtd": rom_qtd,
         })
 
     soma_itens_mp = round(sum(it["valor_total"] for it in itens_norm), 2)
@@ -651,6 +662,31 @@ def auditar_remessa_faccao(
                     f"Quantidade ({q_it:.2f} {un}) não é múltipla da grade ({qtd:.0f} peças → {consumo_pç:.2f}/pç).",
                 )
 
+        # 6. Conferência lado a lado com o Romaneio Físico
+        rom_status_it = it.get("romaneio_status") or "OK"
+        rom_cod_it = it.get("romaneio_codigo") or ""
+        rom_qtd_it = it.get("romaneio_qtd")
+        if rom_status_it == "CODIGO_TROCADO":
+            ref_txt = rom_cod_it or "divergente"
+            _add_alerta_item(
+                "CRITICO",
+                "ROMANEIO_CODIGO_TROCADO",
+                f"Código trocado (Romaneio × NF-e): na NF saiu código {cod or '-'}, mas no Romaneio físico consta Ref. {ref_txt}.",
+            )
+        elif rom_status_it == "QTD_DIFERENTE":
+            qtd_pap_txt = f"{rom_qtd_it:.2f}" if rom_qtd_it is not None else "divergente"
+            _add_alerta_item(
+                "CRITICO",
+                "ROMANEIO_QTD_DIFERENTE",
+                f"Quantidade divergente (Romaneio × NF-e): na NF saiu {q_it:.2f} {un}, mas no Romaneio físico consta {qtd_pap_txt} {un}.",
+            )
+        elif rom_status_it == "EXCEDENTE_NF":
+            _add_alerta_item(
+                "CRITICO",
+                "ROMANEIO_ITEM_EXCEDENTE",
+                "Item faturado na NF-e 5901 que não consta no Romaneio físico.",
+            )
+
         severidade = "CRITICO" if sev_rank == 2 else ("ATENCAO" if sev_rank == 1 else "OK")
         itens_auditados.append({
             **it,
@@ -748,12 +784,29 @@ def auditar_remessa_faccao(
                 ),
             })
 
-    if len(itens_auditados) >= 2 and not tem_etiqueta:
+    # Itens do Romaneio físico que ficaram ausentes na NF-e 5901
+    faltantes_norm: list[dict[str, Any]] = []
+    for raw_f in itens_faltantes_romaneio or []:
+        cod_f = str(raw_f.get("codigo_romaneio") or "").strip()
+        desc_f = str(raw_f.get("descricao") or "").strip()
+        un_f = (str(raw_f.get("unidade") or "UN").strip() or "UN").upper()
+        qtd_f = round(float(raw_f.get("quantidade_romaneio") or 0.0), 4)
+        if not desc_f and not cod_f:
+            continue
+        faltantes_norm.append({
+            "codigo_romaneio": cod_f,
+            "descricao": desc_f,
+            "unidade": un_f,
+            "quantidade_romaneio": qtd_f,
+        })
         alertas_gerais.append({
-            "severidade": "INFO",
-            "codigo": "ETIQUETAS_AUSENTES_NFE",
-            "titulo": "Etiquetas (marca/composição) não constam na NF-e 5901",
-            "detalhe": "Nenhum item de etiqueta foi faturado nesta NF-e; confira no romaneio físico se foram enviadas sem nota.",
+            "severidade": "CRITICO",
+            "codigo": "ROMANEIO_ITEM_FALTANTE",
+            "titulo": "Item do Romaneio ausente na NF-e 5901",
+            "detalhe": (
+                f"Entregue no Romaneio físico: Ref. {cod_f or '-'} — {desc_f or 'Insumo'} "
+                f"({qtd_f:g} {un_f}), porém não foi faturado na NF-e 5901."
+            ),
         })
 
     # Repercute itens críticos/atenção no resumo global preservando severidade de cada alerta
@@ -845,4 +898,5 @@ def auditar_remessa_faccao(
         "alertas_gerais": alertas_gerais,
         "hipoteses_divergencia": hipoteses,
         "itens_auditados": itens_auditados,
+        "itens_faltantes_romaneio": faltantes_norm,
     }

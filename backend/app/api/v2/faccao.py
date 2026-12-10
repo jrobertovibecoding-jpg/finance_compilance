@@ -58,6 +58,16 @@ class FaccaoItemInput(BaseModel):
     quantidade: float = 0.0
     valor_unitario: float = 0.0
     valor_total: float = 0.0
+    romaneio_status: str = "OK"
+    romaneio_codigo: str = ""
+    romaneio_qtd: Optional[float] = None
+
+
+class RomaneioItemFaltanteInput(BaseModel):
+    codigo_romaneio: str = ""
+    descricao: str = ""
+    unidade: str = "UN"
+    quantidade_romaneio: float = 0.0
 
 
 class AuditarFaccaoRequest(BaseModel):
@@ -78,6 +88,7 @@ class AuditarFaccaoRequest(BaseModel):
     inf_cpl: str = ""
     valor_nf: float = 0.0
     itens: list[FaccaoItemInput] = Field(default_factory=list)
+    itens_faltantes_romaneio: list[RomaneioItemFaltanteInput] = Field(default_factory=list)
 
 
 def _ensure_utc(dt: Optional[datetime]) -> Optional[datetime]:
@@ -671,6 +682,7 @@ def auditar_remessa_endpoint(
         historico_precos=historico_precos,
         remessa_duplicada=remessa_duplicada,
         observacoes_romaneio=req.observacoes_romaneio,
+        itens_faltantes_romaneio=[f.model_dump() for f in req.itens_faltantes_romaneio],
     )
     return {
         "ok": True,
