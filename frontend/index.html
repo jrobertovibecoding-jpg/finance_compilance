@@ -3143,10 +3143,17 @@
     <input type="hidden" id="mod-efet-id">
     <input type="hidden" id="mod-efet-cnpj">
 
-    <div class="form-field" style="margin-bottom: 10px;">
-      <label>Valor Real da Fatura / Boleto (R$) *</label>
-      <input type="number" step="0.01" id="mod-efet-valor" style="font-size: 14px; font-weight: 700; color: var(--alterdata-blue);">
-      <small style="color: var(--text-muted); font-size: 10px;">Se a conta veio com reajuste ou consumo diferente da média, ajuste o valor acima.</small>
+    <div style="display: grid; grid-template-columns: 1.2fr 1fr; gap: 8px; margin-bottom: 10px;">
+      <div class="form-field" style="margin-bottom: 0;">
+        <label>Valor Real da Fatura / Boleto (R$) *</label>
+        <input type="number" step="0.01" id="mod-efet-valor" style="font-size: 14px; font-weight: 700; color: var(--alterdata-blue);">
+        <small style="color: var(--text-muted); font-size: 10px;">Ajuste o valor se veio diferente da previsão.</small>
+      </div>
+      <div class="form-field" style="margin-bottom: 0;">
+        <label>Vencimento no Contas a Pagar *</label>
+        <input type="date" id="mod-efet-venc-input" style="font-size: 12.5px; font-weight: 700;">
+        <small style="color: var(--text-muted); font-size: 10px;">Confirme a data de vencimento do título.</small>
+      </div>
     </div>
 
     <div class="form-field" style="margin-bottom: 10px;">
@@ -20827,9 +20834,15 @@
             <button class="tool-btn primary" style="display: inline-flex; padding: 2px 6px; font-size: 10.5px;" onclick="abrirModalEfetivar('${p.id}')">
               Efetivar
             </button>
+          ` : (p.titulo_existe === false ? `
+            <span style="color: #b91c1c; font-weight: 800; font-size: 10px; background: #fee2e2; padding: 1px 5px; border-radius: 3px; border: 1px solid #fecaca;">⚠️ Fora do CP</span>
+            <button class="tool-btn primary" style="display: inline-flex; padding: 2px 6px; font-size: 10px; margin-left: 3px; background: #d97706; border-color: #b45309;" onclick="reabrirEEfetivarPrevisao('${p.id}')" title="Reabrir previsão e lançar novamente no Contas a Pagar">
+              🔄 Re-efetivar
+            </button>
           ` : `
-            <span style="color: var(--success); font-weight: 700; font-size: 10.5px;">No Contas a Pagar</span>
-          `}
+            <span style="color: var(--success); font-weight: 700; font-size: 10.5px;">No Contas a Pagar${p.titulo_status === 'CONCILIADO' ? ' (Baixado)' : (p.titulo_vencimento && p.titulo_vencimento !== p.vencimento ? ` (Venc. ${formatarData(p.titulo_vencimento)})` : '')}</span>
+            <button class="tool-btn" style="display: inline-flex; padding: 1px 5px; font-size: 10px; margin-left: 3px;" onclick="reabrirPrevisao('${p.id}')" title="Voltar previsão para status ABERTO (não exclui o título)">↩️</button>
+          `)}
           <button class="tool-btn" style="display: inline-flex; align-items: center; justify-content: center; padding: 2px 6px; font-size: 10.5px; color: var(--danger); margin-left: 4px;" onclick="excluirPrevisao('${p.id}')" title="Excluir Previsão">
             ${bimerIcon('trash', 'bimer-svg-xs', 'stroke:#dc2626;')}
           </button>
@@ -20850,8 +20863,12 @@
     document.getElementById('mod-efet-favorecido').innerText = prev.favorecido;
     document.getElementById('mod-efet-mes').innerText = prev.mesRef;
     document.getElementById('mod-efet-venc').innerText = formatarData(prev.vencimento);
+    const elVencInp = document.getElementById('mod-efet-venc-input');
+    if (elVencInp) elVencInp.value = prev.vencimento || new Date().toISOString().split('T')[0];
     document.getElementById('mod-efet-valor').value = prev.valor;
-    document.getElementById('mod-efet-doc').value = `FAT-${String(prev.mesRef || '').replace('/', '')}`;
+    const sufLoja = String(prev.nome || prev.ccusto || '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').split('-').filter(Boolean).pop() || '';
+    const baseFat = `FAT-${String(prev.mesRef || '').replace('/', '')}`;
+    document.getElementById('mod-efet-doc').value = sufLoja ? `${baseFat}-${sufLoja.slice(0, 10).toUpperCase()}` : baseFat;
     document.getElementById('mod-efet-barras').value = '';
 
     // Pre-preenche forma de pagamento e PIX/dados bancários a partir do cadastro de fornecedores
@@ -20934,6 +20951,8 @@
       btn.textContent = 'Gravando no servidor...';
     }
 
+    const vencReal = document.getElementById('mod-efet-venc-input')?.value || prev.vencimento || hojeIso;
+
     try {
       const payloadDoc = {
         tipo_doc: tipoDoc,
@@ -20942,7 +20961,7 @@
         cnpj: prev.cnpj || '',
         data_emissao: hojeIso,
         data_entrada: hojeIso,
-        vencimento: prev.vencimento || hojeIso,
+        vencimento: vencReal,
         valor_bruto: valorReal,
         historico: `Vlr. ref. ${prev.nome} ref. ${prev.mesRef} conf. fatura ${numDoc} [${prev.ccusto || 'Geral'}]`,
         descricao: `${prev.nome} - Mês ${prev.mesRef} (${prev.obs || 'Despesa Fixa Recorrente'})`,
@@ -20971,7 +20990,7 @@
       if (!String(prev.id || '').startsWith('PREV_')) {
         try {
           const tituloIdCriado = String(
-            data.id || (Array.isArray(data.titulo_ids) && data.titulo_ids[0]) || ''
+            data.nota_id || data.id || (Array.isArray(data.titulo_ids) && data.titulo_ids[0]) || ''
           );
           await apiFetch(`${API_BASE}/previsoes/${encodeURIComponent(prev.id)}/efetivar`, {
             method: 'POST',
@@ -20994,7 +21013,7 @@
       atualizarTotaisGerais();
       if (typeof atualizarBarraRodape === 'function') atualizarBarraRodape();
 
-      alert(`[SUCESSO] CONTA EFETIVADA COM SUCESSO!\nA despesa "${prev.nome}" de ${formatarMoeda(valorReal)} (${formaPgto}) foi gravada no banco e enviada para o Contas a Pagar.`);
+      alert(`[SUCESSO] CONTA EFETIVADA COM SUCESSO!\nA despesa "${prev.nome}" de ${formatarMoeda(valorReal)} (${formaPgto}) foi gravada no banco e enviada para o Contas a Pagar (Venc. ${formatarData(vencReal)}).`);
     } catch (e) {
       console.error('Erro ao efetivar previsão:', e);
       alert('Falha de comunicação ao efetivar previsão no servidor.');
@@ -21004,6 +21023,36 @@
         btn.innerHTML = btnHtmlOrig;
       }
     }
+  }
+
+  async function reabrirPrevisao(id, silencioso = false) {
+    if (!silencioso && !confirm('Voltar esta previsão para ABERTO para poder efetivar novamente?')) return false;
+    if (!String(id || '').startsWith('PREV_')) {
+      try {
+        const resp = await apiFetch(`${API_BASE}/previsoes/${encodeURIComponent(id)}/reabrir`, { method: 'POST' });
+        if (!resp.ok) {
+          if (!silencioso) alert('Não foi possível reabrir a previsão no servidor.');
+          return false;
+        }
+      } catch (e) {
+        if (!silencioso) alert('Erro de comunicação ao reabrir previsão.');
+        return false;
+      }
+    }
+    const prev = previsoes.find(p => String(p.id) === String(id));
+    if (prev) {
+      prev.status = 'PREVISAO';
+      prev.titulo_efetivado_id = '';
+      prev.titulo_existe = false;
+    }
+    atualizarFiltrosMeses();
+    renderizarGridPrevisoes();
+    return true;
+  }
+
+  async function reabrirEEfetivarPrevisao(id) {
+    const ok = await reabrirPrevisao(id, true);
+    if (ok) abrirModalEfetivar(id);
   }
 
   async function excluirPrevisao(id) {

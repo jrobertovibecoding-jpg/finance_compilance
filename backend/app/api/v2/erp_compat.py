@@ -1404,6 +1404,7 @@ def compat_excluir_titulo(
         dados_antes={"numero_documento": titulo.numero_documento, "valor_bruto": str(titulo.valor_bruto)},
         ip=extrair_ip(request),
     )
+    _reverter_previsoes_por_titulos(db, ctx.tenant_id, [titulo.id])
     db.delete(titulo)
     db.commit()
     return {"success": True, "message": "Título excluído com sucesso."}
@@ -1468,6 +1469,8 @@ def compat_excluir_titulos_lote(
             db.delete(titulo)
 
     total_excluidos = len(excluidos_titulos) + len(excluidos_impostos)
+    if excluidos_titulos:
+        _reverter_previsoes_por_titulos(db, ctx.tenant_id, excluidos_titulos)
     if total_excluidos > 0:
         registrar_audit_v2(
             db,
@@ -1635,19 +1638,28 @@ def compat_listar_titulos_duplicados(
         return re.sub(r"[^A-Z0-9]+", "", s)
 
     modo_flex = (modo or "EXATO").strip().upper() == "FLEXIVEL"
+    lojas_disc = ("HORTO", "SDB", "BARRA", "PASEO", "VILAS", "MATRIZ", "SOLAR", "ATELIER")
     grupos_map: dict[tuple, list[Titulo]] = {}
     for t in rows:
         fav_key = _norm_fav(t.favorecido_nome or "", t.favorecido_doc or "")
         num_key = "*" if modo_flex else _norm_doc(t.numero_documento or "")
         if not fav_key or (not modo_flex and not num_key):
             continue
-        chave = (fav_key, num_key, t.dt_vencimento.isoformat() if t.dt_vencimento else "", round(float(t.valor_liquido or 0), 2))
+        desc_disc = ""
+        if (t.tipo_documento or "").strip().upper() in ("FATURA", "CONTRATO"):
+            txt_u = f"{t.descricao or ''} {t.observacao or ''}".upper()
+            achadas = [lj for lj in lojas_disc if lj in txt_u]
+            if achadas:
+                desc_disc = "|".join(sorted(achadas))
+            else:
+                desc_disc = re.sub(r"[^A-Z0-9]+", " ", (t.descricao or "").upper()).strip()[:40]
+        chave = (fav_key, num_key, t.dt_vencimento.isoformat() if t.dt_vencimento else "", round(float(t.valor_liquido or 0), 2), desc_disc)
         grupos_map.setdefault(chave, []).append(t)
 
     grupos_out = []
     ids_remover: list[str] = []
     total_remover = 0.0
-    for (_, _, dt_iso, val_num), lista in grupos_map.items():
+    for (_, _, dt_iso, val_num, _), lista in grupos_map.items():
         if len(lista) < 2:
             continue
         manter = lista[0]
@@ -1971,10 +1983,48 @@ def compat_exportar_microvix_xlsx(
 # DESPESAS FIXAS / PREVISÕES
 # ---------------------------------------------------------------------------
 
-def _serializar_previsao_erp(r: DespesaRecorrente, cc_map: dict[str, str], hoje: date) -> dict:
+def _reverter_previsoes_por_titulos(db: Session, tenant_id: str, titulo_ids: list[str]) -> int:
+    ids_limpos = [str(tid).strip() for tid in titulo_ids if tid and str(tid).strip()]
+    if not ids_limpos:
+        return 0
+    recs = (
+        db.query(DespesaRecorrente)
+        .filter(
+            DespesaRecorrente.tenant_id == tenant_id,
+            DespesaRecorrente.ativo.is_(True),
+            DespesaRecorrente.titulo_efetivado_id.in_(ids_limpos),
+        )
+        .all()
+    )
+    for rec in recs:
+        rec.status = "PREVISAO"
+        rec.titulo_efetivado_id = None
+    return len(recs)
+
+
+def _norm_fav_prev(nome: str) -> str:
+    return " ".join(re.sub(r"[^A-Z0-9]+", " ", (nome or "").upper()).split()[:3])
+
+
+def _serializar_previsao_erp(
+    r: DespesaRecorrente,
+    cc_map: dict[str, str],
+    hoje: date,
+    titulo_vinc: Optional[Titulo] = None,
+) -> dict:
     dia = min(max(1, r.dia_vencimento), 28)
     dt_venc = r.data_vencimento or date(hoje.year, hoje.month, dia)
     status_norm = "EFETIVADA" if (r.status or "").strip().upper() == "EFETIVADA" else "PREVISAO"
+    if titulo_vinc is not None:
+        pago = bool(titulo_vinc.conciliado) or titulo_vinc.status in ("PAGO", "CONCILIADO")
+        tit_status = "CONCILIADO" if pago else "ABERTO"
+        tit_venc = titulo_vinc.dt_vencimento.isoformat() if titulo_vinc.dt_vencimento else ""
+        tit_existe = True
+    else:
+        tit_status = ""
+        tit_venc = ""
+        tit_existe = False
+
     return {
         "id": r.id,
         "loteRecorrencia": r.lote_recorrencia or "",
@@ -1988,7 +2038,10 @@ def _serializar_previsao_erp(r: DespesaRecorrente, cc_map: dict[str, str], hoje:
         "ccusto": r.ccusto_nome or cc_map.get(r.centro_custo_id or "") or "Geral",
         "status": status_norm,
         "obs": r.obs or r.indice_reajuste or "",
-        "titulo_efetivado_id": r.titulo_efetivado_id or "",
+        "titulo_efetivado_id": (titulo_vinc.id if titulo_vinc else (r.titulo_efetivado_id or "")),
+        "titulo_existe": tit_existe,
+        "titulo_vencimento": tit_venc,
+        "titulo_status": tit_status,
     }
 
 
@@ -2005,8 +2058,67 @@ def compat_listar_previsoes(
     )
     garantir_seed_plano_contas_padrao(db, ctx.tenant_id)
     cc_map = {c.id: c.nome for c in db.query(CentroCusto).filter(CentroCusto.tenant_id == ctx.tenant_id).all()}
+
+    tits_all = (
+        db.query(Titulo)
+        .filter(Titulo.tenant_id == ctx.tenant_id, Titulo.tipo_movimento == "PAGAR")
+        .all()
+    )
+    tits_by_id: dict[str, Titulo] = {t.id: t for t in tits_all}
+    consumidos: set[str] = set()
+    vinculos_por_prev: dict[str, Optional[Titulo]] = {}
+
+    # 1ª passada: vínculo direto por titulo_efetivado_id
+    for r in recs:
+        if (r.status or "").strip().upper() != "EFETIVADA":
+            continue
+        tid = (r.titulo_efetivado_id or "").strip()
+        if tid and tid in tits_by_id:
+            vinculos_por_prev[r.id] = tits_by_id[tid]
+            consumidos.add(tid)
+
+    # 2ª passada: fallback 1-para-1 para previsões efetivadas sem titulo_efetivado_id gravado
     hoje = date.today()
-    previsoes = [_serializar_previsao_erp(r, cc_map, hoje) for r in recs]
+    for r in recs:
+        if (r.status or "").strip().upper() != "EFETIVADA" or r.id in vinculos_por_prev:
+            continue
+        dia = min(max(1, r.dia_vencimento), 28)
+        dt_r = r.data_vencimento or date(hoje.year, hoje.month, dia)
+        r_cnpj = limpar_documento(r.favorecido_cnpj or "")
+        r_fav = _norm_fav_prev(r.favorecido_nome or r.nome or "")
+        r_val = float(to_dec(r.valor_estimado))
+        r_nome_up = (r.nome or "").strip().upper()
+
+        melhor_t: Optional[Titulo] = None
+        melhor_score = -1
+        for t in tits_all:
+            if t.id in consumidos:
+                continue
+            t_val = float(to_dec(t.valor_liquido or t.valor_bruto))
+            if abs(t_val - r_val) > 0.05:
+                continue
+            if not t.dt_vencimento or (t.dt_vencimento.year, t.dt_vencimento.month) != (dt_r.year, dt_r.month):
+                continue
+            t_cnpj = limpar_documento(t.favorecido_doc or "")
+            t_fav = _norm_fav_prev(t.favorecido_nome or "")
+            cnpj_ok = bool(r_cnpj and t_cnpj and r_cnpj == t_cnpj)
+            fav_ok = bool(r_fav and t_fav and (r_fav == t_fav or r_fav.split()[0] == t_fav.split()[0]))
+            if not (cnpj_ok or fav_ok):
+                continue
+            score = 1
+            if r_nome_up and r_nome_up in f"{t.descricao or ''} {t.observacao or ''}".upper():
+                score += 10
+            if t.dt_vencimento == dt_r:
+                score += 2
+            if score > melhor_score:
+                melhor_score = score
+                melhor_t = t
+
+        if melhor_t is not None:
+            consumidos.add(melhor_t.id)
+        vinculos_por_prev[r.id] = melhor_t
+
+    previsoes = [_serializar_previsao_erp(r, cc_map, hoje, vinculos_por_prev.get(r.id)) for r in recs]
     previsoes.sort(key=lambda p: p.get("vencimento") or "9999-99-99")
     return {"success": True, "total": len(previsoes), "previsoes": previsoes}
 
@@ -2143,6 +2255,44 @@ def compat_efetivar_previsao(
     )
     db.commit()
     return {"success": True, "id": rec.id, "status": rec.status, "valor": float(to_dec(rec.valor_estimado))}
+
+
+@router.post("/previsoes/{prev_id}/reabrir")
+def compat_reabrir_previsao(
+    prev_id: str,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    rec = (
+        db.query(DespesaRecorrente)
+        .filter(
+            DespesaRecorrente.id == prev_id,
+            DespesaRecorrente.tenant_id == ctx.tenant_id,
+            DespesaRecorrente.ativo.is_(True),
+        )
+        .first()
+    )
+    if not rec:
+        raise HTTPException(status_code=404, detail="Previsão não localizada neste workspace.")
+
+    antes = {"status": rec.status, "titulo_efetivado_id": rec.titulo_efetivado_id}
+    rec.status = "PREVISAO"
+    rec.titulo_efetivado_id = None
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "REABRIR_PREVISAO_ERP",
+        "despesas_recorrentes",
+        rec.id,
+        dados_antes=antes,
+        dados_depois={"status": "PREVISAO"},
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    return {"success": True, "id": rec.id, "status": rec.status}
 
 
 @router.delete("/previsoes/{prev_id}")

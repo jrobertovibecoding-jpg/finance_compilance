@@ -796,3 +796,99 @@ def test_detectar_e_limpar_titulos_duplicados(client):
 
     r_dup2 = client.get("/api/v2/erp/titulos/duplicados?dt_vencimento=2026-12-10", headers=hdr)
     assert r_dup2.json()["qtd_grupos"] == 0
+
+
+def test_previsao_efetivar_vinculo_reabrir_e_duplicados_filiais(client):
+    reg = _criar_tenant(client, "Empresa Prev V2", "10.436.619/0001-05", "prev_v2@empresa.com.br")
+    hdr = {"Authorization": f"Bearer {reg['access_token']}"}
+
+    # 1. Cria 2 previsões iguais na ITS BRASIL para filiais diferentes (Horto vs SDB)
+    lote_resp = client.post(
+        "/api/v2/erp/previsoes/lote",
+        headers=hdr,
+        json={
+            "itens": [
+                {
+                    "nome": "INTERNET HORTO",
+                    "favorecido": "ITS BRASIL",
+                    "cnpj": "08.772.214/0001-98",
+                    "valor": 169.90,
+                    "vencimento": "2026-12-10",
+                    "mesRef": "12/2026",
+                    "ccusto": "Administrativo / Diretoria",
+                },
+                {
+                    "nome": "INTERNET SDB",
+                    "favorecido": "ITS BRASIL",
+                    "cnpj": "08.772.214/0001-98",
+                    "valor": 169.90,
+                    "vencimento": "2026-12-10",
+                    "mesRef": "12/2026",
+                    "ccusto": "Administrativo / Diretoria",
+                },
+            ]
+        },
+    )
+    assert lote_resp.status_code == 200, lote_resp.text
+    id_horto, id_sdb = lote_resp.json()["ids"]
+
+    # 2. Efetiva ambas (gravar-documento + efetivar passando nota_id)
+    for pid, nome_p in ((id_horto, "INTERNET HORTO"), (id_sdb, "INTERNET SDB")):
+        g = client.post(
+            "/api/v2/erp/gravar-documento",
+            headers=hdr,
+            json={
+                "tipo_doc": "FATURA",
+                "numero_doc": "FAT-122026",
+                "favorecido": "ITS BRASIL",
+                "cnpj": "08772214000198",
+                "data_emissao": "2026-12-10",
+                "data_entrada": "2026-12-10",
+                "vencimento": "2026-12-10",
+                "valor_bruto": 169.90,
+                "historico": f"Vlr. ref. {nome_p}",
+                "descricao": f"{nome_p} - Mês 12/2026",
+                "ccusto": "Administrativo / Diretoria",
+                "forma_pgto": "PIX Chave CNPJ",
+            },
+        )
+        assert g.status_code == 200, g.text
+        ef = client.post(
+            f"/api/v2/erp/previsoes/{pid}/efetivar",
+            headers=hdr,
+            json={"valor_real": 169.90, "titulo_id": g.json()["nota_id"]},
+        )
+        assert ef.status_code == 200, ef.text
+
+    # 3. Horto e SDB com mesmo fornecedor/valor/mês NÃO devem ser marcadas como duplicadas
+    r_dup = client.get("/api/v2/erp/titulos/duplicados?dt_vencimento=2026-12-10", headers=hdr)
+    assert r_dup.status_code == 200
+    assert r_dup.json()["qtd_grupos"] == 0
+
+    # 4. Ambas aparecem com titulo_existe=True; excluindo o título de Horto, volta automaticamente a PREVISAO
+    prevs = {p["id"]: p for p in client.get("/api/v2/erp/previsoes", headers=hdr).json()["previsoes"]}
+    assert prevs[id_horto]["titulo_existe"] is True
+    assert prevs[id_sdb]["titulo_existe"] is True
+
+    tid_horto = prevs[id_horto]["titulo_efetivado_id"]
+    del_resp = client.delete(f"/api/v2/erp/titulos/NOTA_{tid_horto}", headers=hdr)
+    assert del_resp.status_code == 200, del_resp.text
+
+    prevs_after_del = {p["id"]: p for p in client.get("/api/v2/erp/previsoes", headers=hdr).json()["previsoes"]}
+    assert prevs_after_del[id_horto]["status"] == "PREVISAO"
+    assert prevs_after_del[id_horto]["titulo_existe"] is False
+
+    # 5. Reabrir manualmente uma previsão efetivada órfã (sem título correspondente)
+    ef_orfa = client.post(
+        f"/api/v2/erp/previsoes/{id_horto}/efetivar",
+        headers=hdr,
+        json={"valor_real": 169.90, "titulo_id": ""},
+    )
+    assert ef_orfa.status_code == 200
+    prevs_orfa = {p["id"]: p for p in client.get("/api/v2/erp/previsoes", headers=hdr).json()["previsoes"]}
+    assert prevs_orfa[id_horto]["status"] == "EFETIVADA"
+    assert prevs_orfa[id_horto]["titulo_existe"] is False
+
+    reab = client.post(f"/api/v2/erp/previsoes/{id_horto}/reabrir", headers=hdr)
+    assert reab.status_code == 200
+    assert reab.json()["status"] == "PREVISAO"
