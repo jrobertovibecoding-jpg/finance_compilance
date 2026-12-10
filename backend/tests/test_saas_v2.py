@@ -47,6 +47,16 @@ def test_alembic_criou_todas_tabelas_saas(isolated_env):
     }
     assert esperadas.issubset(tabelas)
 
+    # Garante que nenhuma revision do Alembic ultrapasse 32 chars (limite padrão de alembic_version.version_num no PostgreSQL)
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    cfg = Config(str(ROOT_DIR / "backend" / "alembic.ini"))
+    cfg.set_main_option("script_location", str(ROOT_DIR / "backend" / "alembic"))
+    scripts = ScriptDirectory.from_config(cfg)
+    for rev in scripts.walk_revisions():
+        assert len(rev.revision) <= 32, f"Revision ID '{rev.revision}' excede 32 caracteres ({len(rev.revision)})"
+
 
 def test_isolamento_multi_tenant_estrito(client):
     reg_a = _registrar_tenant(client, "Loja Moda Alpha", "11.222.333/0001-81", "alpha@loja.com.br")
