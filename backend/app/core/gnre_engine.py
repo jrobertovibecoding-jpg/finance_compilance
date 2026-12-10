@@ -1118,6 +1118,46 @@ def consultar_nfe_microvix_b2c(
     return resultado
 
 
+def _decodificar_resposta_microvix(resp: Any) -> str:
+    raw_bytes = getattr(resp, "content", None)
+    if isinstance(raw_bytes, (bytes, bytearray)) and raw_bytes:
+        return bytes(raw_bytes).decode("utf-8-sig", errors="replace").strip()
+    return (getattr(resp, "text", None) or "").lstrip("\ufeff\xef\xbb\xbf").strip()
+
+
+def _extrair_erro_microvix(raw_text: str) -> str:
+    txt = (raw_text or "").lstrip("\ufeff").strip()
+    if not txt:
+        return "resposta vazia"
+    try:
+        obj = json.loads(txt)
+        if isinstance(obj, dict):
+            msg = obj.get("ResponseError") or obj.get("Message") or obj.get("Mensagem") or obj.get("erro")
+            if msg:
+                return str(msg)[:300]
+    except Exception:
+        pass
+    if "<" in txt:
+        try:
+            root = ET.fromstring(txt)
+            for tag_alvo in ("message", "mensagem", "responseerror", "erro"):
+                for el in root.iter():
+                    tag_l = (el.tag.split("}", 1)[1] if "}" in el.tag else el.tag).lower()
+                    if tag_l == tag_alvo:
+                        texto_el = " ".join(t.strip() for t in el.itertext() if t and t.strip())
+                        if texto_el:
+                            return texto_el[:300]
+        except Exception:
+            pass
+        sem_prologo = re.sub(r"<\?xml[^>]*\?>", "", txt, flags=re.IGNORECASE).strip()
+        sem_tags = re.sub(r"<[^>]+>", " ", sem_prologo)
+        limpo = re.sub(r"\s+", " ", sem_tags).strip()
+        if limpo:
+            return limpo[:300]
+        return sem_prologo[:300]
+    return txt[:300]
+
+
 def montar_xml_linx_xml_documentos(
     user: str,
     password: str,
@@ -1125,12 +1165,17 @@ def montar_xml_linx_xml_documentos(
     cnpj_emp: str,
     data_inicial: str,
     data_fim: str,
-    timestamp: int = 0,
+    timestamp: Optional[int] = None,
     chave_nfe: str = "",
 ) -> str:
     """Monta o envelope XML <LinxMicrovix> para o comando LinxXMLDocumentos (NF-e / Remessas)."""
     cnpj_limpo = re.sub(r"\D", "", str(cnpj_emp or ""))
     chave_nfe_limpa = re.sub(r"\D", "", str(chave_nfe or ""))
+    extra_ts = (
+        f'\n            <Parameter id="timestamp">{int(timestamp)}</Parameter>'
+        if timestamp is not None
+        else ""
+    )
     extra_chave = (
         f'\n            <Parameter id="chave_nfe">{_escape_xml(chave_nfe_limpa)}</Parameter>'
         if len(chave_nfe_limpa) == 44
@@ -1145,9 +1190,8 @@ def montar_xml_linx_xml_documentos(
         <Parameters>
             <Parameter id="chave">{_escape_xml(chave)}</Parameter>
             <Parameter id="cnpjEmp">{_escape_xml(cnpj_limpo)}</Parameter>
-            <Parameter id="timestamp">{int(timestamp or 0)}</Parameter>
             <Parameter id="data_inicial">{_escape_xml(data_inicial)}</Parameter>
-            <Parameter id="data_fim">{_escape_xml(data_fim)}</Parameter>{extra_chave}
+            <Parameter id="data_fim">{_escape_xml(data_fim)}</Parameter>{extra_ts}{extra_chave}
         </Parameters>
     </Command>
 </LinxMicrovix>"""
@@ -1205,7 +1249,7 @@ def consultar_xml_documentos_microvix(
     cnpj_emp: str,
     data_inicial: str,
     data_fim: str,
-    timestamp: int = 0,
+    timestamp: Optional[int] = None,
     chave_nfe: str = "",
     timeout: int = 35,
 ) -> list[dict[str, Any]]:
@@ -1226,10 +1270,11 @@ def consultar_xml_documentos_microvix(
         headers={"Content-Type": "text/xml; charset=utf-8"},
         timeout=timeout,
     )
+    raw = _decodificar_resposta_microvix(resp)
     if not (200 <= resp.status_code < 300):
-        raise ValueError(f"LinxXMLDocumentos retornou HTTP {resp.status_code}: {resp.text[:200]}")
+        msg_limpa = _extrair_erro_microvix(raw)
+        raise ValueError(f"LinxXMLDocumentos HTTP {resp.status_code}: {msg_limpa}")
 
-    raw = (resp.text or "").lstrip("\ufeff").strip()
     if not raw:
         return []
 

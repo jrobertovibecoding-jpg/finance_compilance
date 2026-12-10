@@ -475,16 +475,7 @@ def buscar_remessa_faccao(
 
             for u_mv, p_mv in cred_pairs:
                 try:
-                    notas_xml = gnre_engine.consultar_xml_documentos_microvix(
-                        user=u_mv,
-                        password=p_mv,
-                        chave=cfg.microvix_chave,
-                        cnpj_emp=cfg.microvix_cnpj,
-                        data_inicial=dt_ini,
-                        data_fim=dt_fim,
-                        chave_nfe=chave_limpa,
-                    )
-                    if not notas_xml and len(chave_limpa) == 44:
+                    try:
                         notas_xml = gnre_engine.consultar_xml_documentos_microvix(
                             user=u_mv,
                             password=p_mv,
@@ -492,8 +483,23 @@ def buscar_remessa_faccao(
                             cnpj_emp=cfg.microvix_cnpj,
                             data_inicial=dt_ini,
                             data_fim=dt_fim,
+                            timestamp=None,
                             chave_nfe="",
                         )
+                    except Exception as exc_ts:
+                        if "timestamp" in str(exc_ts).lower():
+                            notas_xml = gnre_engine.consultar_xml_documentos_microvix(
+                                user=u_mv,
+                                password=p_mv,
+                                chave=cfg.microvix_chave,
+                                cnpj_emp=cfg.microvix_cnpj,
+                                data_inicial=dt_ini,
+                                data_fim=dt_fim,
+                                timestamp=0,
+                                chave_nfe="",
+                            )
+                        else:
+                            raise
                     alvo_xml = _selecionar_nota_microvix(notas_xml, chave_limpa, nf_norm)
                     if alvo_xml and alvo_xml.get("xml"):
                         nfe_parsed = parse_xml_nfe_remessa(str(alvo_xml["xml"]))
@@ -521,7 +527,7 @@ def buscar_remessa_faccao(
                         f"LinxXMLDocumentos ({u_mv}, {dt_ini} a {dt_fim}): {len(notas_xml)} XML(s) lido(s), nenhum bateu com NF {nf_norm or chave_limpa}"
                     )
                 except Exception as exc:
-                    tentativas.append(f"LinxXMLDocumentos ({u_mv}, {dt_ini} a {dt_fim}): {str(exc)[:140]}")
+                    tentativas.append(f"LinxXMLDocumentos ({u_mv}, {dt_ini} a {dt_fim}): {str(exc)[:260]}")
 
             # 3B. Fallback B2CConsultaNFe
             if not nfe_parsed:

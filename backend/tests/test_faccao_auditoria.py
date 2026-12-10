@@ -183,6 +183,21 @@ def test_auditoria_regras_item_historico_duplicidade():
 
 
 def test_microvix_linx_xml_documentos_envelope_e_parser(monkeypatch):
+    xml_req_min = gnre_engine.montar_xml_linx_xml_documentos(
+        user="linx_export",
+        password="linx_export",
+        chave="CHAVE-TESTE",
+        cnpj_emp="10.436.619/0001-05",
+        data_inicial="2026-12-07",
+        data_fim="2026-12-11",
+    )
+    assert "<Name>LinxXMLDocumentos</Name>" in xml_req_min
+    assert '<Parameter id="cnpjEmp">10436619000105</Parameter>' in xml_req_min
+    assert '<Parameter id="data_inicial">2026-12-07</Parameter>' in xml_req_min
+    assert '<Parameter id="data_fim">2026-12-11</Parameter>' in xml_req_min
+    assert 'id="timestamp"' not in xml_req_min
+    assert 'id="chave_nfe"' not in xml_req_min
+
     xml_req = gnre_engine.montar_xml_linx_xml_documentos(
         user="linx_export",
         password="linx_export",
@@ -190,19 +205,19 @@ def test_microvix_linx_xml_documentos_envelope_e_parser(monkeypatch):
         cnpj_emp="10.436.619/0001-05",
         data_inicial="2026-12-07",
         data_fim="2026-12-11",
+        timestamp=0,
         chave_nfe=CHAVE_55246,
     )
-    assert "<Name>LinxXMLDocumentos</Name>" in xml_req
-    assert '<Parameter id="cnpjEmp">10436619000105</Parameter>' in xml_req
+    assert '<Parameter id="timestamp">0</Parameter>' in xml_req
     assert f'<Parameter id="chave_nfe">{CHAVE_55246}</Parameter>' in xml_req
-    assert '<Parameter id="data_inicial">2026-12-07</Parameter>' in xml_req
 
     xml_escapado = html.escape(_xml_remessa_55246())
 
     class _FakeResp:
-        def __init__(self, status_code, text):
+        def __init__(self, status_code, text="", content=None):
             self.status_code = status_code
             self.text = text
+            self.content = content
 
     # 1. Sucesso extraindo xmlDistribuicao escapado em JSON
     payload_ok = json.dumps(
@@ -214,7 +229,7 @@ def test_microvix_linx_xml_documentos_envelope_e_parser(monkeypatch):
     monkeypatch.setattr(
         gnre_engine.requests,
         "post",
-        lambda *args, **kwargs: _FakeResp(200, payload_ok),
+        lambda *args, **kwargs: _FakeResp(200, payload_ok, payload_ok.encode("utf-8")),
     )
     docs = gnre_engine.consultar_xml_documentos_microvix(
         user="linx_export",
@@ -230,16 +245,19 @@ def test_microvix_linx_xml_documentos_envelope_e_parser(monkeypatch):
     assert docs[0]["documento"] == "55246"
     assert "<nNF>55246</nNF>" in docs[0]["xml"]
 
-    # 2. Erro lógico da Linx levanta ValueError com a mensagem real
+    # 2. Erro HTTP 400 com UTF-8 BOM + XML <ResponseResult><ResponseError><Message>...</Message>
+    xml_err_bom = (
+        b'\xef\xbb\xbf<?xml version="1.0" encoding="utf-8" standalone="yes"?>'
+        b"<Microvix><ResponseData /><ResponseResult><ResponseSuccess>False</ResponseSuccess>"
+        b"<ResponseError><Message>Chave sem permissao para LinxXMLDocumentos</Message></ResponseError>"
+        b"</ResponseResult></Microvix>"
+    )
     monkeypatch.setattr(
         gnre_engine.requests,
         "post",
-        lambda *args, **kwargs: _FakeResp(
-            200,
-            '{"ResponseSuccess": false, "ResponseError": "Metodo LinxXMLDocumentos sem permissao"}',
-        ),
+        lambda *args, **kwargs: _FakeResp(400, xml_err_bom.decode("latin-1"), xml_err_bom),
     )
-    with pytest.raises(ValueError, match="sem permissao"):
+    with pytest.raises(ValueError, match=r"LinxXMLDocumentos HTTP 400: Chave sem permissao para LinxXMLDocumentos"):
         gnre_engine.consultar_xml_documentos_microvix(
             user="linx_export",
             password="linx_export",
