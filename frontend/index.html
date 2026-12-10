@@ -4076,6 +4076,7 @@
             <option value="21409 - Férias">21409 - Férias</option>
             <option value="21410 - Rescisão">21410 - Rescisão</option>
             <option value="21414 - Exames Clínicos (Dem/Adm/Per)">21414 - Exames Clínicos (Dem/Adm/Per)</option>
+            <option value="21417 - Sindicatos">21417 - Sindicatos (Taxa Assistencial / CCT)</option>
             <option value="21405 - Alimentação">21405 - Alimentação</option>
           </select>
         </div>
@@ -4103,6 +4104,7 @@
             <option value="21407 - INSS">21407 - INSS</option>
             <option value="21409 - Férias">21409 - Férias</option>
             <option value="21410 - Rescisão">21410 - Rescisão</option>
+            <option value="21417 - Sindicatos">21417 - Sindicatos (Taxa Assistencial / CCT)</option>
             <option value="21421 - Adiantamento Salarial">21421 - Adiantamento Salarial</option>
             <option value="21418 - Extras">21418 - Extras</option>
           </select>
@@ -21106,7 +21108,7 @@
           somaTituloFiltrado += valItem;
           benefsDoLanc.push({ nome: nomeColab, cpf: cpfColab || '-', filial: filColab, valor: valItem });
           addFilialBucket(filColab, nat, valItem);
-          const ehBoletoOperadora = (nat === 'ALIMENTACAO' || nat === 'VT' || String(t.tipo_doc || '').toUpperCase() === 'GFD' || /TICKET|SALVADOR|TRANSCARD|METROPASSE|FGTS|GFD|CAIXA/i.test(favNome));
+          const ehBoletoOperadora = (nat === 'ALIMENTACAO' || nat === 'VT' || String(t.tipo_doc || '').toUpperCase() === 'GFD' || String(t.tipo_doc || '').toUpperCase() === 'DOMINGO_FERIADO' || /TICKET|SALVADOR|TRANSCARD|METROPASSE|FGTS|GFD|CAIXA|SINDICATO|SINDECOLF|BEM MAIS|TAX|EXAME|SST/i.test(`${favNome} ${catLabel}`));
           addBenef(nomeColab, cpfColab, filColab, nat, valItem, {
             vencimento: t.vencimento || '',
             dataBaixa: t.data_baixa || '',

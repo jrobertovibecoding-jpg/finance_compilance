@@ -38,7 +38,7 @@ from ...core.domingos_feriados_parser import (
     parse_pdf_registros_ponto,
     parse_texto_email_domingos_feriados,
 )
-from ...core.folha_dp_parser import parse_pacote_folha_dp
+from ...core.folha_dp_parser import parse_pacote_folha_dp, parse_relatorio_movimentos_dp_pdf
 from ...core.itau_sispag import filtrar_titulos_cnab_validos, gerar_cnab240_sispag_itau
 from ...core.security import gerar_hash_senha, verificar_senha
 from ...core.validators import limpar_documento, validar_documento
@@ -5336,6 +5336,26 @@ async def compat_parse_lista_beneficiarios(
     linhas_texto: list[str] = []
 
     if fname_low.endswith(".pdf") or raw[:4] == b"%PDF":
+        mov_dp = None
+        try:
+            mov_dp = parse_relatorio_movimentos_dp_pdf(raw, file.filename or "movimentos.pdf")
+        except Exception:
+            mov_dp = None
+        if mov_dp and mov_dp.get("colaboradores"):
+            benefs_mov = []
+            _, idx_cpf, idx_nome, idx_lista = _indexar_fornecedores(forn_all)
+            for cm in mov_dp["colaboradores"]:
+                nome_m = (cm.get("nome") or "").strip().upper()
+                f_m = _buscar_forn_colaborador(nome_m, "", idx_cpf, idx_nome, idx_lista) or forn_by_nome.get(_norm_n(nome_m))
+                benefs_mov.append({
+                    "nome": f_m.razao_social if f_m else nome_m,
+                    "cpf": (f_m.cnpj_cpf or "") if f_m else "",
+                    "filial": cm.get("filial") or mov_dp.get("ccusto") or "Boah - Matriz",
+                    "valor": float(cm.get("liquido") or 0),
+                    "dados_banco": (f_m.dados_banco or "") if f_m else "",
+                })
+            return {"success": True, "beneficiarios": benefs_mov, "total": len(benefs_mov)}
+
         reader = PdfReader(io.BytesIO(raw))
         for p in reader.pages:
             linhas_texto.extend((p.extract_text() or "").splitlines())
@@ -5783,6 +5803,24 @@ def compat_gravar_domingos_feriados(
         )
         db.add(titulo)
         db.flush()
+
+        db.add(
+            TituloItem(
+                tenant_id=ctx.tenant_id,
+                titulo_id=titulo.id,
+                numero_item=1,
+                codigo_produto=cpf_final[:60],
+                descricao=nome_col[:300],
+                ncm=filial_norm[:16],
+                unidade="FOLHA_COLAB",
+                quantidade=Decimal("1.0000"),
+                valor_unitario=val_dec,
+                valor_total=val_dec,
+                fornecedor_nome=banco_final[:200],
+                numero_nf=titulo.numero_documento,
+                dt_emissao=date.today(),
+            )
+        )
 
         db.add(
             TituloRateio(

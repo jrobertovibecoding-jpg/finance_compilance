@@ -16,6 +16,7 @@ from __future__ import annotations
 import io
 import os
 import re
+import unicodedata
 import zipfile
 from typing import Any
 
@@ -279,23 +280,34 @@ def parse_relatorio_liquidos_pdf(pdf_bytes: bytes, filename: str = "") -> dict[s
     return res_out
 
 
+def _sem_acento_up(s: str) -> str:
+    nfkd = unicodedata.normalize("NFKD", (s or "").strip())
+    return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).upper()
+
+
 BENEFICIARIOS_DP_CONHECIDOS = [
     ("TICKET SERVICOS", "TICKET SERVICOS SA", "47866934000174", "21405 - Alimentação"),
     ("CONSORCIO SALVADOR", "CONSORCIO SALVADOR TRANSCARD", "22267284000110", "21404 - Vale Transporte"),
     ("SALVADOR TRANSCARD", "CONSORCIO SALVADOR TRANSCARD", "22267284000110", "21404 - Vale Transporte"),
     ("METROPASSE", "CONSORCIO METROPASSE", "31872549000108", "21404 - Vale Transporte"),
     ("SST MAIS", "SST MAIS SAUDE E SEGURANCA", "48618124000161", "21414 - Exames Clínicos (Dem/Adm/Per)"),
+    ("LAURO DE FREITAS", "SINDICATO DOS EMPREGADOS NO COMERCIO DE LAURO DE FREITAS", "32700213000112", "21417 - Sindicatos"),
+    ("32.700.213/0001-12", "SINDICATO DOS EMPREGADOS NO COMERCIO DE LAURO DE FREITAS", "32700213000112", "21417 - Sindicatos"),
+    ("SINDECOLF", "SINDICATO DOS EMPREGADOS NO COMERCIO DE LAURO DE FREITAS", "32700213000112", "21417 - Sindicatos"),
+    ("15.239.478/0001-46", "SINDICATO DOS EMPREGADOS NO COMERCIO", "15239478000146", "21417 - Sindicatos"),
+    ("SINDICATO DOS EMPREGADOS NO COMERCIO", "SINDICATO DOS EMPREGADOS NO COMERCIO", "15239478000146", "21417 - Sindicatos"),
+    ("TAXA ASSISTENCIAL", "SINDICATO DOS EMPREGADOS NO COMERCIO", "15239478000146", "21417 - Sindicatos"),
     ("BEM MAIS", "BEM MAIS GESTORA DE BENEFICIOS", "", "21417 - Sindicatos"),
-    ("SINDECOLF", "BEM MAIS GESTORA / SINDECOLF", "", "21417 - Sindicatos"),
     ("CAIXA ECONOMICA", "CAIXA ECONOMICA FEDERAL (FGTS)", "00360305000104", "21406 - FGTS"),
 ]
 
 
 def parse_boleto_dp_pdf(pdf_bytes: bytes, filename: str = "") -> dict[str, Any] | None:
-    """Extrai dados de boleto de benefício/DP (Ticket, Salvadorcard, Metropasse, SST Mais, Bem Mais)."""
+    """Extrai dados de boleto de benefício/DP (Ticket, Salvadorcard, Metropasse, SST Mais, Sindicatos, Bem Mais)."""
     reader = PdfReader(io.BytesIO(pdf_bytes))
     texto = "\n".join((p.extract_text() or "") for p in reader.pages)
     texto_up = texto.upper()
+    texto_norm = _sem_acento_up(texto)
 
     if "REVERSÃO DE SALDO" in texto_up or "REVERSAO DE SALDO" in texto_up:
         return None
@@ -330,7 +342,7 @@ def parse_boleto_dp_pdf(pdf_bytes: bytes, filename: str = "") -> dict[str, Any] 
     cnpj_fav = ""
     categoria = "21418 - Extras"
     for chave, nome_std, cnpj_std, cat_std in BENEFICIARIOS_DP_CONHECIDOS:
-        if chave in texto_up:
+        if chave in texto_norm:
             favorecido = nome_std
             cnpj_fav = cnpj_std
             categoria = cat_std
@@ -339,6 +351,25 @@ def parse_boleto_dp_pdf(pdf_bytes: bytes, filename: str = "") -> dict[str, Any] 
         favorecido = re.sub(r"\.pdf$", "", filename, flags=re.IGNORECASE).replace("_", " ").strip()[:80]
     if categoria == "21418 - Extras" and ("13O" in texto_up or "13º" in texto_up or "13°" in filename.upper() or "13º" in filename.upper()):
         categoria = "21416 - 13º Salário"
+
+    # Número do documento e competência comuns em boletos sindicais (TAX202611 / CAS202611 / NOVEMBRO DE 2026)
+    m_doc_sind = re.search(r"\b((?:TAX|CAS)\d{4,8})\b", texto_norm)
+    numero_doc = m_doc_sind.group(1) if m_doc_sind else ""
+    competencia_bol = ""
+    meses_map = {
+        "JANEIRO": "01", "FEVEREIRO": "02", "MARCO": "03", "ABRIL": "04",
+        "MAIO": "05", "JUNHO": "06", "JULHO": "07", "AGOSTO": "08",
+        "SETEMBRO": "09", "OUTUBRO": "10", "NOVEMBRO": "11", "DEZEMBRO": "12",
+    }
+    m_comp_mm = re.search(r"(?<!/)\b(0[1-9]|1[0-2])/(20\d{2})\b", texto)
+    m_ext = re.search(
+        r"\b(" + "|".join(meses_map.keys()) + r")\s+DE\s+(20\d{2})\b",
+        texto_norm,
+    )
+    if m_ext:
+        competencia_bol = f"{meses_map[m_ext.group(1)]}/{m_ext.group(2)}"
+    elif m_comp_mm:
+        competencia_bol = f"{m_comp_mm.group(1)}/{m_comp_mm.group(2)}"
 
     # 3. Empresa pagadora (LALUA Filial vs SOLAR)
     cnpjs_texto = [re.sub(r"\D", "", c) for c in re.findall(r"\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}", texto)]
@@ -393,7 +424,7 @@ def parse_boleto_dp_pdf(pdf_bytes: bytes, filename: str = "") -> dict[str, Any] 
                     "fgts": 0.0,
                 })
 
-    return {
+    out_bol = {
         "arquivo": filename,
         "tipo_pdf": "BOLETO_DP",
         "filial": filial_label,
@@ -406,10 +437,122 @@ def parse_boleto_dp_pdf(pdf_bytes: bytes, filename: str = "") -> dict[str, Any] 
         "forma_pgto": "Boleto Itaú" if linha_dig.startswith("341") else "Boleto Outros Bancos",
         "linha_dig": linha_dig,
         "vencimento": vencimento_iso,
-        "competencia": "",
+        "competencia": competencia_bol,
         "colaboradores": colabs_extra,
         "total_liquido": valor,
         "total_fgts": 0.0,
+    }
+    if numero_doc:
+        out_bol["numero_doc"] = numero_doc
+    return out_bol
+
+
+def parse_relatorio_movimentos_dp_pdf(pdf_bytes: bytes, filename: str = "") -> dict[str, Any] | None:
+    """
+    Lê relatório 'MOVIMENTOS' do Domínio/DMF (ex.: Taxa Assistencial CCT por empregado)
+    contendo empresa pagadora/CNPJ, competência, rubrica e Total do Empregado.
+    """
+    reader = PdfReader(io.BytesIO(pdf_bytes))
+    texto = "\n".join((p.extract_text() or "") for p in reader.pages)
+    if not texto.strip():
+        return None
+    texto_norm = _sem_acento_up(texto)
+
+    # Não confundir com o próprio boleto
+    if re.search(r"\d{5}[\.\s]?\d{5}\s+\d{5}[\.\s]?\d{6}\s+\d{5}[\.\s]?\d{6}\s+\d\s+\d{14}", texto):
+        return None
+    if "MOVIMENTOS" not in texto_norm or not (
+        "TOTAL DO EMPREGADO" in texto_norm or "TAXA ASSISTENCIAL" in texto_norm or "VALOR CALCULADO" in texto_norm
+    ):
+        return None
+
+    cnpjs = [re.sub(r"\D", "", c) for c in re.findall(r"\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}", texto)]
+    filial_label, ccusto = "LALUA - Matriz", "Boah - Matriz"
+    cnpj_pagador = ""
+    eh_solar = False
+    for c in cnpjs:
+        if c in FILIAL_POR_CNPJ:
+            filial_label, ccusto = FILIAL_POR_CNPJ[c]
+            cnpj_pagador = c
+            eh_solar = c.startswith("26607445")
+            break
+    if not cnpj_pagador:
+        filial_label, ccusto = _inferir_filial_nome_arquivo(filename, "")
+        eh_solar = "SOLAR" in texto_norm or "SOLAR" in filename.upper()
+
+    m_comp = re.search(r"(?<!/)\b(0[1-9]|1[0-2])/(20\d{2})\b", texto)
+    competencia = f"{m_comp.group(1)}/{m_comp.group(2)}" if m_comp else ""
+
+    m_tot_emp = re.search(r"Total\s+da\s+empresa\s*:\s*(\d{1,3}(?:\.\d{3})*,\d{2})", texto, re.IGNORECASE)
+    total_empresa = _br_float(m_tot_emp.group(1)) if m_tot_emp else 0.0
+
+    re_emp_cab = re.compile(r"^\s*\d{1,5}\s*-\s*([A-ZÁÀÃÂÉÊÍÓÔÕÚÇ][A-ZÁÀÃÂÉÊÍÓÔÕÚÇ\s\.\']{4,80}?)\s*$")
+    colaboradores: list[dict[str, Any]] = []
+    nome_atual = ""
+    valor_pendente = 0.0
+
+    def _fechar_empregado():
+        nonlocal nome_atual, valor_pendente
+        if nome_atual and valor_pendente > 0:
+            colaboradores.append({
+                "nome": nome_atual,
+                "cpf": "",
+                "filial": ccusto,
+                "proventos": valor_pendente,
+                "descontos": 0.0,
+                "liquido": valor_pendente,
+                "fgts": 0.0,
+            })
+        nome_atual = ""
+        valor_pendente = 0.0
+
+    for ln_raw in texto.splitlines():
+        ln = re.sub(r"\s+", " ", ln_raw).strip()
+        if not ln:
+            continue
+        ln_norm = _sem_acento_up(ln)
+        if ln_norm.startswith("TOTAL DA EMPRESA"):
+            _fechar_empregado()
+            break
+
+        m_emp = re_emp_cab.match(ln)
+        if m_emp:
+            cand = re.sub(r"\s+", " ", m_emp.group(1)).strip().upper()
+            if not any(k in cand for k in ("LALUA", "SOLAR", "COMERCIO DE MODAS", "LTDA", "EIRELI", "SERVICOS DE APOIO")):
+                _fechar_empregado()
+                nome_atual = cand
+                continue
+
+        if not nome_atual:
+            continue
+
+        m_tot_ind = re.search(r"Total\s+do\s+Empregado\s*:\s*(\d{1,3}(?:\.\d{3})*,\d{2})", ln, re.IGNORECASE)
+        if m_tot_ind:
+            valor_pendente = _br_float(m_tot_ind.group(1))
+            _fechar_empregado()
+            continue
+
+        vals_ln = [_br_float(v) for v in re.findall(r"\b\d{1,3}(?:\.\d{3})*,\d{2}\b", ln)]
+        if vals_ln and valor_pendente <= 0:
+            valor_pendente = vals_ln[0]
+
+    _fechar_empregado()
+
+    if not colaboradores:
+        return None
+
+    total_final = total_empresa if total_empresa > 0 else round(sum(c["liquido"] for c in colaboradores), 2)
+    return {
+        "arquivo": filename,
+        "tipo_serv": "SINDICATO",
+        "cnpj": cnpj_pagador,
+        "filial": filial_label,
+        "ccusto": ccusto,
+        "eh_solar": eh_solar,
+        "competencia": competencia,
+        "pedido": "",
+        "total": total_final,
+        "colaboradores": colaboradores,
     }
 
 
@@ -737,7 +880,11 @@ def parse_pacote_folha_dp(raw_bytes: bytes, filename: str) -> list[dict[str, Any
         if soc:
             boletos_dp.append(soc)
             return
-        # Verifica se é relatório de apoio (Ticket / Salvadorcard / Metropasse) antes de tratar como boleto
+        # Verifica se é relatório de apoio (Ticket / Salvadorcard / Metropasse / Movimentos Sindicais) antes de tratar como boleto
+        mov = parse_relatorio_movimentos_dp_pdf(b, fname)
+        if mov:
+            relatorios_apoio.append(mov)
+            return
         rel = parse_relatorio_beneficios_pdf(b, fname)
         if rel:
             relatorios_apoio.append(rel)
@@ -775,12 +922,23 @@ def parse_pacote_folha_dp(raw_bytes: bytes, filename: str) -> list[dict[str, Any
             if bol["eh_solar"] != rel["eh_solar"]:
                 continue
             fav_up = (bol.get("favorecido") or "").upper()
+            cat_up = (bol.get("categoria") or "").upper()
             mesmo_serv = (
                 (rel["tipo_serv"] == "TICKET" and "TICKET" in fav_up)
                 or (rel["tipo_serv"] == "METROPASSE" and "METROPASSE" in fav_up)
                 or (rel["tipo_serv"] == "SALVADORCARD" and ("SALVADOR" in fav_up or "TRANSCARD" in fav_up))
+                or (rel["tipo_serv"] == "SINDICATO" and ("21417" in cat_up or "SINDICATO" in fav_up or "SINDECOLF" in fav_up or "BEM MAIS" in fav_up))
             )
             if not mesmo_serv:
+                continue
+            if rel["tipo_serv"] == "SINDICATO":
+                mesmo_cnpj = bool(rel.get("cnpj") and bol.get("cnpj") and rel["cnpj"] == bol["cnpj"])
+                bate_valor = abs(bol["total_liquido"] - rel["total"]) < 0.10
+                if mesmo_cnpj and bate_valor:
+                    melhor_bol = bol
+                    break
+                if bate_valor and (melhor_bol is None or not bol.get("colaboradores")):
+                    melhor_bol = bol
                 continue
             if rel["pedido"] and rel["pedido"] in bol["arquivo"]:
                 melhor_bol = bol
@@ -791,14 +949,19 @@ def parse_pacote_folha_dp(raw_bytes: bytes, filename: str) -> list[dict[str, Any
             if melhor_bol is None:
                 melhor_bol = bol
         if melhor_bol is not None:
-            fb_fil = "Solar - Geral" if melhor_bol["eh_solar"] else "A Classificar"
+            fb_fil = "Solar - Geral" if melhor_bol["eh_solar"] else (rel.get("ccusto") or "A Classificar")
             for c in rel["colaboradores"]:
                 if melhor_bol["eh_solar"]:
                     c["filial"] = "Solar - Geral"
                 elif not c.get("filial"):
                     c["filial"] = resolver_filial_colaborador(c["nome"], fallback=fb_fil)
             melhor_bol["colaboradores"] = rel["colaboradores"]
-            if not melhor_bol["eh_solar"] and melhor_bol.get("ccusto") == "Boah - Matriz":
+            if rel.get("competencia") and not melhor_bol.get("competencia"):
+                melhor_bol["competencia"] = rel["competencia"]
+            if rel.get("ccusto") and (melhor_bol.get("ccusto") == "Boah - Matriz" or rel.get("cnpj") == melhor_bol.get("cnpj")):
+                melhor_bol["filial"] = rel.get("filial") or melhor_bol["filial"]
+                melhor_bol["ccusto"] = rel["ccusto"]
+            elif not melhor_bol["eh_solar"] and melhor_bol.get("ccusto") == "Boah - Matriz":
                 fils_dist = {c.get("filial") for c in rel["colaboradores"] if c.get("filial") and c.get("filial") != "A Classificar"}
                 if len(fils_dist) == 1:
                     unica_fil = next(iter(fils_dist))
