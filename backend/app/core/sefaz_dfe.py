@@ -397,6 +397,83 @@ def consultar_distdfe_nfe(
     )
 
 
+def _build_distdfe_chave_soap(
+    c_uf: str,
+    cnpj: str,
+    chave_acesso: str,
+    tp_amb: str,
+) -> tuple[str, str]:
+    cnpj_num = re.sub(r"\D", "", str(cnpj or "")).zfill(14)[:14]
+    chave_num = re.sub(r"\D", "", str(chave_acesso or ""))
+    if len(chave_num) != 44:
+        raise ValueError("Chave de acesso da NF-e deve conter exatamente 44 dígitos.")
+
+    soap_action = "http://www.portalfiscal.inf.br/nfe/wsdl/NFeDistribuicaoDFe/nfeDistDFeInteresse"
+    envelope = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
+        'xmlns:xsd="http://www.w3.org/2001/XMLSchema" '
+        'xmlns:soap12="http://www.w3.org/2003/05/soap-envelope">'
+        "<soap12:Body>"
+        '<nfeDistDFeInteresse xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeDistribuicaoDFe">'
+        "<nfeDadosMsg>"
+        '<distDFeInt xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.01">'
+        f"<tpAmb>{tp_amb}</tpAmb>"
+        f"<cUFAutor>{c_uf}</cUFAutor>"
+        f"<CNPJ>{cnpj_num}</CNPJ>"
+        f"<consChNFe><chNFe>{chave_num}</chNFe></consChNFe>"
+        "</distDFeInt>"
+        "</nfeDadosMsg>"
+        "</nfeDistDFeInteresse>"
+        "</soap12:Body>"
+        "</soap12:Envelope>"
+    )
+    return envelope, soap_action
+
+
+def consultar_nfe_por_chave(
+    pfx_bytes: bytes,
+    senha: str,
+    cnpj: str,
+    chave_acesso: str,
+    uf_autor: str = "BA",
+    ambiente: str = "PRODUCAO",
+) -> dict[str, Any]:
+    """Consulta NF-e completa no WebService DistDFe Nacional por Chave de Acesso (consChNFe)."""
+    chave_num = re.sub(r"\D", "", str(chave_acesso or ""))
+    if len(chave_num) != 44:
+        raise ValueError("Chave de acesso da NF-e deve conter exatamente 44 dígitos.")
+
+    uf_norm = (uf_autor or "BA").strip().upper()
+    c_uf = UF_TO_CUF.get(uf_norm, "29")
+    amb_norm = (ambiente or "PRODUCAO").strip().upper()
+    tp_amb = "2" if amb_norm == "HOMOLOGACAO" else "1"
+    url = NFE_DISTDFE_URLS["HOMOLOGACAO"] if tp_amb == "2" else NFE_DISTDFE_URLS["PRODUCAO"]
+    verify_ssl = os.getenv("SEFAZ_VERIFY_SSL", "true").strip().lower() not in ("0", "false", "no")
+
+    envelope, soap_action = _build_distdfe_chave_soap(
+        c_uf=c_uf,
+        cnpj=cnpj,
+        chave_acesso=chave_num,
+        tp_amb=tp_amb,
+    )
+    headers = {
+        "Content-Type": f'application/soap+xml; charset=utf-8; action="{soap_action}"',
+    }
+
+    with _pem_temp_files(pfx_bytes, senha) as (cert_path, key_path):
+        resp = requests.post(
+            url,
+            data=envelope.encode("utf-8"),
+            headers=headers,
+            cert=(cert_path, key_path),
+            timeout=30,
+            verify=verify_ssl,
+        )
+    resp.raise_for_status()
+    return parse_ret_distdfe(resp.text, tipo_doc="NFE")
+
+
 def consultar_distdfe_cte(
     pfx_bytes: bytes,
     senha: str,

@@ -1,0 +1,385 @@
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+import uuid
+
+from app.core import faccao_auditoria, sefaz_dfe
+from app.db.models import (
+    CertificadoDigital,
+    GnreMicrovixConfig,
+    SefazDocumentoDFe,
+    Titulo,
+    TituloItem,
+)
+from app.db.session import get_sessionmaker, set_rls_context
+
+
+CHAVE_55246 = "29261210436619000105550020000552461000552461"
+
+
+def _xml_remessa_55246(
+    *,
+    inf_cpl: str = "GARANTIA DO PRODUTO E MEDIANTE A APRESENTACAO DA NOTA FISCAL.",
+    dest_cnpj: str = "10436619000105",
+    emit_cnpj: str = "10436619000105",
+) -> str:
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
+  <NFe>
+    <infNFe Id="NFe{CHAVE_55246}" versao="4.00">
+      <ide>
+        <nNF>55246</nNF>
+        <serie>2</serie>
+        <natOp>REMESSA PARA INDUSTRIALIZACAO</natOp>
+        <dhEmi>2026-12-04T16:25:13-03:00</dhEmi>
+      </ide>
+      <emit>
+        <CNPJ>{emit_cnpj}</CNPJ>
+        <xNome>LALUA COMERCIO DE MODAS EIRELI</xNome>
+      </emit>
+      <dest>
+        <CNPJ>{dest_cnpj}</CNPJ>
+        <xNome>LALUA COMERCIO DE MODAS EIRELI</xNome>
+      </dest>
+      <det nItem="1"><prod><cProd>19585</cProd><xProd>TECIDO WASHED LINEN BEE</xProd><NCM>55161200</NCM><CFOP>5901</CFOP><uCom>MT</uCom><qCom>45.2500</qCom><vUnCom>26.3200</vUnCom><vProd>1190.98</vProd></prod></det>
+      <det nItem="2"><prod><cProd>11996</cProd><xProd>TECIDO FORRO VISCOSE POPELINE OFF WHITE</xProd><NCM>54079300</NCM><CFOP>5901</CFOP><uCom>MT</uCom><qCom>40.0000</qCom><vUnCom>8.4900</vUnCom><vProd>339.60</vProd></prod></det>
+      <det nItem="3"><prod><cProd>4026</cProd><xProd>ENTRETELA DE MALHA OFF WHITE</xProd><NCM>59031000</NCM><CFOP>5901</CFOP><uCom>MT</uCom><qCom>10.0000</qCom><vUnCom>5.3400</vUnCom><vProd>53.40</vProd></prod></det>
+      <det nItem="4"><prod><cProd>1938</cProd><xProd>ZIPER INVISIVEL AMARELO 40</xProd><NCM>96071900</NCM><CFOP>5901</CFOP><uCom>UN</uCom><qCom>25.0000</qCom><vUnCom>2.6500</vUnCom><vProd>66.25</vProd></prod></det>
+      <det nItem="5"><prod><cProd>15221</cProd><xProd>PONTEIRA DE METAL DISCO OURO VELHO</xProd><NCM>71181000</NCM><CFOP>5901</CFOP><uCom>UN</uCom><qCom>50.0000</qCom><vUnCom>0.9400</vUnCom><vProd>47.00</vProd></prod></det>
+      <det nItem="6"><prod><cProd>7391</cProd><xProd>ELASTICO BRANCO 9MM</xProd><NCM>58062000</NCM><CFOP>5901</CFOP><uCom>MT</uCom><qCom>10.0000</qCom><vUnCom>0.2360</vUnCom><vProd>2.36</vProd></prod></det>
+      <det nItem="7"><prod><cProd>9621</cProd><xProd>LASTEX BRANCO</xProd><NCM>58062000</NCM><CFOP>5901</CFOP><uCom>MT</uCom><qCom>500.0000</qCom><vUnCom>0.0358</vUnCom><vProd>17.90</vProd></prod></det>
+      <det nItem="8"><prod><cProd>13068</cProd><xProd>FITA PERSONALIZADA BOAH</xProd><NCM>58071000</NCM><CFOP>5901</CFOP><uCom>MT</uCom><qCom>5.0000</qCom><vUnCom>1.7990</vUnCom><vProd>9.00</vProd></prod></det>
+      <total>
+        <ICMSTot>
+          <vProd>1726.49</vProd>
+          <vNF>1726.49</vNF>
+        </ICMSTot>
+      </total>
+      <infAdic>
+        <infCpl>{inf_cpl}</infCpl>
+      </infAdic>
+    </infNFe>
+  </NFe>
+</nfeProc>"""
+
+
+def test_parse_xml_nfe_remessa_55246():
+    parsed = faccao_auditoria.parse_xml_nfe_remessa(_xml_remessa_55246())
+    assert parsed["numero_nf"] == "55246"
+    assert parsed["serie"] == "2"
+    assert parsed["chave_acesso"] == CHAVE_55246
+    assert parsed["data_emissao"] == "2026-12-04"
+    assert parsed["cfop_principal"] == "5901"
+    assert parsed["valor_nf"] == 1726.49
+    assert len(parsed["itens"]) == 8
+    assert parsed["itens"][0]["codigo_produto"] == "19585"
+    assert parsed["itens"][6]["codigo_produto"] == "9621"
+    assert parsed["itens"][6]["quantidade"] == 500.0
+
+
+def test_auditoria_cenario_real_aline_55246():
+    parsed = faccao_auditoria.parse_xml_nfe_remessa(_xml_remessa_55246())
+    aud = faccao_auditoria.auditar_remessa_faccao(
+        itens=parsed["itens"],
+        qtd_pecas=25,
+        vlr_mao_obra_peca=32.00,
+        custo_esperado_peca=97.07,
+        meta_nfe=parsed,
+        modelo="VESTIDO CROPPED JOYA",
+        faccionista_nome="ALINE DOS SANTOS SILVA",
+    )
+
+    assert aud["status_auditoria"] == "DIVERGENTE"
+    res = aud["resumo"]
+    assert res["total_mp"] == 1726.49
+    assert res["total_mao_obra"] == 800.00
+    assert res["mp_por_peca"] == 69.06
+    assert res["custo_real_peca"] == 101.06
+    assert res["delta_peca"] == 3.99
+    assert res["delta_lote"] == 99.75
+
+    codigos_gerais = {a["codigo"] for a in aud["alertas_gerais"]}
+    assert "DIVERGENCIA_CUSTO_ESPERADO" in codigos_gerais
+    assert "SEM_RASTREABILIDADE_INFCPL" in codigos_gerais
+    assert "ETIQUETAS_AUSENTES_NFE" in codigos_gerais
+    assert "POSSIVEL_ROLO_INTEIRO" in codigos_gerais
+
+    lastex = next(it for it in aud["itens_auditados"] if it["codigo_produto"] == "9621")
+    assert lastex["severidade"] == "ATENCAO"
+    assert lastex["consumo_por_peca"] == 20.0
+
+    assert any("piloto" in h.lower() for h in aud["hipoteses_divergencia"])
+
+
+def test_auditoria_regras_item_historico_duplicidade():
+    historico = {
+        "19585": {"preco_medio": 20.0, "ultimo_preco": 20.0, "ocorrencias": 3, "ultima_nf": "50100"},
+        "11996": {"preco_medio": 7.40, "ultimo_preco": 7.40, "ocorrencias": 2, "ultima_nf": "50100"},
+    }
+    itens = [
+        {
+            "numero_item": 1,
+            "codigo_produto": "19585",
+            "descricao": "TECIDO LINHO",
+            "unidade": "MT",
+            "quantidade": 20.0,
+            "valor_unitario": 26.0,  # +30% -> CRITICO
+            "valor_total": 520.0,
+        },
+        {
+            "numero_item": 2,
+            "codigo_produto": "11996",
+            "descricao": "FORRO VISCOSE",
+            "unidade": "MT",
+            "quantidade": 20.0,
+            "valor_unitario": 8.50,  # +14.9% -> ATENCAO
+            "valor_total": 170.0,
+        },
+        {
+            "numero_item": 3,
+            "codigo_produto": "1938",
+            "descricao": "ZIPER INVISIVEL",
+            "unidade": "UN",
+            "quantidade": 13.0,  # grade 10 -> não múltiplo
+            "valor_unitario": 2.0,
+            "valor_total": 20.0,  # aritmética 26 != 20 -> CRITICO
+        },
+        {
+            "numero_item": 4,
+            "codigo_produto": "9999",
+            "descricao": "BOTAO SEM PRECO",
+            "unidade": "UN",
+            "quantidade": 10.0,
+            "valor_unitario": 0.0,  # zerado -> CRITICO
+            "valor_total": 0.0,
+        },
+    ]
+    aud = faccao_auditoria.auditar_remessa_faccao(
+        itens=itens,
+        qtd_pecas=10,
+        vlr_mao_obra_peca=30.0,
+        meta_nfe={"cfop_principal": "5901", "valor_nf": 710.0},
+        historico_precos=historico,
+        remessa_duplicada={
+            "numero_doc": "ROM-123",
+            "favorecido": "OUTRA FACCIONISTA",
+            "modelo": "SAIA MIDI",
+            "dt_vencimento": "2026-12-10",
+        },
+    )
+    assert aud["status_auditoria"] == "DIVERGENTE"
+    codigos = {a["codigo"] for a in aud["alertas_gerais"]}
+    assert "REMESSA_5901_DUPLICADA" in codigos
+    assert "PRECO_FORA_CURVA_CRITICO" in codigos
+    assert "PRECO_FORA_CURVA_ATENCAO" in codigos
+    assert "DIVERGENCIA_ARITMETICA" in codigos
+    assert "PRECO_ZERADO" in codigos
+    assert "AVIAMENTO_NAO_MULTIPLO" in codigos
+
+
+def test_sefaz_consChNFe_soap_builder():
+    env, action = sefaz_dfe._build_distdfe_chave_soap("29", "10.436.619/0001-05", CHAVE_55246, "1")
+    assert "NFeDistribuicaoDFe" in action
+    assert "<cUFAutor>29</cUFAutor>" in env
+    assert "<CNPJ>10436619000105</CNPJ>" in env
+    assert f"<consChNFe><chNFe>{CHAVE_55246}</chNFe></consChNFe>" in env
+
+
+def test_endpoints_faccao_importar_auditar_e_buscar(client, monkeypatch):
+    reg = client.post(
+        "/api/v2/auth/register-tenant",
+        json={
+            "nome_empresa": "LALUA FACCAO Test",
+            "cnpj": "10436619000105",
+            "is_bpo_partner": False,
+            "admin_nome": "Roberto Admin",
+            "admin_email": "roberto.faccao@boah.com.br",
+            "admin_senha": "SenhaEnterprise@2026",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    reg_json = reg.json()
+    tenant_id = reg_json["tenant"]["id"]
+    empresa_id = reg_json["empresa_padrao_id"]
+    headers = {"Authorization": f"Bearer {reg_json['access_token']}"}
+
+    SessionLocal = get_sessionmaker()
+    db = SessionLocal()
+    try:
+        set_rls_context(db, tenant_id)
+
+        t_hist = Titulo(
+            id=str(uuid.uuid4()),
+            tenant_id=tenant_id,
+            empresa_id=empresa_id,
+            tipo_movimento="PAGAR",
+            tipo_documento="NFE",
+            numero_documento="50010",
+            favorecido_nome="FORNECEDOR LINHO",
+            dt_emissao=date(2026, 11, 10),
+            dt_vencimento=date(2026, 12, 10),
+            valor_bruto=Decimal("1000.00"),
+            valor_liquido=Decimal("1000.00"),
+            status="PENDENTE",
+        )
+        db.add(t_hist)
+        db.flush()
+        db.add(
+            TituloItem(
+                id=str(uuid.uuid4()),
+                tenant_id=tenant_id,
+                titulo_id=t_hist.id,
+                numero_item=1,
+                codigo_produto="19585",
+                descricao="TECIDO WASHED LINEN",
+                unidade="MT",
+                quantidade=Decimal("50.0000"),
+                valor_unitario=Decimal("20.0000"),
+                valor_total=Decimal("1000.00"),
+                numero_nf="50010",
+                dt_emissao=date(2026, 11, 10),
+            )
+        )
+        db.add(
+            Titulo(
+                id=str(uuid.uuid4()),
+                tenant_id=tenant_id,
+                empresa_id=empresa_id,
+                tipo_movimento="PAGAR",
+                tipo_documento="FACCAO_ROMANEIO",
+                numero_documento="ROM-999",
+                favorecido_nome="MARIA COSTURA",
+                dt_emissao=date(2026, 12, 1),
+                dt_vencimento=date(2026, 12, 12),
+                valor_bruto=Decimal("500.00"),
+                valor_liquido=Decimal("500.00"),
+                status="PENDENTE",
+                observacao="[FACCAO|modelo=SAIA TESTE|qtd=10|vlr_peca=50.00|remessa=000055246|mp=1000.00]",
+            )
+        )
+        db.add(
+            GnreMicrovixConfig(
+                id=str(uuid.uuid4()),
+                tenant_id=tenant_id,
+                microvix_user="linx_b2c",
+                microvix_password_enc=sefaz_dfe.criptografar_texto("segredo"),
+                microvix_chave="CHAVE-TESTE",
+                microvix_cnpj="10436619000105",
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    # 1. Importar XML via endpoint
+    xml_bytes = _xml_remessa_55246().encode("utf-8")
+    r_imp = client.post(
+        "/api/v2/faccao/importar-arquivo",
+        headers=headers,
+        files={"file": ("nf55246.xml", xml_bytes, "application/xml")},
+    )
+    assert r_imp.status_code == 200, r_imp.text
+    d_imp = r_imp.json()
+    assert d_imp["ok"] is True
+    assert d_imp["origem"] == "XML_LOCAL"
+    assert d_imp["nfe"]["numero_nf"] == "55246"
+    assert len(d_imp["nfe"]["itens"]) == 8
+    assert "19585" in d_imp["historico_precos"]
+
+    # 2. Auditar via endpoint (histórico + duplicidade)
+    r_aud = client.post(
+        "/api/v2/faccao/auditar",
+        headers=headers,
+        json={
+            "modelo": "VESTIDO CROPPED JOYA",
+            "faccionista_nome": "ALINE DOS SANTOS SILVA",
+            "qtd_pecas": 25,
+            "vlr_mao_obra_peca": 32.00,
+            "custo_esperado_peca": 97.07,
+            **d_imp["nfe"],
+        },
+    )
+    assert r_aud.status_code == 200, r_aud.text
+    aud = r_aud.json()["auditoria"]
+    assert aud["status_auditoria"] == "DIVERGENTE"
+    assert aud["resumo"]["delta_peca"] == 3.99
+    assert any(a["codigo"] == "REMESSA_5901_DUPLICADA" for a in aud["alertas_gerais"])
+    tec = next(i for i in aud["itens_auditados"] if i["codigo_produto"] == "19585")
+    assert tec["severidade"] == "CRITICO"
+    assert tec["historico"]["desvio_pct"] == 31.6
+
+    # 3. Buscar via Linx Microvix B2C mockado
+    monkeypatch.setattr(
+        "app.core.gnre_engine.consultar_nfe_microvix_b2c",
+        lambda **kwargs: [
+            {
+                "documento": "55246",
+                "chave_nfe": CHAVE_55246,
+                "valor_nota": 1726.49,
+                "xml": _xml_remessa_55246(),
+            }
+        ],
+    )
+    r_busc = client.post(
+        "/api/v2/faccao/buscar-remessa",
+        headers=headers,
+        json={"numero_nf": "55246", "data_emissao": "2026-12-04"},
+    )
+    assert r_busc.status_code == 200, r_busc.text
+    d_busc = r_busc.json()
+    assert d_busc["origem"] == "MICROVIX_B2C"
+    assert d_busc["nfe"]["numero_nf"] == "55246"
+
+    # 4. Cadastrar Certificado A1 ativo e buscar via SEFAZ A1 consChNFe (mockado)
+    db2 = SessionLocal()
+    try:
+        set_rls_context(db2, tenant_id)
+        db2.add(
+            CertificadoDigital(
+                id=str(uuid.uuid4()),
+                tenant_id=tenant_id,
+                cnpj="10436619000105",
+                razao_social="LALUA",
+                pfx_criptografado=sefaz_dfe.criptografar_bytes(b"fake"),
+                senha_criptografada=sefaz_dfe.criptografar_texto("1234"),
+                valido_de=datetime.now(timezone.utc) - timedelta(days=10),
+                valido_ate=datetime.now(timezone.utc) + timedelta(days=300),
+                ativo=True,
+            )
+        )
+        db2.commit()
+    finally:
+        db2.close()
+
+    monkeypatch.setattr(
+        "app.api.v2.faccao.consultar_nfe_por_chave",
+        lambda **kwargs: {
+            "cStat": "138",
+            "xMotivo": "Documento localizado",
+            "docs": [
+                {
+                    "schema_dfe": "procNFe_v4.00.xsd",
+                    "nsu": "000000000000101",
+                    "chave_acesso": CHAVE_55246,
+                    "xml_completo": _xml_remessa_55246(),
+                }
+            ],
+        },
+    )
+    r_sefaz = client.post(
+        "/api/v2/faccao/buscar-remessa",
+        headers=headers,
+        json={"chave_acesso": CHAVE_55246},
+    )
+    assert r_sefaz.status_code == 200, r_sefaz.text
+    assert r_sefaz.json()["origem"] == "SEFAZ_A1"
+
+    # 5. Subsequente deve responder diretamente do Cache SEFAZ local
+    r_cache = client.post(
+        "/api/v2/faccao/buscar-remessa",
+        headers=headers,
+        json={"chave_acesso": CHAVE_55246},
+    )
+    assert r_cache.status_code == 200, r_cache.text
+    assert r_cache.json()["origem"] == "SEFAZ_CACHE"

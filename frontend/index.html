@@ -2537,61 +2537,135 @@
       </div>
     </div>
 
-    <!-- MODAL POP-UP: DADOS DE PRODUÇÃO / FACÇÃO (GERENCIAL — SEM DUPLICAR CONTAS A PAGAR) -->
-    <div id="modal-dados-faccao" style="display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.65); z-index: 100075; align-items: center; justify-content: center; padding: 16px;">
-      <div style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; width: 100%; max-width: 620px; box-shadow: 0 20px 45px rgba(15,23,42,0.35); overflow: hidden;">
-        <div style="background: #f5f3ff; border-bottom: 1px solid #ddd6fe; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center;">
+    <!-- MODAL POP-UP: DADOS DE PRODUÇÃO / FACÇÃO & AUDITOR RAIO-X NF-e 5901 -->
+    <div id="modal-dados-faccao" style="display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.68); z-index: 100075; align-items: center; justify-content: center; padding: 14px;">
+      <div style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; width: 100%; max-width: 980px; max-height: 92vh; display: flex; flex-direction: column; box-shadow: 0 24px 55px rgba(15,23,42,0.38); overflow: hidden;">
+        <div style="background: linear-gradient(135deg, #f5f3ff 0%, #eff6ff 100%); border-bottom: 1px solid #ddd6fe; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-shrink: 0;">
           <div>
-            <div style="font-size: 13.5px; font-weight: 800; color: #4c1d95;">Dados de Produção &amp; Facção (Custo Real por Peça)</div>
-            <div style="font-size: 11px; color: #5b21b6;">A matéria-prima da Remessa (5901) é apenas gerencial e <strong>não</strong> soma no Contas a Pagar.</div>
+            <div style="font-size: 14px; font-weight: 800; color: #4c1d95; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <span>Auditor Raio-X: Produção, Facção &amp; NF-e de Industrialização (5901)</span>
+              <span id="fac-status-badge" style="display: inline-block; font-size: 10px; font-weight: 800; padding: 2px 8px; border-radius: 999px; background: #e2e8f0; color: #334155;">AGUARDANDO DADOS</span>
+            </div>
+            <div style="font-size: 11px; color: #5b21b6; margin-top: 2px;">A matéria-prima da Remessa (5901) é gerencial para auditoria de CMV e <strong>não</strong> soma no Contas a Pagar.</div>
           </div>
           <button type="button" onclick="fecharModalFaccao()" style="background: none; border: none; font-size: 18px; color: #64748b; cursor: pointer; padding: 2px 6px;">✕</button>
         </div>
 
-        <div style="padding: 14px 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; font-size: 11.5px;">
-          <div style="grid-column: span 2;">
-            <label style="display: block; font-weight: 700; color: #0f172a; margin-bottom: 3px;">Modelo / Peça Produzida *</label>
-            <input type="text" id="fac-modelo" placeholder="Ex: Vestido Cropped Tereza, Blusa Loreta..." style="width: 100%; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 12px; font-weight: 600;">
+        <div style="padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; font-size: 11.5px;">
+          <!-- BLOCO 1: ROMANEIO & LOTE -->
+          <div style="background: #faf5ff; border: 1px solid #e9d5ff; border-radius: 8px; padding: 10px 12px;">
+            <div style="font-size: 10.5px; font-weight: 800; color: #6b21a8; text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 8px;">1. Dados do Romaneio &amp; Lote</div>
+            <div style="display: grid; grid-template-columns: 2fr 0.8fr 1fr 1.1fr; gap: 10px;">
+              <div>
+                <label style="display: block; font-weight: 700; color: #0f172a; margin-bottom: 3px;">Modelo / Peça Produzida *</label>
+                <input type="text" id="fac-modelo" placeholder="Ex: Vestido Cropped Joya, Blusa Loreta..." oninput="recalcularPreviewFaccao(); agendarAuditoriaFaccaoBackend();" style="width: 100%; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 12px; font-weight: 600;">
+              </div>
+              <div>
+                <label style="display: block; font-weight: 700; color: #0f172a; margin-bottom: 3px;">Qtd Peças *</label>
+                <input type="number" id="fac-qtd" min="0" step="1" placeholder="Ex: 25" oninput="recalcularPreviewFaccao(); renderizarTabelaItensFaccao(); agendarAuditoriaFaccaoBackend();" style="width: 100%; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-weight: 700;">
+              </div>
+              <div>
+                <label style="display: block; font-weight: 700; color: #0f172a; margin-bottom: 3px;">Mão de Obra / Peça (R$)</label>
+                <input type="number" id="fac-vlr-peca" min="0" step="0.01" placeholder="Ex: 32.00" oninput="recalcularPreviewFaccao(); agendarAuditoriaFaccaoBackend();" style="width: 100%; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-weight: 700;">
+              </div>
+              <div>
+                <label style="display: block; font-weight: 700; color: #0f172a; margin-bottom: 3px;" title="Custo unitário anotado no romaneio/ficha técnica para apurar divergência exata">Custo Esperado / Pç (R$)</label>
+                <input type="number" id="fac-custo-esperado" min="0" step="0.01" placeholder="Ex: 97.07" oninput="recalcularPreviewFaccao(); agendarAuditoriaFaccaoBackend();" style="width: 100%; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-weight: 700; background: #fffbeb;">
+              </div>
+            </div>
           </div>
-          <div>
-            <label style="display: block; font-weight: 700; color: #0f172a; margin-bottom: 3px;">Qtd de Peças Produzidas *</label>
-            <input type="number" id="fac-qtd" min="0" step="1" placeholder="Ex: 20" oninput="recalcularPreviewFaccao()" style="width: 100%; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-weight: 700;">
+
+          <!-- BLOCO 2: CAPTURA DA NF-e DE INDUSTRIALIZAÇÃO (5901) -->
+          <div style="background: #f0f9ff; border: 1px solid #bae6fd; border-radius: 8px; padding: 10px 12px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;">
+              <div style="font-size: 10.5px; font-weight: 800; color: #0369a1; text-transform: uppercase; letter-spacing: 0.4px;">2. Captura da NF-e de Industrialização (CFOP 5901) — Físico / Microvix / SEFAZ / XML / PDF</div>
+              <span id="fac-origem-badge" style="font-size: 10px; font-weight: 700; color: #0c4a6e; background: #e0f2fe; border: 1px solid #7dd3fc; padding: 2px 8px; border-radius: 999px;">Preenchimento manual</span>
+            </div>
+            <div style="display: grid; grid-template-columns: 2.2fr 0.9fr 1fr 1fr; gap: 10px; margin-bottom: 8px;">
+              <div>
+                <label style="display: block; font-weight: 700; color: #0f172a; margin-bottom: 3px;">Chave de Acesso (44 dígitos — bipe do DANFE físico ou cole)</label>
+                <input type="text" id="fac-chave-nfe" maxlength="60" placeholder="Bipe o código de barras ou cole os 44 dígitos da NF 5901 e aperte Enter..." onkeydown="if(event.key==='Enter'){event.preventDefault();buscarRemessaFaccaoOnline();}" style="width: 100%; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px;">
+              </div>
+              <div>
+                <label style="display: block; font-weight: 700; color: #0f172a; margin-bottom: 3px;">Nº NF Remessa (5901)</label>
+                <input type="text" id="fac-nf-remessa" placeholder="Ex: 55246" onkeydown="if(event.key==='Enter'){event.preventDefault();buscarRemessaFaccaoOnline();}" style="width: 100%; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-weight: 700;">
+              </div>
+              <div>
+                <label style="display: block; font-weight: 700; color: #0f172a; margin-bottom: 3px;">Data Emissão NF (opc.)</label>
+                <input type="date" id="fac-data-remessa" style="width: 100%; padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 11.5px;">
+              </div>
+              <div>
+                <label style="display: block; font-weight: 700; color: #0f172a; margin-bottom: 3px;">Valor MP da Remessa (R$)</label>
+                <input type="number" id="fac-vlr-mp" min="0" step="0.01" placeholder="Ex: 1726.49" oninput="recalcularPreviewFaccao(); agendarAuditoriaFaccaoBackend();" style="width: 100%; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-weight: 700;">
+              </div>
+            </div>
+            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+              <button type="button" id="btn-fac-buscar-online" class="tool-btn primary" onclick="buscarRemessaFaccaoOnline()" style="background: #0284c7; border-color: #0369a1; font-size: 11px; padding: 5px 11px;">🔍 Buscar NF-e (Microvix / SEFAZ)</button>
+              <label class="tool-btn" style="font-size: 11px; padding: 5px 11px; cursor: pointer; background: #ffffff; border-color: #0284c7; color: #0369a1; font-weight: 700; display: inline-flex; align-items: center; gap: 4px;">
+                📄 Importar XML / PDF DANFE
+                <input type="file" id="fac-input-arquivo-remessa" accept=".xml,.pdf" onchange="importarArquivoRemessaFaccao(event)" style="display: none;">
+              </label>
+              <button type="button" class="tool-btn" onclick="adicionarItemManualFaccao()" style="font-size: 11px; padding: 5px 10px;">+ Item Manual</button>
+              <button type="button" class="tool-btn" onclick="executarAuditoriaFaccaoBackend()" style="font-size: 11px; padding: 5px 10px; color: #4c1d95; border-color: #c4b5fd; background: #faf5ff;">🔄 Reauditar Itens</button>
+              <span id="fac-busca-feedback" style="font-size: 10.5px; color: #334155;"></span>
+            </div>
           </div>
-          <div>
-            <label style="display: block; font-weight: 700; color: #0f172a; margin-bottom: 3px;">Valor Mão de Obra / Peça (R$)</label>
-            <input type="number" id="fac-vlr-peca" min="0" step="0.01" placeholder="Ex: 32.00" oninput="recalcularPreviewFaccao()" style="width: 100%; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-weight: 700;">
-          </div>
-          <div>
-            <label style="display: block; font-weight: 700; color: #0f172a; margin-bottom: 3px;">NF de Remessa (CFOP 5901)</label>
-            <input type="text" id="fac-nf-remessa" placeholder="Ex: 54711" style="width: 100%; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace;">
-          </div>
-          <div>
-            <label style="display: block; font-weight: 700; color: #0f172a; margin-bottom: 3px;">Valor Matéria-Prima da Remessa (R$)</label>
-            <input type="number" id="fac-vlr-mp" min="0" step="0.01" placeholder="Ex: 2187.88" oninput="recalcularPreviewFaccao()" style="width: 100%; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace;">
-          </div>
-          <div style="grid-column: span 2; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px 12px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center;">
-            <div>
-              <div style="font-size: 9.5px; font-weight: 700; color: #475569; text-transform: uppercase;">MP / Peça</div>
+
+          <!-- BLOCO 3: CARDS DE CUSTO & DIAGNÓSTICO AUTOMÁTICO -->
+          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; text-align: center;">
+            <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px 8px;">
+              <div style="font-size: 9.5px; font-weight: 700; color: #475569; text-transform: uppercase;">MP / Peça (5901)</div>
               <div id="fac-prev-mp" style="font-size: 14px; font-weight: 800; color: #0369a1; font-family: monospace;">R$ 0,00</div>
             </div>
-            <div>
-              <div style="font-size: 9.5px; font-weight: 700; color: #475569; text-transform: uppercase;">Facção / Peça</div>
+            <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px 8px;">
+              <div style="font-size: 9.5px; font-weight: 700; color: #475569; text-transform: uppercase;">Facção (MO) / Peça</div>
               <div id="fac-prev-mo" style="font-size: 14px; font-weight: 800; color: #6d28d9; font-family: monospace;">R$ 0,00</div>
             </div>
-            <div>
-              <div style="font-size: 9.5px; font-weight: 700; color: #475569; text-transform: uppercase;">Custo Direto / Peça</div>
+            <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px 8px;">
+              <div style="font-size: 9.5px; font-weight: 700; color: #475569; text-transform: uppercase;">Custo Real / Peça</div>
               <div id="fac-prev-total" style="font-size: 14px; font-weight: 800; color: #059669; font-family: monospace;">R$ 0,00</div>
             </div>
+            <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px 8px;">
+              <div style="font-size: 9.5px; font-weight: 700; color: #475569; text-transform: uppercase;">Desvio vs Esperado</div>
+              <div id="fac-prev-desvio" style="font-size: 13px; font-weight: 800; color: #64748b; font-family: monospace;">-</div>
+            </div>
           </div>
-          <label style="grid-column: span 2; display: flex; align-items: center; gap: 6px; font-size: 11px; color: #334155; cursor: pointer;">
+
+          <div id="fac-alertas-box" style="display: none; border-radius: 6px; padding: 8px 10px; border: 1px solid #cbd5e1; background: #fff;"></div>
+          <div id="fac-hipoteses-box" style="display: none; border-radius: 6px; padding: 8px 10px; border: 1px solid #fde68a; background: #fffbeb; color: #78350f; font-size: 11px;"></div>
+
+          <!-- BLOCO 4: TABELA RAIO-X ITEM A ITEM DA NF-e 5901 -->
+          <div style="border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden;">
+            <div style="background: #f1f5f9; padding: 6px 10px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #cbd5e1;">
+              <span style="font-size: 11px; font-weight: 800; color: #0f172a;">3. Raio-X Item a Item da NF-e 5901 (ordenado por impacto financeiro)</span>
+              <span id="fac-resumo-itens-lbl" style="font-size: 10.5px; color: #475569; font-weight: 600;">Nenhum item carregado ainda</span>
+            </div>
+            <div id="fac-tabela-itens-wrap" style="max-height: 230px; overflow: auto; background: #ffffff;">
+              <div style="padding: 16px; text-align: center; color: #64748b; font-size: 11px;">
+                Bipe a <strong>Chave de Acesso (44 dígitos)</strong>, informe o <strong>Nº da NF 5901</strong> e clique em <strong>Buscar NF-e</strong>, ou importe o <strong>XML / PDF do DANFE</strong> para auditar linha a linha.
+              </div>
+            </div>
+          </div>
+
+          <!-- BLOCO 5: OBSERVAÇÕES DO ROMANEIO FÍSICO (FASE 1 + PREPARO FASE 2) -->
+          <div style="display: flex; flex-direction: column; gap: 4px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <label style="font-weight: 700; color: #0f172a;">4. Divergências / Anotações do Romaneio Físico (impressas no Laudo PDF)</label>
+              <span style="font-size: 10px; color: #64748b;">Fase 2 (em breve): cruzamento automático por foto/PDF do romaneio</span>
+            </div>
+            <textarea id="fac-obs-romaneio" rows="2" placeholder="Ex: No romaneio físico saiu Entretela Ref 9929 (na NF 55246 foi faturado código 4026); Etiquetas de marca e composição (25 un) ficaram fora da NF-e." style="width: 100%; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 11.5px; resize: vertical;"></textarea>
+          </div>
+
+          <label style="display: flex; align-items: center; gap: 6px; font-size: 11px; color: #334155; cursor: pointer;">
             <input type="checkbox" id="fac-atualizar-bruto" checked>
-            <span>Atualizar o Valor Bruto do lançamento com (Qtd × Vlr/Peça)</span>
+            <span>Atualizar o Valor Bruto do lançamento com (Qtd × Vlr Mão de Obra/Peça)</span>
           </label>
         </div>
 
-        <div style="padding: 10px 16px; background: #f8fafc; border-top: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+        <div style="padding: 10px 16px; background: #f8fafc; border-top: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; flex-shrink: 0;">
           <button type="button" class="tool-btn" onclick="limparDadosFaccaoModal()" style="font-size: 11px; color: #b91c1c; border-color: #fecaca; background: #fef2f2;">Limpar Dados</button>
-          <div style="display: flex; gap: 8px;">
+          <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+            <button type="button" class="tool-btn primary" onclick="gerarRelatorioPdfAuditoriaFaccao()" style="font-size: 11.5px; padding: 6px 13px; background: #0f172a; border-color: #020617; color: #ffffff;" title="Gera Laudo Executivo de Auditoria pronto para salvar em PDF e enviar à Produção/Expedição">📄 Relatório de Auditoria (PDF)</button>
             <button type="button" class="tool-btn" onclick="fecharModalFaccao()" style="font-size: 11px;">Cancelar</button>
             <button type="button" class="tool-btn primary" onclick="confirmarModalFaccao()" style="font-size: 11.5px; padding: 6px 14px; background: #6d28d9; border-color: #5b21b6;">✓ Aplicar Dados</button>
           </div>
@@ -10359,15 +10433,58 @@
         const puxarMP = confirm(
           `ATENÇÃO: A NF-e nº ${nNF} tem CFOP ${cfopDig} (REMESSA PARA INDUSTRIALIZAÇÃO — R$ ${vNF.toFixed(2)}).\n\n` +
           `Ela NÃO gera valor a pagar no Contas a Pagar.\n\n` +
-          `Deseja puxar apenas o nº (${nNF}) e o valor de Matéria-Prima (R$ ${vNF.toFixed(2)}) para o pop-up de Facção?`
+          `Deseja carregar todos os ${dets.length} item(ns) no Auditor Raio-X de Facção (NF nº ${nNF} • R$ ${vNF.toFixed(2)})?`
         );
         if (puxarMP) {
+          const destEl = _xmlPrimeiroElemento(infNFe, ['dest']);
+          const infAdicEl = _xmlPrimeiroElemento(infNFe, ['infAdic']);
+          const cnpjDest = _xmlPrimeiroTexto(destEl, ['CNPJ', 'CPF']);
+          const nomeDest = _xmlPrimeiroTexto(destEl, ['xNome']);
+          const infCplTxt = _xmlPrimeiroTexto(infAdicEl, ['infCpl']);
+          const itensRemessa = [];
+          dets.forEach((d, idxDet) => {
+            const xp = _xmlPrimeiroTexto(d, ['xProd']);
+            const nItemAttr = parseInt(d.getAttribute('nItem') || String(idxDet + 1), 10) || (idxDet + 1);
+            const cProd = _xmlPrimeiroTexto(d, ['cProd']);
+            const ncmIt = _xmlPrimeiroTexto(d, ['NCM']);
+            const cfopIt = _xmlPrimeiroTexto(d, ['CFOP']);
+            const uCom = _xmlPrimeiroTexto(d, ['uCom']) || 'UN';
+            const qCom = _xmlParseValor(_xmlPrimeiroTexto(d, ['qCom'])) || 0;
+            const vUnCom = _xmlParseValor(_xmlPrimeiroTexto(d, ['vUnCom']));
+            const vProd = _xmlParseValor(_xmlPrimeiroTexto(d, ['vProd']));
+            if (xp || cProd) {
+              itensRemessa.push({
+                numero_item: nItemAttr,
+                codigo_produto: cProd || '',
+                descricao: xp || '',
+                ncm: ncmIt || '',
+                cfop: cfopIt || cfopDig,
+                unidade: uCom,
+                quantidade: qCom,
+                valor_unitario: vUnCom || (qCom > 0 ? Number((vProd / qCom).toFixed(4)) : 0),
+                valor_total: vProd || Number((qCom * vUnCom).toFixed(2)),
+              });
+            }
+          });
           window.dadosFaccaoAtual = Object.assign({}, window.dadosFaccaoAtual || {}, {
             remessa: nNF,
-            mp: Number(vNF.toFixed(2))
+            mp: Number(vNF.toFixed(2)),
+            chave_acesso: /^\d{44}$/.test(chaveOuCod) ? chaveOuCod : '',
+            data_emissao: dhEmi || '',
+            serie: serie || '',
+            cfop_principal: cfopDig,
+            emit_cnpj: String(cnpjEmit || '').replace(/\D/g, ''),
+            emit_nome: xNome || '',
+            dest_cnpj: String(cnpjDest || '').replace(/\D/g, ''),
+            dest_nome: nomeDest || '',
+            inf_cpl: infCplTxt || '',
+            valor_nf: Number(vNF.toFixed(2)),
+            origem: 'XML_LOCAL',
+            itens: itensRemessa,
           });
           if (typeof atualizarBadgeFaccaoBtn === 'function') atualizarBadgeFaccaoBtn();
           if (typeof abrirModalFaccao === 'function') abrirModalFaccao();
+          if (typeof executarAuditoriaFaccaoBackend === 'function') executarAuditoriaFaccaoBackend();
         }
         return;
       }
@@ -11271,8 +11388,66 @@
     atualizarBarraRodape();
   }
 
-  // ==================== DADOS DE PRODUÇÃO / FACÇÃO (MODAL POP-UP) ====================
+  // ==================== DADOS DE PRODUÇÃO / FACÇÃO & AUDITORIA NF-e 5901 ====================
   window.dadosFaccaoAtual = null;
+  let _faccaoTituloIdAlvo = null;
+  let _faccaoAuditTimer = null;
+
+  function _normalizarNfFaccao(nf) {
+    const dig = String(nf || '').replace(/\D/g, '');
+    if (!dig) return String(nf || '').trim();
+    return String(parseInt(dig, 10));
+  }
+
+  function _formatarChave44(ch) {
+    const dig = String(ch || '').replace(/\D/g, '');
+    if (dig.length !== 44) return ch || '-';
+    return dig.replace(/(\d{4})(?=\d)/g, '$1 ').trim();
+  }
+
+  function _formatarDataBrFac(iso) {
+    const s = String(iso || '').slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s.split('-').reverse().join('/');
+    return iso || '-';
+  }
+
+  function _salvarAuditoriaFaccaoLocal(d) {
+    try {
+      const nfNorm = _normalizarNfFaccao(d?.remessa || '');
+      if (!nfNorm) return;
+      const payload = {
+        remessa: nfNorm,
+        chave_acesso: d.chave_acesso || '',
+        data_emissao: d.data_emissao || '',
+        serie: d.serie || '',
+        cfop_principal: d.cfop_principal || '',
+        emit_cnpj: d.emit_cnpj || '',
+        emit_nome: d.emit_nome || '',
+        dest_cnpj: d.dest_cnpj || '',
+        dest_nome: d.dest_nome || '',
+        inf_cpl: d.inf_cpl || '',
+        valor_nf: Number(d.valor_nf || d.mp || 0),
+        origem: d.origem || '',
+        custo_esperado: Number(d.custo_esperado || 0),
+        obs_romaneio: d.obs_romaneio || '',
+        itens: Array.isArray(d.itens) ? d.itens : [],
+        auditoria: d.auditoria || null,
+        salvo_em: new Date().toISOString(),
+      };
+      localStorage.setItem(`jr_faccao_auditoria_nf_${nfNorm}`, JSON.stringify(payload));
+    } catch (_) {}
+  }
+
+  function _carregarAuditoriaFaccaoLocal(nf) {
+    try {
+      const nfNorm = _normalizarNfFaccao(nf);
+      if (!nfNorm) return null;
+      const raw = localStorage.getItem(`jr_faccao_auditoria_nf_${nfNorm}`);
+      return raw ? JSON.parse(raw) : null;
+    } catch (_) {
+      return null;
+    }
+  }
 
   function _formatarTagFaccao(d) {
     if (!d) return '';
@@ -11282,13 +11457,14 @@
     if (Number(d.vlr_peca) > 0) partes.push(`vlr_peca=${Number(d.vlr_peca).toFixed(2)}`);
     if (d.remessa) partes.push(`remessa=${String(d.remessa).replace(/[|\]]/g, '')}`);
     if (Number(d.mp) > 0) partes.push(`mp=${Number(d.mp).toFixed(2)}`);
+    if (Number(d.custo_esperado) > 0) partes.push(`esp=${Number(d.custo_esperado).toFixed(2)}`);
     return partes.length ? `[FACCAO|${partes.join('|')}]` : '';
   }
 
   function _extrairTagFaccao(texto) {
     const m = String(texto || '').match(/\[FACCAO\|([^\]]+)\]/);
     if (!m) return null;
-    const obj = { modelo: '', qtd: 0, vlr_peca: 0, remessa: '', mp: 0 };
+    const obj = { modelo: '', qtd: 0, vlr_peca: 0, remessa: '', mp: 0, custo_esperado: 0 };
     m[1].split('|').forEach(par => {
       const [k, ...rest] = par.split('=');
       const v = rest.join('=').trim();
@@ -11297,6 +11473,7 @@
       else if (k === 'vlr_peca') obj.vlr_peca = parseFloat(v) || 0;
       else if (k === 'remessa') obj.remessa = v;
       else if (k === 'mp') obj.mp = parseFloat(v) || 0;
+      else if (k === 'esp') obj.custo_esperado = parseFloat(v) || 0;
     });
     return obj;
   }
@@ -11306,25 +11483,68 @@
     const btn = document.getElementById('btn-abrir-faccao');
     const d = window.dadosFaccaoAtual;
     if (badge && btn) {
-      if (d && (d.modelo || d.qtd > 0 || d.remessa || d.mp > 0)) {
+      if (d && (d.modelo || d.qtd > 0 || d.remessa || d.mp > 0 || (d.itens && d.itens.length > 0))) {
         badge.style.display = 'inline-block';
-        badge.innerText = d.qtd > 0 ? `${d.qtd} pçs` : 'OK';
-        btn.style.borderColor = '#6d28d9';
+        const st = d.auditoria?.status_auditoria;
+        const txtQtd = d.qtd > 0 ? `${d.qtd} pçs` : `${(d.itens || []).length || 'OK'} itens`;
+        badge.innerText = st === 'DIVERGENTE' ? `${txtQtd} • !` : txtQtd;
+        badge.style.background = st === 'DIVERGENTE' ? '#dc2626' : '#6d28d9';
+        btn.style.borderColor = st === 'DIVERGENTE' ? '#dc2626' : '#6d28d9';
         btn.style.fontWeight = '700';
       } else {
         badge.style.display = 'none';
         badge.innerText = '';
+        badge.style.background = '#6d28d9';
         btn.style.borderColor = '#c4b5fd';
         btn.style.fontWeight = '600';
       }
     }
   }
 
-  let _faccaoTituloIdAlvo = null;
+  function _obterFaccionistaAtualModal() {
+    if (_faccaoTituloIdAlvo) {
+      const item = (titulos || []).find(t => String(t.id) === String(_faccaoTituloIdAlvo));
+      if (item?.favorecido) return String(item.favorecido).trim();
+    }
+    const elFav = document.getElementById('razao_favorecido');
+    return (elFav?.value || window.dadosFaccaoAtual?.faccionista_nome || '').trim();
+  }
+
+  function _coletarEstadoModalFaccao() {
+    const prev = Object.assign({}, window.dadosFaccaoAtual || {});
+    const modelo = (document.getElementById('fac-modelo')?.value || '').trim();
+    const qtd = parseFloat(document.getElementById('fac-qtd')?.value) || 0;
+    const vlr_peca = parseFloat(document.getElementById('fac-vlr-peca')?.value) || 0;
+    const custo_esperado = parseFloat(document.getElementById('fac-custo-esperado')?.value) || 0;
+    const chave_acesso = String(document.getElementById('fac-chave-nfe')?.value || '').replace(/\D/g, '');
+    const remessa = (document.getElementById('fac-nf-remessa')?.value || '').trim();
+    const data_emissao = (document.getElementById('fac-data-remessa')?.value || '').trim();
+    const mp = parseFloat(document.getElementById('fac-vlr-mp')?.value) || 0;
+    const obs_romaneio = (document.getElementById('fac-obs-romaneio')?.value || '').trim();
+    const faccionista_nome = _obterFaccionistaAtualModal();
+
+    return Object.assign(prev, {
+      modelo,
+      qtd,
+      vlr_peca,
+      custo_esperado,
+      chave_acesso,
+      remessa,
+      data_emissao,
+      mp,
+      obs_romaneio,
+      faccionista_nome,
+      itens: Array.isArray(prev.itens) ? prev.itens : [],
+    });
+  }
 
   function abrirModalFaccao() {
     _faccaoTituloIdAlvo = null;
-    const d = window.dadosFaccaoAtual || {};
+    const d = Object.assign({}, window.dadosFaccaoAtual || {});
+    if (d.remessa && (!Array.isArray(d.itens) || d.itens.length === 0)) {
+      const cache = _carregarAuditoriaFaccaoLocal(d.remessa);
+      if (cache) Object.assign(d, cache, d.mp > 0 ? { mp: d.mp } : {});
+    }
     _preencherCamposModalFaccao(d);
   }
 
@@ -11333,28 +11553,70 @@
     if (!item) return;
     _faccaoTituloIdAlvo = item.id;
     const tagExist = _extrairTagFaccao(item.historico || item.descricao || '');
-    const d = tagExist || {
+    const base = tagExist || {
       modelo: (item.descricao || item.historico || '').replace(/\[FACCAO\|[^\]]+\]/g, '').trim(),
       qtd: 0,
       vlr_peca: 0,
       remessa: '',
       mp: 0,
+      custo_esperado: 0,
     };
-    _preencherCamposModalFaccao(d);
+    base.faccionista_nome = item.favorecido || '';
+    if (base.remessa) {
+      const cache = _carregarAuditoriaFaccaoLocal(base.remessa);
+      if (cache) {
+        Object.assign(base, cache, {
+          modelo: base.modelo,
+          qtd: base.qtd,
+          vlr_peca: base.vlr_peca,
+          remessa: base.remessa,
+          mp: base.mp || cache.valor_nf || 0,
+          custo_esperado: base.custo_esperado || cache.custo_esperado || 0,
+          faccionista_nome: item.favorecido || '',
+        });
+      }
+    }
+    window.dadosFaccaoAtual = base;
+    _preencherCamposModalFaccao(base);
+    if (Array.isArray(base.itens) && base.itens.length > 0 && isBackendOnline) {
+      executarAuditoriaFaccaoBackend();
+    }
+  }
+
+  function _atualizarOrigemBadgeFaccao(origem) {
+    const badge = document.getElementById('fac-origem-badge');
+    if (!badge) return;
+    const mapa = {
+      SEFAZ_CACHE: 'XML em Cache SEFAZ',
+      SEFAZ_A1: 'XML via SEFAZ A1 (Chave)',
+      MICROVIX_B2C: 'XML via Linx Microvix B2C',
+      XML_LOCAL: 'XML NF-e Importado',
+      PDF_DANFE: 'PDF DANFE Extraído',
+      MANUAL: 'Itens Manuais / Editados',
+    };
+    badge.textContent = mapa[origem] || (origem ? String(origem) : 'Preenchimento manual');
   }
 
   function _preencherCamposModalFaccao(d) {
-    const elMod = document.getElementById('fac-modelo');
-    const elQtd = document.getElementById('fac-qtd');
-    const elVlr = document.getElementById('fac-vlr-peca');
-    const elRem = document.getElementById('fac-nf-remessa');
-    const elMp = document.getElementById('fac-vlr-mp');
-    if (elMod) elMod.value = d.modelo || '';
-    if (elQtd) elQtd.value = d.qtd > 0 ? d.qtd : '';
-    if (elVlr) elVlr.value = d.vlr_peca > 0 ? Number(d.vlr_peca).toFixed(2) : '';
-    if (elRem) elRem.value = d.remessa || '';
-    if (elMp) elMp.value = d.mp > 0 ? Number(d.mp).toFixed(2) : '';
+    window.dadosFaccaoAtual = Object.assign({}, d || {});
+    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+    setVal('fac-modelo', d.modelo || '');
+    setVal('fac-qtd', d.qtd > 0 ? d.qtd : '');
+    setVal('fac-vlr-peca', d.vlr_peca > 0 ? Number(d.vlr_peca).toFixed(2) : '');
+    setVal('fac-custo-esperado', d.custo_esperado > 0 ? Number(d.custo_esperado).toFixed(2) : '');
+    setVal('fac-chave-nfe', d.chave_acesso || '');
+    setVal('fac-nf-remessa', d.remessa || '');
+    setVal('fac-data-remessa', (d.data_emissao || '').slice(0, 10));
+    setVal('fac-vlr-mp', d.mp > 0 ? Number(d.mp).toFixed(2) : '');
+    setVal('fac-obs-romaneio', d.obs_romaneio || '');
+    const fb = document.getElementById('fac-busca-feedback');
+    if (fb) { fb.textContent = ''; fb.style.color = '#334155'; }
+
+    _atualizarOrigemBadgeFaccao(d.origem);
     recalcularPreviewFaccao();
+    renderizarTabelaItensFaccao();
+    renderizarAuditoriaFaccaoModal();
+
     const modal = document.getElementById('modal-dados-faccao');
     if (modal) modal.style.display = 'flex';
   }
@@ -11369,14 +11631,795 @@
     const qtd = parseFloat(document.getElementById('fac-qtd')?.value) || 0;
     const vlrPeca = parseFloat(document.getElementById('fac-vlr-peca')?.value) || 0;
     const vlrMp = parseFloat(document.getElementById('fac-vlr-mp')?.value) || 0;
+    const esp = parseFloat(document.getElementById('fac-custo-esperado')?.value) || 0;
+
     const mpPeca = qtd > 0 ? (vlrMp / qtd) : 0;
     const custoTotal = mpPeca + vlrPeca;
     const elMp = document.getElementById('fac-prev-mp');
     const elMo = document.getElementById('fac-prev-mo');
     const elTot = document.getElementById('fac-prev-total');
+    const elDesv = document.getElementById('fac-prev-desvio');
     if (elMp) elMp.innerText = formatarMoeda(mpPeca);
     if (elMo) elMo.innerText = formatarMoeda(vlrPeca);
     if (elTot) elTot.innerText = formatarMoeda(custoTotal);
+
+    if (elDesv) {
+      if (esp > 0 && qtd > 0) {
+        const delta = custoTotal - esp;
+        const deltaLote = delta * qtd;
+        const sinal = delta > 0 ? '+' : '';
+        elDesv.innerText = `${sinal}${formatarMoeda(delta)}/pç (${sinal}${formatarMoeda(deltaLote)})`;
+        elDesv.style.color = Math.abs(delta) >= 2 ? '#b91c1c' : (Math.abs(delta) >= 0.5 ? '#b45309' : '#047857');
+      } else {
+        elDesv.innerText = 'Informe esperado';
+        elDesv.style.color = '#64748b';
+      }
+    }
+  }
+
+  function _badgeSeveridadeFaccao(sev) {
+    if (sev === 'CRITICO') return '<span style="display:inline-block;padding:2px 6px;border-radius:4px;font-size:9.5px;font-weight:800;background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;">CRÍTICO</span>';
+    if (sev === 'ATENCAO') return '<span style="display:inline-block;padding:2px 6px;border-radius:4px;font-size:9.5px;font-weight:800;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;">ATENÇÃO</span>';
+    if (sev === 'INFO') return '<span style="display:inline-block;padding:2px 6px;border-radius:4px;font-size:9.5px;font-weight:800;background:#e0f2fe;color:#075985;border:1px solid #7dd3fc;">INFO</span>';
+    return '<span style="display:inline-block;padding:2px 6px;border-radius:4px;font-size:9.5px;font-weight:800;background:#dcfce7;color:#166534;border:1px solid #86efac;">OK</span>';
+  }
+
+  function renderizarAuditoriaFaccaoModal() {
+    const d = window.dadosFaccaoAtual || {};
+    const aud = d.auditoria || null;
+    const statusBadge = document.getElementById('fac-status-badge');
+    const alertasBox = document.getElementById('fac-alertas-box');
+    const hipBox = document.getElementById('fac-hipoteses-box');
+
+    if (!aud) {
+      if (statusBadge) {
+        statusBadge.textContent = (d.itens && d.itens.length) ? `${d.itens.length} ITENS` : 'AGUARDANDO DADOS';
+        statusBadge.style.background = '#e2e8f0';
+        statusBadge.style.color = '#334155';
+      }
+      if (alertasBox) { alertasBox.style.display = 'none'; alertasBox.innerHTML = ''; }
+      if (hipBox) { hipBox.style.display = 'none'; hipBox.innerHTML = ''; }
+      return;
+    }
+
+    const st = aud.status_auditoria || 'CONFORME';
+    if (statusBadge) {
+      if (st === 'DIVERGENTE') {
+        statusBadge.textContent = 'DIVERGENTE — CONFERIR';
+        statusBadge.style.background = '#fee2e2';
+        statusBadge.style.color = '#991b1b';
+      } else if (st === 'ATENCAO') {
+        statusBadge.textContent = 'ATENÇÃO — PONTOS DE ALERTA';
+        statusBadge.style.background = '#fef3c7';
+        statusBadge.style.color = '#92400e';
+      } else {
+        statusBadge.textContent = 'CONFORME';
+        statusBadge.style.background = '#dcfce7';
+        statusBadge.style.color = '#166534';
+      }
+    }
+
+    const alertas = Array.isArray(aud.alertas_gerais) ? aud.alertas_gerais : [];
+    if (alertasBox) {
+      if (alertas.length > 0) {
+        alertasBox.style.display = 'block';
+        alertasBox.style.borderColor = st === 'DIVERGENTE' ? '#fca5a5' : (st === 'ATENCAO' ? '#fcd34d' : '#bae6fd');
+        alertasBox.style.background = st === 'DIVERGENTE' ? '#fef2f2' : (st === 'ATENCAO' ? '#fffbeb' : '#f0f9ff');
+        alertasBox.innerHTML = `
+          <div style="font-size:10.5px;font-weight:800;color:#0f172a;margin-bottom:5px;text-transform:uppercase;">Inconsistências &amp; Apontamentos Detectados (${alertas.length})</div>
+          <div style="display:flex;flex-direction:column;gap:4px;">
+            ${alertas.map(a => `
+              <div style="font-size:11px;line-height:1.35;color:#1e293b;">
+                ${_badgeSeveridadeFaccao(a.severidade)} <strong>${escapeHtml(a.titulo)}:</strong> ${escapeHtml(a.detalhe)}
+              </div>
+            `).join('')}
+          </div>
+        `;
+      } else {
+        alertasBox.style.display = 'block';
+        alertasBox.style.borderColor = '#86efac';
+        alertasBox.style.background = '#f0fdf4';
+        alertasBox.innerHTML = '<div style="font-size:11px;font-weight:700;color:#166534;">✓ Nenhuma inconsistência estrutural ou de preço encontrada nos itens desta NF-e 5901.</div>';
+      }
+    }
+
+    const hips = Array.isArray(aud.hipoteses_divergencia) ? aud.hipoteses_divergencia : [];
+    if (hipBox) {
+      if (hips.length > 0) {
+        hipBox.style.display = 'block';
+        hipBox.innerHTML = `
+          <div style="font-size:10.5px;font-weight:800;color:#92400e;margin-bottom:4px;text-transform:uppercase;">Pistas / Hipóteses da Divergência</div>
+          <ul style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:3px;">
+            ${hips.map(h => `<li>${escapeHtml(h)}</li>`).join('')}
+          </ul>
+        `;
+      } else {
+        hipBox.style.display = 'none';
+        hipBox.innerHTML = '';
+      }
+    }
+  }
+
+  function renderizarTabelaItensFaccao() {
+    const d = window.dadosFaccaoAtual || {};
+    const aud = d.auditoria || null;
+    const itens = (aud && Array.isArray(aud.itens_auditados) && aud.itens_auditados.length)
+      ? aud.itens_auditados
+      : (Array.isArray(d.itens) ? d.itens : []);
+
+    const wrap = document.getElementById('fac-tabela-itens-wrap');
+    const lbl = document.getElementById('fac-resumo-itens-lbl');
+    if (!wrap) return;
+
+    const qtdPecas = parseFloat(document.getElementById('fac-qtd')?.value) || Number(d.qtd || 0);
+    const somaMp = itens.reduce((acc, it) => acc + (Number(it.valor_total) || 0), 0);
+    if (lbl) {
+      lbl.textContent = itens.length
+        ? `${itens.length} insumo(s) • Soma dos itens: ${formatarMoeda(somaMp)}`
+        : 'Nenhum item carregado ainda';
+    }
+
+    if (!itens.length) {
+      wrap.innerHTML = '<div style="padding:16px;text-align:center;color:#64748b;font-size:11px;">Bipe a <strong>Chave de Acesso (44 dígitos)</strong>, informe o <strong>Nº da NF 5901</strong> e clique em <strong>Buscar NF-e</strong>, ou importe o <strong>XML / PDF do DANFE</strong> para auditar linha a linha.</div>';
+      return;
+    }
+
+    const linhasHtml = itens.map((it, idx) => {
+      const q = Number(it.quantidade || 0);
+      const vu = Number(it.valor_unitario || 0);
+      const vt = Number(it.valor_total || 0);
+      const consPç = qtdPecas > 0 ? (q / qtdPecas) : Number(it.consumo_por_peca || 0);
+      const custoPç = qtdPecas > 0 ? (vt / qtdPecas) : Number(it.custo_por_peca || 0);
+      const partPct = somaMp > 0 ? ((vt / somaMp) * 100) : Number(it.participacao_mp_pct || 0);
+      const sev = it.severidade || 'OK';
+      const rowBg = sev === 'CRITICO' ? '#fef2f2' : (sev === 'ATENCAO' ? '#fffbeb' : '#ffffff');
+      const hist = it.historico;
+      const histTxt = hist && hist.preco_medio > 0
+        ? `<div style="font-size:9.5px;color:${Math.abs(hist.desvio_pct || 0) >= 12 ? '#b45309' : '#64748b'};">Méd: ${Number(hist.preco_medio).toFixed(4)} (${hist.desvio_pct >= 0 ? '+' : ''}${Number(hist.desvio_pct).toFixed(1)}%)</div>`
+        : '<div style="font-size:9.5px;color:#94a3b8;">Sem hist.</div>';
+      const diagTxt = Array.isArray(it.alertas) && it.alertas.length
+        ? it.alertas.map(a => escapeHtml(a.mensagem)).join(' • ')
+        : 'Sem alerta';
+
+      return `
+        <tr style="background:${rowBg};border-bottom:1px solid #e2e8f0;">
+          <td style="padding:5px 6px;white-space:nowrap;">${_badgeSeveridadeFaccao(sev)}</td>
+          <td style="padding:5px 6px;font-family:monospace;font-weight:700;color:#0f172a;">${escapeHtml(it.codigo_produto || String(it.numero_item || idx + 1))}</td>
+          <td style="padding:5px 6px;max-width:210px;">
+            <input type="text" value="${escapeHtml(it.descricao || '')}" onchange="editarItemFaccaoCampo(${idx}, 'descricao', this.value)" style="width:100%;border:1px solid transparent;background:transparent;font-size:11px;font-weight:600;color:#0f172a;padding:1px 3px;">
+          </td>
+          <td style="padding:5px 6px;text-align:center;font-weight:700;">${escapeHtml(it.unidade || 'UN')}</td>
+          <td style="padding:5px 6px;text-align:right;">
+            <input type="number" step="0.01" value="${q}" onchange="editarItemFaccaoCampo(${idx}, 'quantidade', this.value)" style="width:62px;text-align:right;font-family:monospace;font-size:11px;border:1px solid #cbd5e1;border-radius:3px;padding:2px 4px;">
+          </td>
+          <td style="padding:5px 6px;text-align:right;font-family:monospace;color:#334155;">${qtdPecas > 0 ? consPç.toFixed(2) : '-'}</td>
+          <td style="padding:5px 6px;text-align:right;">
+            <input type="number" step="0.0001" value="${vu}" onchange="editarItemFaccaoCampo(${idx}, 'valor_unitario', this.value)" style="width:70px;text-align:right;font-family:monospace;font-size:11px;border:1px solid #cbd5e1;border-radius:3px;padding:2px 4px;">
+            ${histTxt}
+          </td>
+          <td style="padding:5px 6px;text-align:right;font-family:monospace;font-weight:700;color:#0f172a;">${formatarMoeda(vt)}</td>
+          <td style="padding:5px 6px;text-align:right;font-family:monospace;">
+            <div style="font-weight:700;color:#0369a1;">${qtdPecas > 0 ? formatarMoeda(custoPç) : '-'}</div>
+            <div style="font-size:9.5px;color:#64748b;">${partPct.toFixed(1)}%</div>
+          </td>
+          <td style="padding:5px 6px;font-size:10.5px;color:#334155;min-width:150px;">${diagTxt}</td>
+          <td style="padding:5px 6px;text-align:center;">
+            <button type="button" onclick="removerItemFaccao(${idx})" style="border:none;background:none;color:#dc2626;cursor:pointer;font-weight:800;" title="Remover item">✕</button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    wrap.innerHTML = `
+      <table style="width:100%;border-collapse:collapse;font-size:11px;">
+        <thead>
+          <tr style="background:#0f172a;color:#ffffff;position:sticky;top:0;z-index:2;">
+            <th style="padding:5px 6px;text-align:left;">Status</th>
+            <th style="padding:5px 6px;text-align:left;">Cód.</th>
+            <th style="padding:5px 6px;text-align:left;">Insumo / Descrição</th>
+            <th style="padding:5px 6px;text-align:center;">UN</th>
+            <th style="padding:5px 6px;text-align:right;">Qtd</th>
+            <th style="padding:5px 6px;text-align:right;">Cons./pç</th>
+            <th style="padding:5px 6px;text-align:right;">V.Unit (Hist.)</th>
+            <th style="padding:5px 6px;text-align:right;">Total</th>
+            <th style="padding:5px 6px;text-align:right;">Custo/pç</th>
+            <th style="padding:5px 6px;text-align:left;">Diagnóstico</th>
+            <th style="padding:5px 6px;text-align:center;">✕</th>
+          </tr>
+        </thead>
+        <tbody>${linhasHtml}</tbody>
+      </table>
+    `;
+  }
+
+  function editarItemFaccaoCampo(idx, campo, valor) {
+    const d = _coletarEstadoModalFaccao();
+    const audItens = d.auditoria?.itens_auditados;
+    const lista = (audItens && audItens.length === d.itens.length) ? audItens : d.itens;
+    if (!lista || !lista[idx]) return;
+
+    const alvo = Object.assign({}, lista[idx]);
+    if (campo === 'descricao') {
+      alvo.descricao = String(valor || '').trim();
+    } else if (campo === 'quantidade') {
+      alvo.quantidade = Math.max(0, parseFloat(valor) || 0);
+      alvo.valor_total = Number((alvo.quantidade * (Number(alvo.valor_unitario) || 0)).toFixed(2));
+    } else if (campo === 'valor_unitario') {
+      alvo.valor_unitario = Math.max(0, parseFloat(valor) || 0);
+      alvo.valor_total = Number(((Number(alvo.quantidade) || 0) * alvo.valor_unitario).toFixed(2));
+    }
+    lista[idx] = alvo;
+    d.itens = lista.map((x, i) => ({
+      numero_item: x.numero_item || (i + 1),
+      codigo_produto: x.codigo_produto || '',
+      descricao: x.descricao || '',
+      ncm: x.ncm || '',
+      cfop: x.cfop || '5901',
+      unidade: x.unidade || 'UN',
+      quantidade: Number(x.quantidade || 0),
+      valor_unitario: Number(x.valor_unitario || 0),
+      valor_total: Number(x.valor_total || 0),
+    }));
+    const novoTotalMp = d.itens.reduce((acc, x) => acc + (Number(x.valor_total) || 0), 0);
+    d.mp = Number(novoTotalMp.toFixed(2));
+    d.valor_nf = d.mp;
+    if (!d.origem) d.origem = 'MANUAL';
+    window.dadosFaccaoAtual = d;
+
+    const elMp = document.getElementById('fac-vlr-mp');
+    if (elMp && novoTotalMp > 0) elMp.value = novoTotalMp.toFixed(2);
+    recalcularPreviewFaccao();
+    agendarAuditoriaFaccaoBackend();
+  }
+
+  function removerItemFaccao(idx) {
+    const d = _coletarEstadoModalFaccao();
+    const audItens = d.auditoria?.itens_auditados;
+    const base = (audItens && audItens.length === d.itens.length) ? audItens : d.itens;
+    const restante = base.filter((_, i) => i !== idx).map((x, i) => ({
+      numero_item: x.numero_item || (i + 1),
+      codigo_produto: x.codigo_produto || '',
+      descricao: x.descricao || '',
+      ncm: x.ncm || '',
+      cfop: x.cfop || '5901',
+      unidade: x.unidade || 'UN',
+      quantidade: Number(x.quantidade || 0),
+      valor_unitario: Number(x.valor_unitario || 0),
+      valor_total: Number(x.valor_total || 0),
+    }));
+    d.itens = restante;
+    const novoTotalMp = restante.reduce((acc, x) => acc + (Number(x.valor_total) || 0), 0);
+    d.mp = Number(novoTotalMp.toFixed(2));
+    d.valor_nf = d.mp;
+    window.dadosFaccaoAtual = d;
+    const elMp = document.getElementById('fac-vlr-mp');
+    if (elMp) elMp.value = novoTotalMp > 0 ? novoTotalMp.toFixed(2) : '';
+    recalcularPreviewFaccao();
+    renderizarTabelaItensFaccao();
+    if (restante.length > 0) agendarAuditoriaFaccaoBackend();
+    else {
+      d.auditoria = null;
+      renderizarAuditoriaFaccaoModal();
+    }
+  }
+
+  function adicionarItemManualFaccao() {
+    const cod = prompt('Código/Ref. do insumo (opcional):', '') || '';
+    const desc = prompt('Descrição do insumo (ex: TECIDO WASHED LINEN, ENTRETELA, LASTEX):', '');
+    if (!desc) return;
+    const un = (prompt('Unidade (MT, UN, KG):', 'MT') || 'UN').toUpperCase();
+    const qtd = parseFloat(String(prompt('Quantidade total:', '1') || '1').replace(',', '.')) || 0;
+    const vu = parseFloat(String(prompt('Valor unitário (R$):', '0') || '0').replace(',', '.')) || 0;
+    const d = _coletarEstadoModalFaccao();
+    d.itens = Array.isArray(d.itens) ? d.itens.slice() : [];
+    d.itens.push({
+      numero_item: d.itens.length + 1,
+      codigo_produto: cod.trim(),
+      descricao: desc.trim(),
+      ncm: '',
+      cfop: d.cfop_principal || '5901',
+      unidade: un,
+      quantidade: qtd,
+      valor_unitario: vu,
+      valor_total: Number((qtd * vu).toFixed(2)),
+    });
+    const novoTotalMp = d.itens.reduce((acc, x) => acc + (Number(x.valor_total) || 0), 0);
+    d.mp = Number(novoTotalMp.toFixed(2));
+    d.valor_nf = d.mp;
+    if (!d.origem) d.origem = 'MANUAL';
+    window.dadosFaccaoAtual = d;
+    const elMp = document.getElementById('fac-vlr-mp');
+    if (elMp && novoTotalMp > 0) elMp.value = novoTotalMp.toFixed(2);
+    _atualizarOrigemBadgeFaccao(d.origem);
+    recalcularPreviewFaccao();
+    renderizarTabelaItensFaccao();
+    executarAuditoriaFaccaoBackend();
+  }
+
+  function agendarAuditoriaFaccaoBackend() {
+    clearTimeout(_faccaoAuditTimer);
+    const d = window.dadosFaccaoAtual || {};
+    if (!Array.isArray(d.itens) || d.itens.length === 0) return;
+    _faccaoAuditTimer = setTimeout(() => {
+      executarAuditoriaFaccaoBackend();
+    }, 350);
+  }
+
+  async function executarAuditoriaFaccaoBackend() {
+    const d = _coletarEstadoModalFaccao();
+    window.dadosFaccaoAtual = d;
+    if (!Array.isArray(d.itens) || d.itens.length === 0) {
+      renderizarAuditoriaFaccaoModal();
+      renderizarTabelaItensFaccao();
+      return null;
+    }
+    if (!isBackendOnline) {
+      renderizarTabelaItensFaccao();
+      return null;
+    }
+
+    try {
+      const resp = await apiFetch(`${getApiV2Base()}/faccao/auditar`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          modelo: d.modelo || '',
+          faccionista_nome: d.faccionista_nome || '',
+          qtd_pecas: Number(d.qtd || 0),
+          vlr_mao_obra_peca: Number(d.vlr_peca || 0),
+          custo_esperado_peca: d.custo_esperado > 0 ? Number(d.custo_esperado) : null,
+          observacoes_romaneio: d.obs_romaneio || '',
+          titulo_id_atual: _faccaoTituloIdAlvo ? String(_faccaoTituloIdAlvo) : null,
+          numero_nf: d.remessa || '',
+          serie: d.serie || '',
+          chave_acesso: d.chave_acesso || '',
+          data_emissao: d.data_emissao || '',
+          cfop_principal: d.cfop_principal || '',
+          emit_cnpj: d.emit_cnpj || '',
+          dest_cnpj: d.dest_cnpj || '',
+          inf_cpl: d.inf_cpl || '',
+          valor_nf: Number(d.valor_nf || d.mp || 0),
+          itens: d.itens.map((x, i) => ({
+            numero_item: Number(x.numero_item || (i + 1)),
+            codigo_produto: String(x.codigo_produto || ''),
+            descricao: String(x.descricao || ''),
+            ncm: String(x.ncm || ''),
+            cfop: String(x.cfop || ''),
+            unidade: String(x.unidade || 'UN'),
+            quantidade: Number(x.quantidade || 0),
+            valor_unitario: Number(x.valor_unitario || 0),
+            valor_total: Number(x.valor_total || 0),
+          })),
+        }),
+      });
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        throw new Error(err.detail || 'Erro na auditoria de facção');
+      }
+      const data = await resp.json();
+      d.auditoria = data.auditoria || null;
+      window.dadosFaccaoAtual = d;
+      _salvarAuditoriaFaccaoLocal(d);
+      renderizarAuditoriaFaccaoModal();
+      renderizarTabelaItensFaccao();
+      atualizarBadgeFaccaoBtn();
+      return d.auditoria;
+    } catch (e) {
+      const fb = document.getElementById('fac-busca-feedback');
+      if (fb) {
+        fb.textContent = `Aviso na auditoria: ${e.message}`;
+        fb.style.color = '#b45309';
+      }
+      return null;
+    }
+  }
+
+  function _aplicarNfeCapturadaModal(resData) {
+    const nfe = resData?.nfe || {};
+    const d = _coletarEstadoModalFaccao();
+    const vNf = Number(nfe.valor_nf || nfe.valor_produtos || 0);
+    Object.assign(d, {
+      remessa: nfe.numero_nf || d.remessa || '',
+      chave_acesso: nfe.chave_acesso || d.chave_acesso || '',
+      data_emissao: nfe.data_emissao || d.data_emissao || '',
+      serie: nfe.serie || '',
+      cfop_principal: nfe.cfop_principal || '',
+      emit_cnpj: nfe.emit_cnpj || '',
+      emit_nome: nfe.emit_nome || '',
+      dest_cnpj: nfe.dest_cnpj || '',
+      dest_nome: nfe.dest_nome || '',
+      inf_cpl: nfe.inf_cpl || '',
+      valor_nf: vNf,
+      mp: vNf > 0 ? Number(vNf.toFixed(2)) : d.mp,
+      origem: resData?.origem || 'XML_LOCAL',
+      itens: Array.isArray(nfe.itens) ? nfe.itens : [],
+    });
+    window.dadosFaccaoAtual = d;
+    _preencherCamposModalFaccao(d);
+    const fb = document.getElementById('fac-busca-feedback');
+    if (fb) {
+      fb.textContent = `✓ NF ${d.remessa} carregada (${d.itens.length} itens • ${formatarMoeda(d.mp)})`;
+      fb.style.color = '#047857';
+    }
+    _salvarAuditoriaFaccaoLocal(d);
+    atualizarBadgeFaccaoBtn();
+    executarAuditoriaFaccaoBackend();
+  }
+
+  async function buscarRemessaFaccaoOnline() {
+    const chaveRaw = String(document.getElementById('fac-chave-nfe')?.value || '').replace(/\D/g, '');
+    const nfRaw = (document.getElementById('fac-nf-remessa')?.value || '').trim();
+    const dtEmi = (document.getElementById('fac-data-remessa')?.value || '').trim();
+    const fb = document.getElementById('fac-busca-feedback');
+    const btn = document.getElementById('btn-fac-buscar-online');
+
+    if (!chaveRaw && !nfRaw) {
+      alert('Informe a Chave de Acesso (44 dígitos) ou o Nº da NF 5901 para buscar.');
+      return;
+    }
+    if (chaveRaw && chaveRaw.length !== 44) {
+      alert(`A Chave de Acesso precisa ter 44 dígitos (digitado: ${chaveRaw.length}).`);
+      return;
+    }
+
+    if (btn) btn.disabled = true;
+    if (fb) {
+      fb.textContent = 'Consultando Cache SEFAZ / Certificado A1 / Linx Microvix B2C...';
+      fb.style.color = '#0369a1';
+    }
+    try {
+      const resp = await apiFetch(`${getApiV2Base()}/faccao/buscar-remessa`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chave_acesso: chaveRaw || null,
+          numero_nf: nfRaw || null,
+          data_emissao: dtEmi || null,
+          titulo_id_atual: _faccaoTituloIdAlvo ? String(_faccaoTituloIdAlvo) : null,
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(data.detail || `HTTP ${resp.status} ao buscar NF-e`);
+      }
+      _aplicarNfeCapturadaModal(data);
+    } catch (e) {
+      if (fb) {
+        fb.textContent = `✕ ${e.message}`;
+        fb.style.color = '#b91c1c';
+      }
+      alert('Não foi possível localizar a NF-e automaticamente:\n\n' + e.message);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function importarArquivoRemessaFaccao(event) {
+    const file = event?.target?.files?.[0];
+    if (!file) return;
+    const fb = document.getElementById('fac-busca-feedback');
+    if (fb) {
+      fb.textContent = `Lendo ${file.name}...`;
+      fb.style.color = '#0369a1';
+    }
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      if (_faccaoTituloIdAlvo) fd.append('titulo_id_atual', String(_faccaoTituloIdAlvo));
+      const resp = await apiFetch(`${getApiV2Base()}/faccao/importar-arquivo`, {
+        method: 'POST',
+        body: fd,
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(data.detail || `Erro ao ler ${file.name}`);
+      }
+      _aplicarNfeCapturadaModal(data);
+    } catch (e) {
+      if (fb) {
+        fb.textContent = `✕ ${e.message}`;
+        fb.style.color = '#b91c1c';
+      }
+      alert('Erro ao importar arquivo da NF 5901:\n\n' + e.message);
+    } finally {
+      if (event?.target) event.target.value = '';
+    }
+  }
+
+  async function gerarRelatorioPdfAuditoriaFaccao() {
+    let d = _coletarEstadoModalFaccao();
+    window.dadosFaccaoAtual = d;
+    if (Array.isArray(d.itens) && d.itens.length > 0 && isBackendOnline) {
+      await executarAuditoriaFaccaoBackend();
+      d = window.dadosFaccaoAtual || d;
+    }
+
+    const aud = d.auditoria || null;
+    const res = aud?.resumo || {};
+    const qtd = Number(res.qtd_pecas ?? d.qtd ?? 0);
+    const moPeca = Number(res.vlr_mao_obra_peca ?? d.vlr_peca ?? 0);
+    const totMo = Number(res.total_mao_obra ?? (qtd * moPeca));
+    const totMp = Number(res.total_mp ?? d.mp ?? 0);
+    const mpPeca = qtd > 0 ? (res.mp_por_peca ?? (totMp / qtd)) : 0;
+    const realPeca = Number(res.custo_real_peca ?? (mpPeca + moPeca));
+    const espPeca = (d.custo_esperado > 0) ? Number(d.custo_esperado) : (res.custo_esperado_peca || 0);
+    const deltaPeca = espPeca > 0 && qtd > 0 ? Number((realPeca - espPeca).toFixed(2)) : null;
+    const deltaLote = deltaPeca !== null ? Number((deltaPeca * qtd).toFixed(2)) : null;
+
+    const status = aud?.status_auditoria || (deltaPeca !== null && Math.abs(deltaPeca) >= 2 ? 'DIVERGENTE' : 'CONFORME');
+    const corStatus = status === 'DIVERGENTE' ? '#991b1b' : (status === 'ATENCAO' ? '#92400e' : '#166534');
+    const bgStatus = status === 'DIVERGENTE' ? '#fee2e2' : (status === 'ATENCAO' ? '#fef3c7' : '#dcfce7');
+    const ctxEmp = typeof obterContextoContaAutorizacao === 'function' ? obterContextoContaAutorizacao() : { nomeEmpresa: 'LALUA COMERCIO DE MODAS LTDA', cnpjFormatado: '' };
+    const agoraStr = new Date().toLocaleString('pt-BR');
+    const nfLabel = d.remessa ? _normalizarNfFaccao(d.remessa) : 'S/N';
+    const proto = `AUD-5901-${nfLabel}`;
+
+    const alertas = Array.isArray(aud?.alertas_gerais) ? aud.alertas_gerais : [];
+    const hips = Array.isArray(aud?.hipoteses_divergencia) ? aud.hipoteses_divergencia : [];
+    const itensList = (Array.isArray(aud?.itens_auditados) && aud.itens_auditados.length)
+      ? aud.itens_auditados
+      : (Array.isArray(d.itens) ? d.itens : []);
+
+    const blocoAlertasHtml = alertas.length
+      ? `<div class="sec">
+           <div class="sec-title">4. Inconsistências Apuradas &amp; Alertas (${alertas.length})</div>
+           ${alertas.map((a, i) => `
+             <div class="alerta-row alerta-${escapeHtml(String(a.severidade || 'INFO').toLowerCase())}">
+               <span class="sev-pill sev-${escapeHtml(String(a.severidade || 'INFO').toLowerCase())}">${escapeHtml(a.severidade || 'INFO')}</span>
+               <strong>${i + 1}. ${escapeHtml(a.titulo || '')}:</strong> ${escapeHtml(a.detalhe || '')}
+             </div>
+           `).join('')}
+           ${hips.length ? `
+             <div class="hip-box">
+               <div class="hip-title">Hipóteses Técnicas &amp; Causas Prováveis da Divergência</div>
+               <ul>${hips.map(h => `<li>${escapeHtml(h)}</li>`).join('')}</ul>
+             </div>
+           ` : ''}
+         </div>`
+      : `<div class="sec">
+           <div class="sec-title">4. Resultado da Auditoria</div>
+           <div class="alerta-row alerta-ok"><span class="sev-pill sev-ok">CONFORME</span> Nenhuma inconsistência detectada automaticamente na NF-e 5901.</div>
+         </div>`;
+
+    const linhasItensPdf = itensList.length
+      ? itensList.map((it, idx) => {
+          const q = Number(it.quantidade || 0);
+          const vu = Number(it.valor_unitario || 0);
+          const vt = Number(it.valor_total || 0);
+          const cons = qtd > 0 ? (q / qtd).toFixed(2) : '-';
+          const cPç = qtd > 0 ? formatarMoeda(vt / qtd) : '-';
+          const pct = totMp > 0 ? ((vt / totMp) * 100).toFixed(1) + '%' : '-';
+          const medHist = it.historico?.preco_medio > 0 ? `R$ ${Number(it.historico.preco_medio).toFixed(4)} (${it.historico.desvio_pct >= 0 ? '+' : ''}${Number(it.historico.desvio_pct).toFixed(1)}%)` : '-';
+          const diag = Array.isArray(it.alertas) && it.alertas.length ? it.alertas.map(a => a.mensagem).join(' | ') : 'Conforme';
+          const sevCls = String(it.severidade || 'OK').toLowerCase();
+          return `
+            <tr class="tr-${escapeHtml(sevCls)}">
+              <td><code>${escapeHtml(it.codigo_produto || String(it.numero_item || idx + 1))}</code></td>
+              <td><strong>${escapeHtml(it.descricao || '-')}</strong></td>
+              <td class="tc">${escapeHtml(it.unidade || 'UN')}</td>
+              <td class="tr">${q.toLocaleString('pt-BR', { maximumFractionDigits: 4 })}</td>
+              <td class="tr">${cons}</td>
+              <td class="tr">${vu.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}</td>
+              <td class="tr">${escapeHtml(medHist)}</td>
+              <td class="tr"><strong>${formatarMoeda(vt)}</strong></td>
+              <td class="tr">${cPç}<br><small>${pct}</small></td>
+              <td><span class="sev-pill sev-${escapeHtml(sevCls)}">${escapeHtml(it.severidade || 'OK')}</span> ${escapeHtml(diag)}</td>
+            </tr>
+          `;
+        }).join('')
+      : `<tr><td colspan="10" class="tc" style="padding:12px;color:#64748b;">Nenhum item detalhado importado para esta NF-e 5901 (informado apenas valor total de MP: ${formatarMoeda(totMp)}).</td></tr>`;
+
+    const obsPdf = (d.obs_romaneio || '').trim();
+    const safeTitle = `Laudo_Auditoria_Faccao_NF5901_${nfLabel}`;
+
+    const htmlDoc = `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <title>${escapeHtml(safeTitle)}</title>
+  <style id="jr-page-style">@page { size: A4 portrait; margin: 10mm; }</style>
+  <style>
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    html, body { margin: 0; padding: 0; background: #e2e8f0; color: #0f172a; font-family: 'Segoe UI', Arial, sans-serif; font-size: 10px; }
+    .jr-topbar { position: sticky; top: 0; z-index: 50; background: #0f172a; color: #fff; padding: 10px 20px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .jr-topbar-title { font-size: 12.5px; font-weight: 800; }
+    .jr-topbar-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .jr-btn { border: 1px solid #475569; background: #1e293b; color: #f8fafc; padding: 6px 12px; border-radius: 5px; font-size: 11px; font-weight: 700; cursor: pointer; }
+    .jr-btn-primary { background: #0284c7; border-color: #0369a1; }
+    .jr-btn-green { background: #059669; border-color: #047857; }
+    .jr-sheet { background: #fff; width: 190mm; max-width: 96vw; margin: 16px auto 28px auto; padding: 14px 18px; border-radius: 6px; box-shadow: 0 10px 28px rgba(15,23,42,0.18); }
+    .hdr { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 8px; margin-bottom: 10px; gap: 10px; }
+    .hdr h1 { margin: 0; font-size: 13.5px; font-weight: 900; color: #0f172a; text-transform: uppercase; }
+    .hdr .sub { font-size: 10px; color: #475569; margin-top: 2px; }
+    .status-box { padding: 6px 11px; border-radius: 6px; font-weight: 900; font-size: 11px; text-align: right; background: ${bgStatus}; color: ${corStatus}; border: 1px solid ${corStatus}; white-space: nowrap; }
+    .sec { margin-bottom: 10px; page-break-inside: avoid; }
+    .sec-title { font-size: 10.5px; font-weight: 800; color: #0f172a; background: #f1f5f9; border-left: 4px solid #4c1d95; padding: 4px 8px; margin-bottom: 6px; text-transform: uppercase; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .card { border: 1px solid #cbd5e1; border-radius: 5px; padding: 7px 9px; background: #fff; }
+    .kv { font-size: 9.8px; line-height: 1.45; }
+    .kv strong { color: #334155; }
+    .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
+    .kpi { border: 1px solid #cbd5e1; border-radius: 5px; padding: 6px 8px; text-align: center; background: #f8fafc; }
+    .kpi .k-lbl { font-size: 8.5px; font-weight: 800; color: #475569; text-transform: uppercase; }
+    .kpi .k-val { font-size: 13px; font-weight: 900; color: #0f172a; font-family: monospace; margin-top: 2px; }
+    .kpi .k-sub { font-size: 8.8px; color: #64748b; }
+    .alerta-row { padding: 5px 8px; border-radius: 4px; margin-bottom: 4px; font-size: 9.8px; line-height: 1.35; border: 1px solid #e2e8f0; }
+    .alerta-critico { background: #fef2f2; border-color: #fca5a5; }
+    .alerta-atencao { background: #fffbeb; border-color: #fcd34d; }
+    .alerta-info { background: #f0f9ff; border-color: #bae6fd; }
+    .alerta-ok { background: #f0fdf4; border-color: #86efac; }
+    .sev-pill { display: inline-block; padding: 1px 5px; border-radius: 3px; font-size: 8.2px; font-weight: 800; margin-right: 4px; }
+    .sev-critico { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
+    .sev-atencao { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
+    .sev-info { background: #e0f2fe; color: #075985; border: 1px solid #7dd3fc; }
+    .sev-ok { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
+    .hip-box { background: #fffbeb; border: 1px solid #fcd34d; border-radius: 5px; padding: 6px 9px; margin-top: 5px; }
+    .hip-title { font-size: 9.5px; font-weight: 800; color: #92400e; text-transform: uppercase; margin-bottom: 3px; }
+    .hip-box ul { margin: 0; padding-left: 16px; font-size: 9.5px; line-height: 1.4; }
+    table { width: 100%; border-collapse: collapse; font-size: 8.6px; }
+    th, td { border: 1px solid #cbd5e1; padding: 3.5px 4px; vertical-align: top; }
+    th { background: #0f172a; color: #fff; font-weight: 700; text-align: left; }
+    .tr { text-align: right; font-family: monospace; }
+    .tc { text-align: center; }
+    .tr-critico { background: #fef2f2; }
+    .tr-atencao { background: #fffbeb; }
+    .parecer-box { border: 1px dashed #94a3b8; border-radius: 5px; padding: 8px 10px; min-height: 44px; font-size: 9.5px; color: #475569; }
+    .signs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 22px; }
+    .sign-line { border-top: 1px solid #334155; padding-top: 4px; text-align: center; font-size: 9px; color: #334155; font-weight: 700; }
+    @media print {
+      html, body { background: #fff !important; }
+      .jr-topbar, .no-print { display: none !important; }
+      .jr-sheet { width: 100% !important; max-width: 100% !important; margin: 0 !important; padding: 0 !important; box-shadow: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="jr-topbar no-print">
+    <div class="jr-topbar-title">JR FinCloud • Laudo Executivo de Auditoria (NF-e 5901 &amp; Facção)</div>
+    <div class="jr-topbar-actions">
+      <button class="jr-btn" onclick="setOrient('portrait')">Retrato (A4)</button>
+      <button class="jr-btn" onclick="setOrient('landscape')">Paisagem (A4)</button>
+      <button class="jr-btn jr-btn-green" onclick="baixarHtml()">Baixar HTML</button>
+      <button class="jr-btn jr-btn-primary" onclick="window.print()">Imprimir / Salvar PDF</button>
+      <button class="jr-btn" onclick="window.close()">Fechar</button>
+    </div>
+  </div>
+
+  <div class="jr-sheet" id="jr-sheet-main">
+    <div class="hdr">
+      <div>
+        <h1>Laudo de Auditoria — Industrialização (CFOP 5901) &amp; Facção</h1>
+        <div class="sub"><strong>${escapeHtml(ctxEmp.nomeEmpresa || 'JR FinCloud')}</strong>${ctxEmp.cnpjFormatado ? ` • CNPJ: ${escapeHtml(ctxEmp.cnpjFormatado)}` : ''}</div>
+        <div class="sub">Protocolo: <strong>${escapeHtml(proto)}</strong> • Emitido em: ${escapeHtml(agoraStr)}</div>
+      </div>
+      <div class="status-box">STATUS: ${escapeHtml(status)}</div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">1. Ficha do Lote de Produção &amp; Documento Fiscal</div>
+      <div class="grid-2">
+        <div class="card kv">
+          <div><strong>Faccionista / Oficina:</strong> ${escapeHtml(d.faccionista_nome || '-')}</div>
+          <div><strong>Modelo / Peça:</strong> ${escapeHtml(d.modelo || '-')}</div>
+          <div><strong>Grade / Quantidade:</strong> ${qtd || 0} peça(s)</div>
+          <div><strong>Mão de Obra (Facção):</strong> ${formatarMoeda(moPeca)}/pç • Total: <strong>${formatarMoeda(totMo)}</strong></div>
+        </div>
+        <div class="card kv">
+          <div><strong>NF-e Remessa (5901):</strong> Nº ${escapeHtml(nfLabel)}${d.serie ? ` • Série ${escapeHtml(d.serie)}` : ''}</div>
+          <div><strong>Emissão / Origem:</strong> ${_formatarDataBrFac(d.data_emissao)} • ${escapeHtml(d.origem || 'Manual')}</div>
+          <div><strong>Total MP (NF-e 5901):</strong> <strong>${formatarMoeda(totMp)}</strong></div>
+          <div><strong>Chave de Acesso:</strong> <span style="font-family:monospace;font-size:8.6px;">${escapeHtml(_formatarChave44(d.chave_acesso))}</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">2. Quadro Financeiro Comparativo (CMV Direto por Peça)</div>
+      <div class="kpis">
+        <div class="kpi">
+          <div class="k-lbl">Matéria-Prima (5901)</div>
+          <div class="k-val">${formatarMoeda(mpPeca)}</div>
+          <div class="k-sub">Total lote: ${formatarMoeda(totMp)}</div>
+        </div>
+        <div class="kpi">
+          <div class="k-lbl">Mão de Obra (Facção)</div>
+          <div class="k-val">${formatarMoeda(moPeca)}</div>
+          <div class="k-sub">Total lote: ${formatarMoeda(totMo)}</div>
+        </div>
+        <div class="kpi">
+          <div class="k-lbl">Custo Direto Real / Pç</div>
+          <div class="k-val" style="color:#0369a1;">${formatarMoeda(realPeca)}</div>
+          <div class="k-sub">MP + Facção = ${formatarMoeda(totMp + totMo)}</div>
+        </div>
+        <div class="kpi">
+          <div class="k-lbl">Comparativo Romaneio</div>
+          <div class="k-val" style="color:${deltaPeca !== null && Math.abs(deltaPeca) >= 0.5 ? '#b91c1c' : '#166534'};">${deltaPeca !== null ? `${deltaPeca > 0 ? '+' : ''}${formatarMoeda(deltaPeca)}` : '-'}</div>
+          <div class="k-sub">${espPeca > 0 ? `Esperado: ${formatarMoeda(espPeca)} • Lote: ${deltaLote > 0 ? '+' : ''}${formatarMoeda(deltaLote || 0)}` : 'Esperado não informado'}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">3. Raio-X Item a Item da NF-e 5901</div>
+      <table>
+        <thead>
+          <tr>
+            <th>Cód.</th>
+            <th>Descrição do Insumo</th>
+            <th class="tc">UN</th>
+            <th class="tr">Qtd</th>
+            <th class="tr">Cons./pç</th>
+            <th class="tr">V.Unit (R$)</th>
+            <th class="tr">Média Hist.</th>
+            <th class="tr">Total NF</th>
+            <th class="tr">Custo/pç (% MP)</th>
+            <th>Status / Apontamento</th>
+          </tr>
+        </thead>
+        <tbody>${linhasItensPdf}</tbody>
+      </table>
+    </div>
+
+    ${blocoAlertasHtml}
+
+    ${obsPdf ? `
+      <div class="sec">
+        <div class="sec-title">5. Divergências &amp; Anotações do Romaneio Físico</div>
+        <div class="card kv">${escapeHtml(obsPdf).replace(/\n/g, '<br>')}</div>
+      </div>
+    ` : ''}
+
+    <div class="sec">
+      <div class="sec-title">${obsPdf ? '6' : '5'}. Parecer / Ação Corretiva (Produção / Expedição / Microvix)</div>
+      <div class="parecer-box">
+        Justificativa da divergência / ajuste de código, quantidade ou custo médio no Microvix:
+      </div>
+      <div class="signs">
+        <div class="sign-line">Financeiro / Auditoria<br>Data: ____/____/______</div>
+        <div class="sign-line">Produção / Ateliê<br>Data: ____/____/______</div>
+        <div class="sign-line">Expedição / Faturamento Microvix<br>Data: ____/____/______</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function setOrient(mode) {
+      document.getElementById('jr-page-style').textContent = '@page { size: A4 ' + mode + '; margin: 10mm; }';
+      document.getElementById('jr-sheet-main').style.width = (mode === 'landscape') ? '277mm' : '190mm';
+    }
+    function baixarHtml() {
+      var blob = new Blob([document.documentElement.outerHTML], { type: 'text/html;charset=utf-8' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = '${safeTitle}.html';
+      a.click();
+    }
+  <\/script>
+</body>
+</html>`;
+
+    const win = window.open('', '_blank');
+    if (win) {
+      win.document.open();
+      win.document.write(htmlDoc);
+      win.document.close();
+      win.focus();
+      return;
+    }
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    document.body.appendChild(iframe);
+    iframe.contentWindow.document.open();
+    iframe.contentWindow.document.write(htmlDoc);
+    iframe.contentWindow.document.close();
+    setTimeout(() => {
+      iframe.contentWindow.focus();
+      iframe.contentWindow.print();
+      setTimeout(() => { try { document.body.removeChild(iframe); } catch (_) {} }, 1500);
+    }, 200);
   }
 
   function limparDadosFaccaoModal() {
@@ -11386,14 +12429,11 @@
   }
 
   async function confirmarModalFaccao() {
-    const modelo = (document.getElementById('fac-modelo')?.value || '').trim();
-    const qtd = parseFloat(document.getElementById('fac-qtd')?.value) || 0;
-    const vlr_peca = parseFloat(document.getElementById('fac-vlr-peca')?.value) || 0;
-    const remessa = (document.getElementById('fac-nf-remessa')?.value || '').trim();
-    const mp = parseFloat(document.getElementById('fac-vlr-mp')?.value) || 0;
+    const dadosFac = _coletarEstadoModalFaccao();
+    const { modelo, qtd, vlr_peca, remessa, mp } = dadosFac;
     const atualizarBruto = Boolean(document.getElementById('fac-atualizar-bruto')?.checked);
 
-    const dadosFac = { modelo, qtd, vlr_peca, remessa, mp };
+    if (remessa) _salvarAuditoriaFaccaoLocal(dadosFac);
 
     if (_faccaoTituloIdAlvo) {
       const idAlvo = _faccaoTituloIdAlvo;
