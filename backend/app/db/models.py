@@ -668,6 +668,7 @@ class GnreGuia(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     mensagem_sefaz: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     pdf_b64: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     html_espelho: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    xml_nfe: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     titulo_id: Mapped[Optional[str]] = mapped_column(
         String(36), ForeignKey("titulos.id", ondelete="SET NULL"), nullable=True

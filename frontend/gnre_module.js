@@ -282,6 +282,9 @@
     if (_filtroStatus === "PENDENTES") {
       return _guias.filter((g) => ["PENDENTE_EMISSAO", "AGUARDANDO_DARE_SP", "PROCESSANDO"].includes(g.status));
     }
+    if (_filtroStatus === "EMITIDA") {
+      return _guias.filter((g) => ["EMITIDA", "LANCADO"].includes(g.status));
+    }
     return _guias.filter((g) => g.status === _filtroStatus);
   }
 
@@ -301,10 +304,11 @@
   function renderKpis() {
     const el = document.getElementById("gnre-kpis");
     if (!el) return;
+    const totalEmitidas = Number(_resumo.emitidas || 0) + Number(_resumo.lancadas || 0);
     el.innerHTML = `
       <div class="gnre-kpi"><span>Total Importadas</span><strong>${Number(_resumo.total_guias || 0)}</strong></div>
       <div class="gnre-kpi"><span>Pendentes / SP</span><strong style="color:#b45309;">${Number(_resumo.pendentes || 0)}</strong></div>
-      <div class="gnre-kpi"><span>Emitidas</span><strong style="color:#0f766e;">${Number(_resumo.emitidas || 0)}</strong></div>
+      <div class="gnre-kpi"><span>Emitidas</span><strong style="color:#0f766e;">${totalEmitidas}</strong></div>
       <div class="gnre-kpi"><span>Lançadas no CP</span><strong style="color:#166534;">${Number(_resumo.lancadas || 0)}</strong></div>
       <div class="gnre-kpi"><span>Valor Total DIFAL/FCP</span><strong>${fmtBRL(_resumo.valor_total || 0)}</strong></div>
     `;
@@ -325,6 +329,7 @@
         const ufCor = g.uf_favorecida === "SP" ? "#7c3aed" : g.uf_favorecida === "ES" ? "#0369a1" : "#0f766e";
         const barInfo = g.linha_digitavel || g.codigo_barras || g.numero_controle || "-";
         const acoes = [];
+        acoes.push(`<button type="button" class="gnre-btn" data-acao="nfe" data-id="${escHtml(g.id)}" style="background:#f1f5f9;border-color:#cbd5e1;color:#0f172a;padding:4px 7px;" title="Abrir DANFE / NF-e relacionada">📄 NF-e</button>`);
         if (g.tem_documento) {
           acoes.push(`<button type="button" class="gnre-btn" data-acao="doc" data-id="${escHtml(g.id)}" style="background:#e0f2fe;color:#0369a1;padding:4px 7px;" title="Abrir PDF ou Espelho">🖨️ Guia</button>`);
         }
@@ -376,6 +381,7 @@
         const acao = btn.getAttribute("data-acao");
         const id = btn.getAttribute("data-id");
         if (acao === "doc") abrirDocumentoGuia(id);
+        else if (acao === "nfe") abrirNfeGuia(id);
         else if (acao === "lancar") lancarGuiaIndividual(id);
         else if (acao === "excluir") excluirGuia(id);
       });
@@ -630,6 +636,22 @@
       setTimeout(() => URL.revokeObjectURL(url), 60000);
     } catch (e) {
       setStatusMsg(`Não foi possível abrir o documento: ${e.message}`, "erro");
+    }
+  }
+
+  async function abrirNfeGuia(guiaId) {
+    try {
+      const resp = await reqAuth(`${GNRE_API}/guias/${encodeURIComponent(guiaId)}/nfe`);
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        throw new Error(err.detail || `Erro HTTP ${resp.status}`);
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      window.open(url, "_blank", "noopener");
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) {
+      setStatusMsg(`Não foi possível abrir a NF-e: ${e.message}`, "erro");
     }
   }
 

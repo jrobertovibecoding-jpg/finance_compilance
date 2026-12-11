@@ -20,6 +20,7 @@ import time
 import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from typing import Any, Optional
 
 from pypdf import PdfReader, PdfWriter
@@ -1186,7 +1187,7 @@ def _extrair_dare_texto(texto: str, nome_arquivo: str = "") -> Optional[dict[str
     lin_dig: Optional[str] = None
     cod_bar: Optional[str] = None
 
-    m_ld = re.search(r"(?<!\d)(85[689](?:[\s\-]*\d){45})(?!\d)", texto)
+    m_ld = re.search(r"(?<!\d)(85[6-9](?:[\s\-]*\d){45})(?!\d)", texto)
     if m_ld:
         digs48 = re.sub(r"\D", "", m_ld.group(1))
         if len(digs48) == 48:
@@ -1194,7 +1195,7 @@ def _extrair_dare_texto(texto: str, nome_arquivo: str = "") -> Optional[dict[str
             cod_bar = f"{digs48[0:11]}{digs48[12:23]}{digs48[24:35]}{digs48[36:47]}"
 
     if not cod_bar:
-        m_44 = re.search(r"(?<!\d)(85[689]\d{41})(?!\d)", texto)
+        m_44 = re.search(r"(?<!\d)(85[6-9]\d{41})(?!\d)", texto)
         if m_44:
             cod_bar = m_44.group(1)
             lin_dig = montar_linha_digitavel_48_de_44(cod_bar)
@@ -1208,8 +1209,11 @@ def _extrair_dare_texto(texto: str, nome_arquivo: str = "") -> Optional[dict[str
         r"N[ºuúo°]*mero\s+da\s+Nota\s*Fiscal[\s:]*0*(\d{3,10})",
         r"NF-?e?\s*[nº°:\-]+\s*0*(\d{3,10})",
         r"Documento\s+de\s+Origem[\s:]*0*(\d{3,10})",
+        r"Docto(?:\s+de\s+Origem|\s+Principal)?[\s:\-º°]*0*(\d{3,10})",
+        r"N[º°o\.]?\s*(?:da\s*)?NF(?:-?e)?[\s:\-]*0*(\d{3,10})",
         r"Documento(?:\s+de\s+Origem)?\s*[:\-º°]*\s*0*(\d{3,10})",
         r"Ref(?:er[êe]ncia)?\s*[:\-]*\s*0*(\d{3,10})",
+        r"Observa[çc][õo]es[\s\S]{0,160}?(?:NF|NOTA)[^\d]{0,12}0*(\d{3,10})",
     ):
         m_nf = re.search(pat, texto, re.IGNORECASE)
         if m_nf:
@@ -1223,7 +1227,7 @@ def _extrair_dare_texto(texto: str, nome_arquivo: str = "") -> Optional[dict[str
 
     chave_nfe: Optional[str] = None
     for cand in re.findall(r"\b(\d{44})\b", texto):
-        if not re.match(r"^85[689]", cand) and cand != cod_bar and cand[20:22] == "55":
+        if not re.match(r"^85[6-9]", cand) and cand != cod_bar and cand[20:22] == "55":
             chave_nfe = cand
             break
 
@@ -1255,52 +1259,175 @@ def _extrair_dare_texto(texto: str, nome_arquivo: str = "") -> Optional[dict[str
     }
 
 
-def _extrair_dares_pdf_bytes(pdf_bytes: bytes, nome_arquivo: str) -> list[dict[str, Any]]:
-    reader = PdfReader(io.BytesIO(pdf_bytes))
-    itens: list[dict[str, Any]] = []
-    for idx, pg in enumerate(reader.pages):
-        txt = pg.extract_text() or ""
-        parsed = _extrair_dare_texto(txt, nome_arquivo)
-        if not parsed:
-            continue
-        if len(reader.pages) > 1:
-            writer = PdfWriter()
-            writer.add_page(pg)
-            buf = io.BytesIO()
-            writer.write(buf)
-            parsed["pdf_bytes"] = buf.getvalue()
-        else:
-            parsed["pdf_bytes"] = pdf_bytes
-        itens.append(parsed)
+def _extrair_texto_pdf_bruto(pdf_bytes: bytes) -> str:
+    """
+    Fallback resiliente para PDFs malformados/truncados da SEFAZ-SP (onde o pypdf
+    dispara 'Stream has ended unexpectedly'): descomprime streams zlib e extrai
+    strings literais/hexadecimais além de sequências imprimíveis brutas.
+    """
+    partes: list[str] = []
+    for m in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", pdf_bytes, re.DOTALL):
+        chunk = m.group(1)
+        data = chunk
+        for wbits in (zlib.MAX_WBITS, -zlib.MAX_WBITS):
+            try:
+                data = zlib.decompress(chunk, wbits)
+                break
+            except zlib.error:
+                continue
 
-    if not itens and len(reader.pages) > 1:
-        full_txt = "\n".join((pg.extract_text() or "") for pg in reader.pages)
-        parsed = _extrair_dare_texto(full_txt, nome_arquivo)
-        if parsed:
-            parsed["pdf_bytes"] = pdf_bytes
-            itens.append(parsed)
-    return itens
+        for raw_lit in re.findall(rb"\(([^()\\]*(?:\\.[^()\\]*)*)\)", data):
+            txt_lit = raw_lit.decode("latin-1", errors="ignore")
+            txt_lit = (
+                txt_lit.replace(r"\(", "(")
+                .replace(r"\)", ")")
+                .replace(r"\\", "\\")
+                .replace(r"\n", "\n")
+                .replace(r"\r", " ")
+                .replace(r"\t", " ")
+            )
+            if txt_lit.strip():
+                partes.append(txt_lit)
+
+        for raw_hex in re.findall(rb"<([0-9A-Fa-f]{4,})>", data):
+            hex_str = raw_hex.decode("ascii", errors="ignore")
+            if len(hex_str) % 2:
+                hex_str = hex_str[:-1]
+            try:
+                b_hex = bytes.fromhex(hex_str)
+            except ValueError:
+                continue
+            if b_hex.startswith(b"\xfe\xff"):
+                txt_hex = b_hex[2:].decode("utf-16-be", errors="ignore")
+            elif len(b_hex) >= 2 and b_hex[0] == 0 and any(b_hex[1::2]):
+                txt_hex = b_hex.decode("utf-16-be", errors="ignore")
+            else:
+                txt_hex = b_hex.decode("latin-1", errors="ignore")
+            if txt_hex.strip():
+                partes.append(txt_hex)
+
+        for run in re.findall(rb"[\x20-\x7e\xc0-\xff]{4,}", data):
+            s = run.decode("latin-1", errors="ignore").strip()
+            if s:
+                partes.append(s)
+
+    for run in re.findall(rb"[\x20-\x7e\xc0-\xff]{4,}", pdf_bytes):
+        s = run.decode("latin-1", errors="ignore").strip()
+        if s:
+            partes.append(s)
+
+    return "\n".join(partes)
+
+
+def _extrair_dares_pdf_bytes(pdf_bytes: bytes, nome_arquivo: str) -> list[dict[str, Any]]:
+    buf_base = pdf_bytes
+    idx_pdf = buf_base[:8192].find(b"%PDF-")
+    if idx_pdf > 0:
+        buf_base = buf_base[idx_pdf:]
+
+    candidatos: list[bytes] = [buf_base]
+    last_eof = buf_base.rfind(b"%%EOF")
+    if last_eof > 0:
+        trimmed = buf_base[: last_eof + 5]
+        if trimmed != buf_base:
+            candidatos.append(trimmed)
+    else:
+        candidatos.append(buf_base + b"\n%%EOF\n")
+
+    for cand in candidatos:
+        try:
+            reader = PdfReader(io.BytesIO(cand), strict=False)
+            num_pages = len(reader.pages)
+            itens: list[dict[str, Any]] = []
+            textos_pg: list[str] = []
+            for pg in reader.pages:
+                try:
+                    txt = pg.extract_text() or ""
+                except Exception:
+                    txt = ""
+                textos_pg.append(txt)
+                parsed = _extrair_dare_texto(txt, nome_arquivo)
+                if not parsed:
+                    continue
+                if num_pages > 1:
+                    try:
+                        writer = PdfWriter()
+                        writer.add_page(pg)
+                        buf = io.BytesIO()
+                        writer.write(buf)
+                        parsed["pdf_bytes"] = buf.getvalue()
+                    except Exception:
+                        parsed["pdf_bytes"] = buf_base
+                else:
+                    parsed["pdf_bytes"] = buf_base
+                itens.append(parsed)
+
+            if not itens and num_pages > 1:
+                full_txt = "\n".join(textos_pg)
+                parsed = _extrair_dare_texto(full_txt, nome_arquivo)
+                if parsed:
+                    parsed["pdf_bytes"] = buf_base
+                    itens.append(parsed)
+
+            if itens:
+                return itens
+        except Exception:
+            continue
+
+    raw_txt = _extrair_texto_pdf_bruto(buf_base)
+    parsed_raw = _extrair_dare_texto(raw_txt, nome_arquivo)
+    if parsed_raw:
+        parsed_raw["pdf_bytes"] = buf_base
+        return [parsed_raw]
+    return []
 
 
 def parse_retorno_dare_sp(raw_bytes: bytes, filename: str = "") -> list[dict[str, Any]]:
-    """Extrai guias DARE-SP de um arquivo .zip (com múltiplos PDFs) ou .pdf único."""
+    """Extrai guias DARE-SP de um arquivo .zip (com múltiplos PDFs/ZIPs) ou .pdf único, tolerando PDFs parciais."""
     if not raw_bytes:
         raise ValueError("Arquivo DARE-SP vazio.")
 
     resultados: list[dict[str, Any]] = []
+    erros_arq: list[str] = []
+
+    def _processar_zip(zip_bytes: bytes, depth: int = 0) -> None:
+        if depth > 3:
+            return
+        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+            for info in zf.infolist():
+                if info.is_dir() or info.filename.startswith("__MACOSX"):
+                    continue
+                fn_low = info.filename.lower()
+                try:
+                    entry_buf = zf.read(info.filename)
+                except Exception as exc:
+                    erros_arq.append(f"{os.path.basename(info.filename)}: {exc}")
+                    continue
+                if not entry_buf:
+                    continue
+                try:
+                    if fn_low.endswith(".zip") or entry_buf[:4] == b"PK\x03\x04":
+                        _processar_zip(entry_buf, depth=depth + 1)
+                    elif fn_low.endswith(".pdf") or entry_buf[:4] == b"%PDF":
+                        resultados.extend(_extrair_dares_pdf_bytes(entry_buf, info.filename))
+                    elif fn_low.endswith((".txt", ".xml", ".html", ".htm")):
+                        txt_e = entry_buf.decode("utf-8", errors="ignore")
+                        p_e = _extrair_dare_texto(txt_e, info.filename)
+                        if p_e:
+                            resultados.append(p_e)
+                except Exception as exc:
+                    erros_arq.append(f"{os.path.basename(info.filename)}: {exc}")
+
     is_zip = raw_bytes[:4] == b"PK\x03\x04" or filename.lower().endswith(".zip")
     if is_zip:
-        with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
-            for info in zf.infolist():
-                if info.is_dir() or not info.filename.lower().endswith(".pdf"):
-                    continue
-                pdf_buf = zf.read(info.filename)
-                resultados.extend(_extrair_dares_pdf_bytes(pdf_buf, info.filename))
-    elif filename.lower().endswith(".pdf") or raw_bytes[:4] == b"%PDF":
+        _processar_zip(raw_bytes, depth=0)
+    elif filename.lower().endswith(".pdf") or b"%PDF-" in raw_bytes[:8192]:
         resultados.extend(_extrair_dares_pdf_bytes(raw_bytes, filename or "dare_sp.pdf"))
     else:
         raise ValueError("Formato inválido. Envie o .ZIP ou .PDF gerado no portal DARE-SP.")
 
+    if not resultados and erros_arq:
+        raise ValueError(" ; ".join(erros_arq[:3]))
     return resultados
 
 
@@ -1815,6 +1942,324 @@ def _ordenar_guias_uf_nf(guias: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(guias, key=_key)
 
 
+CSS_DANFE_NFE = """
+.danfe-doc { border: 1.5px solid #0f172a; background: #fff; color: #0f172a; font-family: Arial, Helvetica, sans-serif; margin-bottom: 14px; page-break-inside: avoid; }
+.danfe-canhoto { display: grid; grid-template-columns: 1fr 140px; border-bottom: 1.5px dashed #334155; font-size: 7.5px; }
+.danfe-canhoto-esq { border-right: 1px solid #0f172a; display: flex; flex-direction: column; }
+.danfe-canhoto-top { padding: 3px 6px; border-bottom: 1px solid #0f172a; }
+.danfe-canhoto-bot { display: grid; grid-template-columns: 130px 1fr; flex: 1; }
+.danfe-canhoto-bot > div { padding: 3px 6px; }
+.danfe-canhoto-bot > div:first-child { border-right: 1px solid #0f172a; }
+.danfe-canhoto-dir { padding: 4px 6px; text-align: center; display: flex; flex-direction: column; justify-content: center; font-weight: 700; }
+.danfe-head { display: grid; grid-template-columns: 1.35fr 0.7fr 1.45fr; border-bottom: 1px solid #0f172a; }
+.danfe-head > div { padding: 5px 7px; border-right: 1px solid #0f172a; }
+.danfe-head > div:last-child { border-right: none; }
+.danfe-box-hdr { background: #f1f5f9; font-size: 7.5px; font-weight: 800; text-transform: uppercase; color: #0f172a; padding: 3px 6px; border-bottom: 1px solid #0f172a; letter-spacing: .3px; }
+.danfe-grid { display: grid; border-bottom: 1px solid #0f172a; }
+.danfe-c { padding: 3px 6px; border-right: 1px solid #94a3b8; min-width: 0; }
+.danfe-c:last-child { border-right: none; }
+.danfe-lbl { display: block; font-size: 6.8px; font-weight: 700; text-transform: uppercase; color: #475569; margin-bottom: 1px; }
+.danfe-val { font-size: 8.8px; font-weight: 700; color: #0f172a; word-break: break-word; }
+.danfe-val-num { font-size: 8.8px; font-weight: 700; color: #0f172a; text-align: right; font-variant-numeric: tabular-nums; }
+.danfe-tbl { width: 100%; border-collapse: collapse; font-size: 7.8px; }
+.danfe-tbl th { background: #e2e8f0; color: #0f172a; padding: 3px 4px; border-bottom: 1px solid #0f172a; border-right: 1px solid #cbd5e1; font-size: 7.2px; text-transform: uppercase; text-align: left; }
+.danfe-tbl td { padding: 3px 4px; border-bottom: 1px solid #e2e8f0; border-right: 1px solid #e2e8f0; vertical-align: top; }
+.danfe-tbl th:last-child, .danfe-tbl td:last-child { border-right: none; }
+.danfe-difal-pill { background: #f0fdfa; border: 1px solid #0f766e; padding: 4px 6px; margin: 4px 6px; border-radius: 3px; font-size: 8px; color: #115e59; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+"""
+
+
+def _xml_child_by_name(node: Optional[ET.Element], name: str) -> Optional[ET.Element]:
+    if node is None:
+        return None
+    for child in node:
+        if child.tag.split("}")[-1] == name:
+            return child
+    return None
+
+
+def _xml_children_by_name(node: Optional[ET.Element], name: str) -> list[ET.Element]:
+    if node is None:
+        return []
+    return [child for child in node if child.tag.split("}")[-1] == name]
+
+
+def _xml_txt(node: Optional[ET.Element], *path: str, default: str = "") -> str:
+    cur = node
+    for part in path:
+        cur = _xml_child_by_name(cur, part)
+        if cur is None:
+            return default
+    return (cur.text or "").strip() or default
+
+
+def _bloco_danfe_nfe_interno(xml_nfe: Optional[str], guia: Optional[dict[str, Any]] = None) -> str:
+    g = guia or {}
+
+    def _fnum(v: Any) -> str:
+        try:
+            num = float(str(v or "0").replace(",", "."))
+        except Exception:
+            num = 0.0
+        return f"{num:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+    def _fqtd(v: Any) -> str:
+        try:
+            num = float(str(v or "0").replace(",", "."))
+        except Exception:
+            num = 0.0
+        return f"{num:,.4f}".rstrip("0").rstrip(",").replace(",", "X").replace(".", ",").replace("X", ".") or "0"
+
+    inf_nfe: Optional[ET.Element] = None
+    prot_nfe: Optional[ET.Element] = None
+    if xml_nfe and "<" in str(xml_nfe):
+        try:
+            root = ET.fromstring(str(xml_nfe).strip())
+            if root.tag.split("}")[-1] == "infNFe":
+                inf_nfe = root
+            elif root.tag.split("}")[-1] == "NFe":
+                inf_nfe = _xml_child_by_name(root, "infNFe")
+            else:
+                nfe_el = _xml_child_by_name(root, "NFe")
+                inf_nfe = _xml_child_by_name(nfe_el, "infNFe")
+                if inf_nfe is None:
+                    for el in root.iter():
+                        if el.tag.split("}")[-1] == "infNFe":
+                            inf_nfe = el
+                            break
+                prot_el = _xml_child_by_name(root, "protNFe")
+                prot_nfe = _xml_child_by_name(prot_el, "infProt")
+        except Exception:
+            inf_nfe = None
+
+    chave = re.sub(r"\D", "", str(g.get("chave_nfe") or ""))
+    if inf_nfe is not None:
+        id_attr = inf_nfe.attrib.get("Id", "")
+        if id_attr.upper().startswith("NFE") and len(id_attr) >= 47:
+            chave = re.sub(r"\D", "", id_attr)
+    chave_fmt = " ".join(chave[i : i + 4] for i in range(0, len(chave), 4)) if len(chave) == 44 else (chave or "-")
+    svg_ch = gerar_svg_i25(chave) if len(chave) == 44 else ""
+
+    ide = _xml_child_by_name(inf_nfe, "ide")
+    emit = _xml_child_by_name(inf_nfe, "emit")
+    dest = _xml_child_by_name(inf_nfe, "dest")
+    icms_tot = _xml_child_by_name(_xml_child_by_name(inf_nfe, "total"), "ICMSTot")
+    inf_adic = _xml_child_by_name(inf_nfe, "infAdic")
+
+    num_nf = _xml_txt(ide, "nNF") or str(g.get("numero_nf") or "-")
+    serie_nf = _xml_txt(ide, "serie") or str(g.get("serie_nf") or "1")
+    nat_op = _xml_txt(ide, "natOp") or "VENDA DE MERCADORIA (OPERAÇÃO INTERESTADUAL)"
+    tp_nf = _xml_txt(ide, "tpNF", default="1")
+    dt_emi = (_xml_txt(ide, "dhEmi") or _xml_txt(ide, "dEmi") or str(g.get("data_emissao_nf") or ""))[:10]
+
+    emit_nome = _xml_txt(emit, "xNome") or str(g.get("emit_razao") or "-")
+    emit_cnpj = _fmt_cnpj_cpf(_xml_txt(emit, "CNPJ") or _xml_txt(emit, "CPF") or g.get("emit_cnpj"))
+    emit_ie = _xml_txt(emit, "IE", default="-")
+    end_emit = _xml_child_by_name(emit, "enderEmit")
+    if end_emit is not None:
+        emit_end_str = ", ".join(p for p in [_xml_txt(end_emit, "xLgr"), _xml_txt(end_emit, "nro"), _xml_txt(end_emit, "xBairro")] if p)
+        emit_mun_uf = " - ".join(p for p in [_xml_txt(end_emit, "xMun"), _xml_txt(end_emit, "UF")] if p)
+        emit_cep = _fmt_cep(_xml_txt(end_emit, "CEP"))
+    else:
+        emit_end_str = str(g.get("emit_endereco") or "-")
+        emit_mun_uf = " - ".join(p for p in [str(g.get("emit_municipio") or "").strip(), str(g.get("emit_uf") or "").strip()] if p)
+        emit_cep = _fmt_cep(g.get("emit_cep"))
+
+    dest_nome = _xml_txt(dest, "xNome") or str(g.get("dest_nome") or "-")
+    dest_doc = _fmt_cnpj_cpf(_xml_txt(dest, "CNPJ") or _xml_txt(dest, "CPF") or g.get("dest_doc"))
+    dest_ie = _xml_txt(dest, "IE", default="ISENTO / NÃO CONTRIB.")
+    end_dest = _xml_child_by_name(dest, "enderDest")
+    if end_dest is not None:
+        dest_end_str = ", ".join(p for p in [_xml_txt(end_dest, "xLgr"), _xml_txt(end_dest, "nro"), _xml_txt(end_dest, "xBairro")] if p)
+        dest_mun = _xml_txt(end_dest, "xMun") or str(g.get("dest_municipio") or "")
+        dest_uf = _xml_txt(end_dest, "UF") or str(g.get("uf_favorecida") or "")
+        dest_cep = _fmt_cep(_xml_txt(end_dest, "CEP"))
+    else:
+        dest_end_str = "-"
+        dest_mun = str(g.get("dest_municipio") or "")
+        dest_uf = str(g.get("uf_favorecida") or "")
+        dest_cep = "-"
+
+    v_bc = _xml_txt(icms_tot, "vBC", default="0")
+    v_icms = _xml_txt(icms_tot, "vICMS", default="0")
+    v_prod = _xml_txt(icms_tot, "vProd", default="0")
+    v_frete = _xml_txt(icms_tot, "vFrete", default="0")
+    v_desc = _xml_txt(icms_tot, "vDesc", default="0")
+    v_nf = _xml_txt(icms_tot, "vNF", default="0")
+    v_difal = _xml_txt(icms_tot, "vICMSUFDest") or str(g.get("valor_difal") or "0")
+    v_fcp = _xml_txt(icms_tot, "vFCPUFDest") or str(g.get("valor_fcp") or "0")
+    v_guia_tot = float(g.get("valor_total") or 0) or (float(v_difal or 0) + float(v_fcp or 0))
+
+    n_prot = _xml_txt(prot_nfe, "nProt")
+    dh_rec = _xml_txt(prot_nfe, "dhRecbto")[:19].replace("T", " ")
+    prot_txt = f"{n_prot} • {dh_rec}" if n_prot else (f"Chave {chave[:12]}..." if chave else "Não informado")
+    inf_cpl = _xml_txt(inf_adic, "infCpl") or str(g.get("mensagem_sefaz") or "")
+
+    itens_xml = _xml_children_by_name(inf_nfe, "det")
+    if itens_xml:
+        linhas_prod = []
+        for det in itens_xml:
+            prod = _xml_child_by_name(det, "prod")
+            linhas_prod.append(
+                f"""<tr>
+                  <td>{html.escape(_xml_txt(prod, 'cProd', default='-'))}</td>
+                  <td>{html.escape(_xml_txt(prod, 'xProd', default='-'))}</td>
+                  <td style="text-align:center;">{html.escape(_xml_txt(prod, 'NCM', default='-'))}</td>
+                  <td style="text-align:center;">{html.escape(_xml_txt(prod, 'CFOP', default='-'))}</td>
+                  <td style="text-align:center;">{html.escape(_xml_txt(prod, 'uCom', default='UN'))}</td>
+                  <td style="text-align:right;">{_fqtd(_xml_txt(prod, 'qCom', default='0'))}</td>
+                  <td style="text-align:right;">{_fnum(_xml_txt(prod, 'vUnCom', default='0'))}</td>
+                  <td style="text-align:right;font-weight:700;">{_fnum(_xml_txt(prod, 'vProd', default='0'))}</td>
+                </tr>"""
+            )
+        tabela_itens_html = "".join(linhas_prod)
+    else:
+        tabela_itens_html = (
+            '<tr><td colspan="8" style="text-align:center;color:#64748b;padding:8px;">'
+            'Resumo fiscal da NF-e — XML completo dos itens disponível ao ressincronizar a NF-e.'
+            '</td></tr>'
+        )
+
+    aviso_resumo = (
+        '<div style="background:#fef3c7;border-bottom:1px solid #f59e0b;color:#92400e;font-size:7.5px;padding:3px 6px;font-weight:700;">'
+        'Resumo fiscal da NF-e — XML completo disponível ao ressincronizar no Emissor GNRE / SEFAZ DFe.'
+        '</div>'
+        if inf_nfe is None
+        else ""
+    )
+
+    return f"""<div class="danfe-doc">
+  {aviso_resumo}
+  <div class="danfe-canhoto">
+    <div class="danfe-canhoto-esq">
+      <div class="danfe-canhoto-top">RECEBEMOS DE <strong>{html.escape(emit_nome)}</strong> OS PRODUTOS CONSTANTES DA NOTA FISCAL ELETRÔNICA INDICADA AO LADO — DESTINATÁRIO: <strong>{html.escape(dest_nome)}</strong></div>
+      <div class="danfe-canhoto-bot">
+        <div><span class="danfe-lbl">Data de Recebimento</span>&nbsp;</div>
+        <div><span class="danfe-lbl">Identificação e Assinatura do Recebedor</span>&nbsp;</div>
+      </div>
+    </div>
+    <div class="danfe-canhoto-dir">
+      <div style="font-size:9px;">NF-e</div>
+      <div>Nº {html.escape(num_nf)}</div>
+      <div>Série {html.escape(serie_nf)}</div>
+    </div>
+  </div>
+  <div class="danfe-head">
+    <div>
+      <div style="font-size:10px;font-weight:800;margin-bottom:2px;">{html.escape(emit_nome)}</div>
+      <div style="font-size:8px;color:#334155;">{html.escape(emit_end_str)}</div>
+      <div style="font-size:8px;color:#334155;">{html.escape(emit_mun_uf)}{f' • CEP {html.escape(emit_cep)}' if emit_cep and emit_cep != '-' else ''}</div>
+      <div style="font-size:8px;margin-top:2px;"><strong>CNPJ:</strong> {html.escape(emit_cnpj)} • <strong>IE:</strong> {html.escape(emit_ie)}</div>
+    </div>
+    <div style="text-align:center;">
+      <div style="font-size:11px;font-weight:900;letter-spacing:.6px;">DANFE</div>
+      <div style="font-size:7px;line-height:1.2;">Documento Auxiliar da Nota Fiscal Eletrônica</div>
+      <div style="font-size:7.8px;margin:3px 0;"><strong>{html.escape(tp_nf)}</strong> - {('SAÍDA' if tp_nf == '1' else 'ENTRADA')}</div>
+      <div style="font-size:9.5px;font-weight:800;">Nº {html.escape(num_nf)}</div>
+      <div style="font-size:8px;">Série {html.escape(serie_nf)}</div>
+    </div>
+    <div>
+      <div style="text-align:center;margin-bottom:3px;">{svg_ch}</div>
+      <span class="danfe-lbl">Chave de Acesso da NF-e</span>
+      <div style="font-family:monospace;font-size:7.8px;font-weight:700;word-break:break-word;margin-bottom:3px;">{html.escape(chave_fmt)}</div>
+      <span class="danfe-lbl">Protocolo de Autorização de Uso</span>
+      <div style="font-size:7.6px;font-weight:700;">{html.escape(prot_txt)}</div>
+    </div>
+  </div>
+  <div class="danfe-grid" style="grid-template-columns: 2fr 1fr 1fr;">
+    <div class="danfe-c"><span class="danfe-lbl">Natureza da Operação</span><div class="danfe-val">{html.escape(nat_op)}</div></div>
+    <div class="danfe-c"><span class="danfe-lbl">Data de Emissão</span><div class="danfe-val">{_fmt_data_br_gnre(dt_emi)}</div></div>
+    <div class="danfe-c"><span class="danfe-lbl">UF Destino / Guia Vinculada</span><div class="danfe-val">{html.escape(dest_uf or '-')} • {html.escape(str(g.get('tipo_guia') or 'GNRE'))}</div></div>
+  </div>
+  <div class="danfe-box-hdr">Destinatário / Remetente</div>
+  <div class="danfe-grid" style="grid-template-columns: 2fr 1fr 0.9fr;">
+    <div class="danfe-c"><span class="danfe-lbl">Nome / Razão Social</span><div class="danfe-val">{html.escape(dest_nome)}</div></div>
+    <div class="danfe-c"><span class="danfe-lbl">CNPJ / CPF</span><div class="danfe-val">{html.escape(dest_doc)}</div></div>
+    <div class="danfe-c"><span class="danfe-lbl">Inscrição Estadual</span><div class="danfe-val">{html.escape(dest_ie)}</div></div>
+  </div>
+  <div class="danfe-grid" style="grid-template-columns: 1.8fr 1fr 0.45fr 0.65fr;">
+    <div class="danfe-c"><span class="danfe-lbl">Endereço</span><div class="danfe-val">{html.escape(dest_end_str)}</div></div>
+    <div class="danfe-c"><span class="danfe-lbl">Município</span><div class="danfe-val">{html.escape(dest_mun or '-')}</div></div>
+    <div class="danfe-c"><span class="danfe-lbl">UF</span><div class="danfe-val">{html.escape(dest_uf or '-')}</div></div>
+    <div class="danfe-c"><span class="danfe-lbl">CEP</span><div class="danfe-val">{html.escape(dest_cep)}</div></div>
+  </div>
+  <div class="danfe-box-hdr">Cálculo do Imposto &amp; DIFAL / FCP da Guia</div>
+  <div class="danfe-grid" style="grid-template-columns: repeat(6, 1fr);">
+    <div class="danfe-c"><span class="danfe-lbl">Base Cálc. ICMS</span><div class="danfe-val-num">R$ {_fnum(v_bc)}</div></div>
+    <div class="danfe-c"><span class="danfe-lbl">Valor ICMS</span><div class="danfe-val-num">R$ {_fnum(v_icms)}</div></div>
+    <div class="danfe-c"><span class="danfe-lbl">Valor Produtos</span><div class="danfe-val-num">R$ {_fnum(v_prod)}</div></div>
+    <div class="danfe-c"><span class="danfe-lbl">Valor Frete</span><div class="danfe-val-num">R$ {_fnum(v_frete)}</div></div>
+    <div class="danfe-c"><span class="danfe-lbl">Desconto</span><div class="danfe-val-num">R$ {_fnum(v_desc)}</div></div>
+    <div class="danfe-c"><span class="danfe-lbl">Valor Total NF-e</span><div class="danfe-val-num">R$ {_fnum(v_nf)}</div></div>
+  </div>
+  <div class="danfe-difal-pill">
+    <span><strong>ICMS UF Destino (DIFAL):</strong> R$ {_fnum(v_difal)}</span>
+    <span><strong>FCP UF Destino:</strong> R$ {_fnum(v_fcp)}</span>
+    <span><strong>Total da Guia ({html.escape(dest_uf or '-')}):</strong> R$ {_fnum(v_guia_tot)}</span>
+    <span><strong>Cód. Barras / Controle Guia:</strong> {html.escape(str(g.get('linha_digitavel') or g.get('codigo_barras') or g.get('numero_controle') or '-'))}</span>
+  </div>
+  <div class="danfe-box-hdr">Dados dos Produtos / Serviços</div>
+  <table class="danfe-tbl">
+    <thead>
+      <tr>
+        <th style="width:65px;">Cód. Prod</th>
+        <th>Descrição do Produto / Serviço</th>
+        <th style="width:55px;text-align:center;">NCM</th>
+        <th style="width:38px;text-align:center;">CFOP</th>
+        <th style="width:30px;text-align:center;">Un</th>
+        <th style="width:50px;text-align:right;">Qtd.</th>
+        <th style="width:65px;text-align:right;">Vlr. Unit.</th>
+        <th style="width:68px;text-align:right;">Vlr. Total</th>
+      </tr>
+    </thead>
+    <tbody>{tabela_itens_html}</tbody>
+  </table>
+  <div style="padding:4px 6px;border-top:1px solid #0f172a;font-size:7.6px;">
+    <span class="danfe-lbl">Dados Adicionais / Informações Complementares</span>
+    <div style="color:#334155;">{html.escape(inf_cpl or '-')}</div>
+  </div>
+</div>"""
+
+
+def gerar_danfe_html_nfe(xml_nfe: Optional[str], guia: Optional[dict[str, Any]] = None) -> str:
+    g = guia or {}
+    bloco = _bloco_danfe_nfe_interno(xml_nfe, g)
+    nf_num = html.escape(str(g.get("numero_nf") or "-"))
+    uf_fav = html.escape(str(g.get("uf_favorecida") or "-"))
+    return f"""<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>DANFE NF-e {nf_num} ({uf_fav})</title>
+  <style>@page {{ size: A4 portrait; margin: 8mm; }}</style>
+  <style>
+    * {{ box-sizing: border-box; }}
+    body {{ font-family: Arial, Helvetica, sans-serif; margin: 0; padding: 0; background: #e2e8f0; color: #0f172a; }}
+    .topbar {{ position: sticky; top: 0; z-index: 40; background: #0f172a; color: #fff; padding: 8px 16px; display: flex; justify-content: space-between; align-items: center; }}
+    .topbar .btn {{ border: 1px solid #475569; background: #1e293b; color: #fff; padding: 5px 11px; border-radius: 4px; font-size: 11px; font-weight: 700; cursor: pointer; }}
+    .topbar .btn-p {{ background: #0f766e; border-color: #14b8a6; }}
+    .sheet {{ width: 210mm; max-width: 100%; margin: 12px auto; background: #fff; padding: 7mm 8mm; box-shadow: 0 10px 28px rgba(15,23,42,.22); }}
+    {CSS_DANFE_NFE}
+    @media print {{
+      body {{ background: #fff; }}
+      .topbar {{ display: none !important; }}
+      .sheet {{ width: 100%; margin: 0; padding: 0; box-shadow: none; }}
+    }}
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div style="font-size:12px;font-weight:700;">DANFE NF-e {nf_num} • UF Destino {uf_fav}</div>
+    <div style="display:flex;gap:8px;">
+      <button class="btn btn-p" onclick="window.print()">Imprimir / Salvar PDF</button>
+      <button class="btn" onclick="window.close()">Fechar</button>
+    </div>
+  </div>
+  <div class="sheet">{bloco}</div>
+</body>
+</html>"""
+
+
 def gerar_relatorio_html_lote_gnre(
     guias: list[dict[str, Any]],
     dados_empresa: dict[str, Any],
@@ -1872,6 +2317,17 @@ def gerar_relatorio_html_lote_gnre(
         for g in ordenadas
         if not g.get("pdf_b64") and (g.get("codigo_barras") or g.get("linha_digitavel"))
     ]
+    bloco_danfes_lista = [
+        '<div style="page-break-before:always;"></div>' + _bloco_danfe_nfe_interno(g.get("xml_nfe"), g)
+        for g in ordenadas
+    ]
+    bloco_danfes = ""
+    if bloco_danfes_lista:
+        bloco_danfes = (
+            '<div class="sec"><div class="sec-title">3. Notas Fiscais Eletrônicas Relacionadas (DANFEs)</div>'
+            + "".join(bloco_danfes_lista)
+            + "</div>"
+        )
     bloco_espelhos = ""
     if espelhos_sem_pdf:
         bloco_espelhos = (
@@ -1909,6 +2365,7 @@ def gerar_relatorio_html_lote_gnre(
     th {{ background: #0f766e; color: #fff; padding: 5px 6px; text-align: left; font-size: 8.4px; text-transform: uppercase; }}
     td {{ padding: 4.5px 6px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }}
     {CSS_ESPELHO_GNRE_OFICIAL}
+    {CSS_DANFE_NFE}
     .signs {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 24px; }}
     .sign-line {{ border-top: 1px solid #334155; padding-top: 4px; text-align: center; font-size: 9px; font-weight: 700; color: #334155; }}
     @media print {{
@@ -1982,6 +2439,7 @@ def gerar_relatorio_html_lote_gnre(
       <div class="sign-line">Financeiro / Contas a Pagar</div>
       <div class="sign-line">Diretoria / Autorização</div>
     </div>
+    {bloco_danfes}
     {bloco_espelhos}
   </div>
 </body>
@@ -2127,6 +2585,12 @@ def gerar_pacote_zip_guias_e_nfs(
             else:
                 espelho = str(g.get("html_espelho") or "").strip() or gerar_espelho_html_gnre(g)
                 zf.writestr(f"{nome_base}.html", espelho.encode("utf-8"))
+
+            danfe_html = gerar_danfe_html_nfe(g.get("xml_nfe"), g)
+            zf.writestr(f"nfs_relacionadas/DANFE_NF{nf}_{uf}.html", danfe_html.encode("utf-8"))
+            if g.get("xml_nfe"):
+                ch_seg = re.sub(r"[^A-Za-z0-9]", "", str(g.get("chave_nfe") or "")) or nf
+                zf.writestr(f"nfs_relacionadas/xml/NFe_{nf}_{ch_seg}.xml", str(g["xml_nfe"]).encode("utf-8"))
 
         if qtd_paginas_pdf > 0:
             pdf_buf = io.BytesIO()

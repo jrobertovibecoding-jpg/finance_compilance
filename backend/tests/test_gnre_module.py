@@ -893,3 +893,122 @@ def test_gnre_pdf_oficial_sefaz_incluirPDFGuias_e_espelho_oficial(client, monkey
     assert "simples antigo" not in html
 
 
+def test_dare_sp_pdf_stream_corrompido_e_danfe_nfe_no_pacote(client, monkeypatch):
+    """
+    Garante:
+      1) parse_retorno_dare_sp lê PDFs DARE-SP malformados/truncados ('Stream has ended unexpectedly')
+         e ignora PDFs vazios (0 bytes) dentro do .zip sem derrubar o lote.
+      2) NF-e vinculada à guia gera DANFE HTML (/nfe), permite baixar XML (/nfe-xml)
+         e inclui DANFE + XML dentro de /pacote-guias (.zip e capa HTML).
+    """
+    import zlib
+
+    # 1) Monta um PDF truncado (sem xref nem %%EOF -> pypdf falha com Stream has ended unexpectedly),
+    # mas com stream FlateDecode legível pelo fallback _extrair_texto_pdf_bruto
+    conteudo_pdf = (
+        b"BT /F1 10 Tf "
+        b"(DARE-SP DOCUMENTO DE ARRECADACAO DE RECEITAS ESTADUAIS) Tj "
+        b"(07 - Data de Vencimento: 11/12/2026) Tj "
+        b"(08 - Valor Total: R$ 146,70) Tj "
+        b"(Docto de Origem: Nota Fiscal 54597) Tj "
+        b"(85810000001 2 46700200202 9 61211000000 7 00000054597 5) Tj ET"
+    )
+    comp = zlib.compress(conteudo_pdf)
+    pdf_corrompido = (
+        b"%PDF-1.4\n"
+        b"1 0 obj\n<< /Length " + str(len(comp)).encode("ascii") + b" /Filter /FlateDecode >>\n"
+        b"stream\n" + comp + b"\nendstream\nendobj\n"
+    )
+
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("vazio.pdf", b"")
+        zf.writestr("dare_truncado.pdf", pdf_corrompido)
+    zip_bytes = zip_buf.getvalue()
+
+    parsed = gnre_engine.parse_retorno_dare_sp(zip_bytes, "retorno_dare_corrompido.zip")
+    assert len(parsed) == 1
+    assert parsed[0]["nota_fiscal"] == "54597"
+    assert parsed[0]["valor"] == 146.70
+    assert parsed[0]["codigo_barras"] == "85810000001467002002026121100000000000054597"
+
+    # 2) Importa NF-e de SP no sistema e vincula o retorno .zip corrompido via API
+    reg = client.post(
+        "/api/v2/auth/register-tenant",
+        json={
+            "nome_empresa": "LALUA DARE CORROMPIDO TEST",
+            "cnpj": "10436619000105",
+            "is_bpo_partner": False,
+            "admin_nome": "Roberto DARE",
+            "admin_email": "roberto.dare.corrompido@boah.com.br",
+            "admin_senha": "SenhaEnterprise@2026",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+
+    ch_sp = "29261110436619000105550020000545971052172546"
+    xml_sp = _xml_nfe(
+        ch_sp,
+        "54597",
+        "BA",
+        "SP",
+        mun_dest="SANTOS",
+        ibge_dest="3548500",
+        v_difal="146.70",
+        v_fcp="0.00",
+    )
+
+    r_imp = client.post(
+        "/api/v2/gnre/importar-nfe",
+        headers=headers,
+        data={"dt_vencimento": "2026-12-11"},
+        files={"arquivos": ("nf_54597.xml", xml_sp.encode("utf-8"), "application/xml")},
+    )
+    assert r_imp.status_code == 200, r_imp.text
+    imp_list = r_imp.json()["importadas"]
+    assert len(imp_list) == 1
+    guia_id = imp_list[0]["id"]
+    assert imp_list[0]["tem_xml_nfe"] is True
+
+    r_ret = client.post(
+        "/api/v2/gnre/importar-retorno-sp",
+        headers=headers,
+        data={"lancar_automatico": "true"},
+        files={"arquivo": ("retorno_sp_truncado.zip", zip_bytes, "application/zip")},
+    )
+    assert r_ret.status_code == 200, r_ret.text
+    ret_data = r_ret.json()
+    assert len(ret_data["vinculadas"]) == 1
+    assert ret_data["vinculadas"][0]["status"] == "LANCADO"
+
+    # 3) Confere endpoints da NF-e vinculada: DANFE HTML (/nfe) e XML (/nfe-xml)
+    r_nfe = client.get(f"/api/v2/gnre/guias/{guia_id}/nfe", headers=headers)
+    assert r_nfe.status_code == 200, r_nfe.text
+    assert "text/html" in r_nfe.headers["content-type"]
+    assert "DANFE" in r_nfe.text
+    assert "54597" in r_nfe.text
+    assert "2926 1110 4366 1900 0105 5500 2000 0545 9710 5217 2546" in r_nfe.text
+    assert "CLIENTE TESTE SP" in r_nfe.text
+
+    r_xml = client.get(f"/api/v2/gnre/guias/{guia_id}/nfe-xml", headers=headers)
+    assert r_xml.status_code == 200, r_xml.text
+    assert "<nNF>54597</nNF>" in r_xml.text
+
+    # 4) Pacote Guias + NFs (.zip) inclui DANFEs HTML, XMLs e DANFE na Capa A4
+    r_zip = client.post(
+        "/api/v2/gnre/pacote-guias",
+        headers=headers,
+        json={"guia_ids": [guia_id], "formato": "zip", "titulo_lote": "Pacote SP + DANFE"},
+    )
+    assert r_zip.status_code == 200, r_zip.text
+    with zipfile.ZipFile(io.BytesIO(r_zip.content)) as zf:
+        nomes = set(zf.namelist())
+        assert "nfs_relacionadas/DANFE_NF54597_SP.html" in nomes
+        assert f"nfs_relacionadas/xml/NFe_54597_{ch_sp}.xml" in nomes
+        html_capa = zf.read("01_Capa_e_Guias_Imprimir.html").decode("utf-8")
+        assert "Notas Fiscais Eletrônicas Relacionadas (DANFEs)" in html_capa
+        assert "CLIENTE TESTE SP" in html_capa
+
+
+

@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from ...core import gnre_engine
 from ...core.auth_v2 import TenantContext, require_v2_roles
 from ...core.sefaz_dfe import criptografar_texto, descriptografar_bytes, descriptografar_texto
-from ...db.models import CertificadoDigital, Empresa, GnreGuia, GnreMicrovixConfig, PlanoConta, Titulo
+from ...db.models import CertificadoDigital, Empresa, GnreGuia, GnreMicrovixConfig, PlanoConta, SefazDocumentoDFe, Titulo
 from ...db.session import get_db
 from .deps import extrair_ip, registrar_audit_v2, to_dec
 
@@ -115,6 +115,7 @@ def _guia_para_dict(g: GnreGuia) -> dict[str, Any]:
         "mensagem_sefaz": g.mensagem_sefaz,
         "tem_documento": bool(g.pdf_b64 or g.html_espelho or g.codigo_barras),
         "tem_pdf": bool(g.pdf_b64),
+        "tem_xml_nfe": bool(g.xml_nfe),
         "titulo_id": g.titulo_id,
         "criado_em": g.criado_em.isoformat() if g.criado_em else None,
     }
@@ -424,6 +425,8 @@ def _importar_xmls_nfe(
         )
         if existente:
             if existente.status in ("EMITIDA", "LANCADO"):
+                if not existente.xml_nfe and xml_text:
+                    existente.xml_nfe = xml_text
                 ignoradas.append({
                     "arquivo": nome_xml,
                     "chave_nfe": dados["chave_nfe"],
@@ -437,6 +440,8 @@ def _importar_xmls_nfe(
                 "valor_difal", "valor_fcp", "valor_total",
             ):
                 setattr(existente, campo, dados[campo])
+            if xml_text:
+                existente.xml_nfe = xml_text
             existente.dt_vencimento = venc_padrao
             existente.dt_pagamento = venc_padrao
             existente.status = status_ini
@@ -469,6 +474,7 @@ def _importar_xmls_nfe(
                 dt_vencimento=venc_padrao,
                 dt_pagamento=venc_padrao,
                 status=status_ini,
+                xml_nfe=xml_text or None,
             )
             db.add(nova)
             db.flush()
@@ -772,11 +778,23 @@ async def importar_retorno_dare_sp(
     ip = extrair_ip(request)
     vinculadas: list[dict[str, Any]] = []
     nao_encontradas: list[dict[str, Any]] = []
+    usados: set[str] = set()
 
     for item in itens:
         alvo = por_chave.get(str(item.get("chave_nfe") or "")) or por_nf.get(
             _normalizar_num_nf(item.get("nota_fiscal"))
         )
+        if not alvo and item.get("valor"):
+            val_item = float(item["valor"])
+            cands = [
+                g
+                for g in guias_sp
+                if g.id not in usados
+                and g.status != "LANCADO"
+                and abs(float(g.valor_total or 0) - val_item) < 0.01
+            ]
+            if len(cands) == 1:
+                alvo = cands[0]
         if not alvo:
             nao_encontradas.append({
                 "arquivo": item.get("arquivo"),
@@ -785,6 +803,7 @@ async def importar_retorno_dare_sp(
                 "valor": item.get("valor"),
             })
             continue
+        usados.add(alvo.id)
 
         ja_lancada = alvo.status == "LANCADO" and bool(alvo.titulo_id)
         alvo.codigo_barras = item.get("codigo_barras")
@@ -877,6 +896,80 @@ def _tentar_baixar_pdfs_oficiais_gnre(db: Session, tenant_id: str, guias: list[G
             db.rollback()
 
 
+def _tentar_preencher_xmls_nfe(db: Session, tenant_id: str, guias: list[GnreGuia]) -> None:
+    """
+    Preenche `xml_nfe` sob demanda para guias que foram importadas antes da coluna
+    existir, buscando primeiro em `sefaz_documentos_dfe` e, se ainda faltar, via Linx Microvix B2C.
+    """
+    pendentes = [g for g in guias if not g.xml_nfe and g.chave_nfe]
+    if not pendentes:
+        return
+
+    alterou = False
+    chaves = list({g.chave_nfe for g in pendentes if g.chave_nfe})
+    if chaves:
+        docs_dfe = (
+            db.query(SefazDocumentoDFe)
+            .filter(
+                SefazDocumentoDFe.tenant_id == tenant_id,
+                SefazDocumentoDFe.chave_acesso.in_(chaves),
+                SefazDocumentoDFe.xml_completo.isnot(None),
+            )
+            .all()
+        )
+        mapa_dfe = {d.chave_acesso: d.xml_completo for d in docs_dfe if d.xml_completo}
+        for g in pendentes:
+            if not g.xml_nfe and g.chave_nfe in mapa_dfe:
+                g.xml_nfe = mapa_dfe[g.chave_nfe]
+                alterou = True
+
+    ainda_faltam = [g for g in pendentes if not g.xml_nfe]
+    if ainda_faltam:
+        try:
+            cfg = (
+                db.query(GnreMicrovixConfig)
+                .filter(GnreMicrovixConfig.tenant_id == tenant_id)
+                .first()
+            )
+            if cfg and cfg.microvix_chave and cfg.microvix_cnpj and cfg.microvix_password_enc:
+                senha = descriptografar_texto(cfg.microvix_password_enc)
+                datas = [
+                    str(g.data_emissao_nf or "")[:10]
+                    for g in ainda_faltam
+                    if re.match(r"^\d{4}-\d{2}-\d{2}$", str(g.data_emissao_nf or "")[:10])
+                ]
+                janelas = gnre_engine.agrupar_datas_em_janelas(datas)[:3]
+                por_chave = {g.chave_nfe: g for g in ainda_faltam if g.chave_nfe}
+                por_nf = {_normalizar_num_nf(g.numero_nf): g for g in ainda_faltam}
+                for dt_ini, dt_fim in janelas:
+                    notas = gnre_engine.consultar_nfe_microvix_b2c(
+                        user=cfg.microvix_user or "linx_b2c",
+                        password=senha,
+                        chave=cfg.microvix_chave,
+                        cnpj_emp=cfg.microvix_cnpj,
+                        data_inicial=dt_ini,
+                        data_fim=dt_fim,
+                    )
+                    for n in notas:
+                        xml_str = str(n.get("xml") or "").strip()
+                        if not xml_str:
+                            continue
+                        ch = str(n.get("chave_nfe") or "").strip()
+                        nf_n = _normalizar_num_nf(n.get("documento"))
+                        alvo = por_chave.get(ch) or (por_nf.get(nf_n) if nf_n else None)
+                        if alvo and not alvo.xml_nfe:
+                            alvo.xml_nfe = xml_str
+                            alterou = True
+        except Exception:
+            pass
+
+    if alterou:
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+
+
 @router.post("/pacote-guias")
 def exportar_pacote_guias_e_nfs(
     req: PacoteGuiasRequest,
@@ -903,6 +996,7 @@ def exportar_pacote_guias_e_nfs(
         )
 
     _tentar_baixar_pdfs_oficiais_gnre(db, ctx.tenant_id, guias)
+    _tentar_preencher_xmls_nfe(db, ctx.tenant_id, guias)
 
     dados_emp = _obter_dados_empresa(db, ctx.tenant_id, guias[0].emit_cnpj)
     lista_dicts: list[dict[str, Any]] = []
@@ -912,6 +1006,7 @@ def exportar_pacote_guias_e_nfs(
         d["titulo_id"] = g.titulo_id or ""
         d["pdf_b64"] = g.pdf_b64 or ""
         d["html_espelho"] = ""
+        d["xml_nfe"] = g.xml_nfe or ""
         lista_dicts.append(d)
 
     titulo = (req.titulo_lote or "").strip() or "Relação de Guias Interestaduais & NFs Relacionadas"
@@ -1015,6 +1110,52 @@ def obter_documento_guia(
         return Response(content=html_doc.encode("utf-8"), media_type="text/html; charset=utf-8")
 
     raise HTTPException(status_code=404, detail="Esta guia ainda não possui PDF ou espelho emitido.")
+
+
+@router.get("/guias/{guia_id}/nfe")
+def obter_danfe_nfe_guia(
+    guia_id: str,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONSULTOR")),
+    db: Session = Depends(get_db),
+):
+    guia = (
+        db.query(GnreGuia)
+        .filter(GnreGuia.id == guia_id, GnreGuia.tenant_id == ctx.tenant_id)
+        .first()
+    )
+    if not guia:
+        raise HTTPException(status_code=404, detail="Guia não encontrada.")
+
+    _tentar_preencher_xmls_nfe(db, ctx.tenant_id, [guia])
+    html_danfe = gnre_engine.gerar_danfe_html_nfe(guia.xml_nfe, _guia_para_engine_dict(guia))
+    return Response(content=html_danfe.encode("utf-8"), media_type="text/html; charset=utf-8")
+
+
+@router.get("/guias/{guia_id}/nfe-xml")
+def baixar_xml_nfe_guia(
+    guia_id: str,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONSULTOR")),
+    db: Session = Depends(get_db),
+):
+    guia = (
+        db.query(GnreGuia)
+        .filter(GnreGuia.id == guia_id, GnreGuia.tenant_id == ctx.tenant_id)
+        .first()
+    )
+    if not guia:
+        raise HTTPException(status_code=404, detail="Guia não encontrada.")
+
+    _tentar_preencher_xmls_nfe(db, ctx.tenant_id, [guia])
+    if not guia.xml_nfe:
+        raise HTTPException(status_code=404, detail="XML completo desta NF-e não encontrado para download.")
+
+    return Response(
+        content=guia.xml_nfe.encode("utf-8"),
+        media_type="application/xml",
+        headers={
+            "Content-Disposition": f'attachment; filename="NFe_{guia.numero_nf}_{guia.chave_nfe}.xml"'
+        },
+    )
 
 
 @router.delete("/guias/{guia_id}")
