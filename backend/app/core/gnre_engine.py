@@ -1984,13 +1984,27 @@ def _xml_children_by_name(node: Optional[ET.Element], name: str) -> list[ET.Elem
     return [child for child in node if child.tag.split("}")[-1] == name]
 
 
+def _corrigir_mojibake_utf8(texto: str) -> str:
+    if not texto or not any(ch in texto for ch in ("Ã", "Â", "â")):
+        return texto
+    for enc in ("latin-1", "cp1252"):
+        try:
+            reparado = texto.encode(enc).decode("utf-8")
+            if reparado:
+                return reparado
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            continue
+    return texto
+
+
 def _xml_txt(node: Optional[ET.Element], *path: str, default: str = "") -> str:
     cur = node
     for part in path:
         cur = _xml_child_by_name(cur, part)
         if cur is None:
-            return default
-    return (cur.text or "").strip() or default
+            return _corrigir_mojibake_utf8(default)
+    txt = (cur.text or "").strip()
+    return _corrigir_mojibake_utf8(txt) if txt else _corrigir_mojibake_utf8(default)
 
 
 def _bloco_danfe_nfe_interno(xml_nfe: Optional[str], guia: Optional[dict[str, Any]] = None) -> str:
@@ -2008,7 +2022,8 @@ def _bloco_danfe_nfe_interno(xml_nfe: Optional[str], guia: Optional[dict[str, An
             num = float(str(v or "0").replace(",", "."))
         except Exception:
             num = 0.0
-        return f"{num:,.4f}".rstrip("0").rstrip(",").replace(",", "X").replace(".", ",").replace("X", ".") or "0"
+        txt_num = f"{num:,.4f}".rstrip("0").rstrip(".") or "0"
+        return txt_num.replace(",", "X").replace(".", ",").replace("X", ".")
 
     inf_nfe: Optional[ET.Element] = None
     prot_nfe: Optional[ET.Element] = None
@@ -2091,9 +2106,14 @@ def _bloco_danfe_nfe_interno(xml_nfe: Optional[str], guia: Optional[dict[str, An
     v_guia_tot = float(g.get("valor_total") or 0) or (float(v_difal or 0) + float(v_fcp or 0))
 
     n_prot = _xml_txt(prot_nfe, "nProt")
-    dh_rec = _xml_txt(prot_nfe, "dhRecbto")[:19].replace("T", " ")
+    dh_rec_raw = _xml_txt(prot_nfe, "dhRecbto")[:19]
+    if re.match(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}$", dh_rec_raw):
+        dh_rec = f"{dh_rec_raw[8:10]}/{dh_rec_raw[5:7]}/{dh_rec_raw[0:4]} {dh_rec_raw[11:19]}"
+    else:
+        dh_rec = _fmt_data_br_gnre(dh_rec_raw[:10]) if re.match(r"^\d{4}-\d{2}-\d{2}", dh_rec_raw) else dh_rec_raw
     prot_txt = f"{n_prot} • {dh_rec}" if n_prot else (f"Chave {chave[:12]}..." if chave else "Não informado")
-    inf_cpl = _xml_txt(inf_adic, "infCpl") or str(g.get("mensagem_sefaz") or "")
+    inf_cpl_raw = _corrigir_mojibake_utf8(_xml_txt(inf_adic, "infCpl") or str(g.get("mensagem_sefaz") or ""))
+    inf_cpl = re.sub(r"\s+br\s+", " • ", inf_cpl_raw, flags=re.IGNORECASE)
 
     itens_xml = _xml_children_by_name(inf_nfe, "det")
     if itens_xml:
@@ -2196,7 +2216,7 @@ def _bloco_danfe_nfe_interno(xml_nfe: Optional[str], guia: Optional[dict[str, An
     <span><strong>ICMS UF Destino (DIFAL):</strong> R$ {_fnum(v_difal)}</span>
     <span><strong>FCP UF Destino:</strong> R$ {_fnum(v_fcp)}</span>
     <span><strong>Total da Guia ({html.escape(dest_uf or '-')}):</strong> R$ {_fnum(v_guia_tot)}</span>
-    <span><strong>Cód. Barras / Controle Guia:</strong> {html.escape(str(g.get('linha_digitavel') or g.get('codigo_barras') or g.get('numero_controle') or '-'))}</span>
+    <span><strong>Cód. Barras / Controle Guia:</strong> {html.escape(_fmt_ld_48(g.get('codigo_barras'), g.get('linha_digitavel')) or str(g.get('numero_controle') or '-'))}</span>
   </div>
   <div class="danfe-box-hdr">Dados dos Produtos / Serviços</div>
   <table class="danfe-tbl">

@@ -1010,5 +1010,37 @@ def test_dare_sp_pdf_stream_corrompido_e_danfe_nfe_no_pacote(client, monkeypatch
         assert "Notas Fiscais Eletrônicas Relacionadas (DANFEs)" in html_capa
         assert "CLIENTE TESTE SP" in html_capa
 
+    # 5) Acabamento DANFE: mojibake UTF-8, qCom=1.0000 sem vírgula solta, " br " e dhRecbto BR
+    xml_polido = f"""<?xml version="1.0" encoding="utf-8"?>
+<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
+  <NFe>
+    <infNFe Id="NFe{ch_sp}" versao="4.00">
+      <ide><nNF>55217</nNF><serie>2</serie><dhEmi>2026-12-04T06:50:00-03:00</dhEmi><natOp>VENDA</natOp><tpNF>1</tpNF></ide>
+      <emit><CNPJ>10436619000105</CNPJ><xNome>LALUA COMERCIO</xNome></emit>
+      <dest><CPF>12345678909</CPF><xNome>Mariana</xNome><enderDest><xLgr>Rua A</xLgr><nro>190</nro><xBairro>JatiÃºca</xBairro><xMun>MACEIO</xMun><UF>AL</UF><CEP>57035753</CEP></enderDest></dest>
+      <det nItem="1"><prod><cProd>20649</cProd><xProd>VESTIDO</xProd><NCM>62044400</NCM><CFOP>6101</CFOP><uCom>UN</uCom><qCom>1.0000</qCom><vUnCom>649.00</vUnCom><vProd>649.00</vProd></prod></det>
+      <total><ICMSTot><vNF>649.00</vNF><vICMSUFDest>55.16</vICMSUFDest><vFCPUFDest>0.00</vFCPUFDest></ICMSTot></total>
+      <infAdic><infCpl>A garantia mediante apresentaÃ§Ã£o br Nome do Vendedor: ONLINE</infCpl></infAdic>
+    </infNFe>
+  </NFe>
+  <protNFe versao="4.00"><infProt><nProt>129261311302225</nProt><dhRecbto>2026-12-04T06:50:59-03:00</dhRecbto></infProt></protNFe>
+</nfeProc>"""
+    danfe_polido = gnre_engine.gerar_danfe_html_nfe(
+        xml_polido,
+        {
+            "numero_nf": "55217",
+            "uf_favorecida": "AL",
+            "codigo_barras": "85800000000551602912632450100000004203732129",
+            "linha_digitavel": "858000000003551602912632450100000004203732129009",
+            "valor_total": 55.16,
+        },
+    )
+    assert "Jatiúca" in danfe_polido
+    assert "apresentação • Nome do Vendedor: ONLINE" in danfe_polido
+    assert "04/12/2026 06:50:59" in danfe_polido
+    assert ">1<" in danfe_polido
+    assert ">1,<" not in danfe_polido
+
+
 
 
