@@ -2339,8 +2339,7 @@ def _bloco_par_guia_e_danfe(
     <span>Total Guia: <strong>R$ {val_fmt}</strong></span>
   </div>
   {bloco_guia}
-  <div style="page-break-before:always;height:12px;"></div>
-  {bloco_danfe}
+  <div class="danfe-page-wrap" style="page-break-before:always;break-before:page;">{bloco_danfe}</div>
 </div>"""
 
 
@@ -2364,11 +2363,11 @@ def gerar_par_guia_e_danfe_html(guia: dict[str, Any], xml_nfe: Optional[str] = N
     .sheet {{ width: 210mm; max-width: 100%; margin: 12px auto; background: #fff; padding: 7mm 9mm; box-shadow: 0 10px 28px rgba(15,23,42,.22); }}
     .cut-line {{ border-top: 1.5px dashed #64748b; margin: 12px 0; text-align: center; position: relative; height: 1px; }}
     .cut-line span {{ position: relative; top: -8px; background: #fff; padding: 0 8px; font-size: 8px; color: #64748b; font-weight: 700; text-transform: uppercase; }}
-    .par-hdr {{ background: #0f766e; color: #fff; padding: 5px 9px; border-radius: 4px; font-size: 10px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }}
+    .par-hdr {{ background: #f0fdfa; border: 1.5px solid #0f766e; color: #0f172a; padding: 5px 9px; border-radius: 4px; font-size: 10px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
     {CSS_ESPELHO_GNRE_OFICIAL}
     {CSS_DANFE_NFE}
     @media print {{
-      body {{ background: #fff; }}
+      body {{ background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
       .topbar {{ display: none !important; }}
       .sheet {{ width: 100%; margin: 0; padding: 0; box-shadow: none; }}
     }}
@@ -2383,6 +2382,56 @@ def gerar_par_guia_e_danfe_html(guia: dict[str, Any], xml_nfe: Optional[str] = N
     </div>
   </div>
   <div class="sheet">{conteudo}</div>
+</body>
+</html>"""
+
+
+def gerar_html_todos_pares_guia_danfe(
+    guias: list[dict[str, Any]],
+    titulo_lote: str = "Guias + DANFEs Vinculados (Retrato A4)",
+) -> str:
+    """Gera documento único em A4 Retrato contendo apenas os pares sequenciais Guia → DANFE (sem capa)."""
+    ordenadas = _ordenar_guias_uf_nf(guias)
+    pares_html: list[str] = []
+    for idx, g in enumerate(ordenadas, start=1):
+        br_cls = '<div style="page-break-before:always;break-before:page;"></div>' if idx > 1 else ""
+        pares_html.append(br_cls + _bloco_par_guia_e_danfe(g, idx=idx, total_lote=len(ordenadas), xml_nfe=g.get("xml_nfe")))
+    corpo = "".join(pares_html)
+    return f"""<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>{html.escape(titulo_lote)} — Pares Guia + DANFE</title>
+  <style id="page-style">@page {{ size: A4 portrait; margin: 8mm; }}</style>
+  <style>
+    * {{ box-sizing: border-box; font-family: Arial, Helvetica, sans-serif; }}
+    body {{ margin: 0; padding: 0; background: #e2e8f0; color: #0f172a; }}
+    .topbar {{ position: sticky; top: 0; z-index: 50; background: #0f766e; color: #fff; padding: 9px 16px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }}
+    .topbar .btn {{ border: 1px solid #5eead4; background: #115e59; color: #fff; padding: 6px 11px; border-radius: 5px; font-size: 11.5px; font-weight: 700; cursor: pointer; }}
+    .topbar .btn-p {{ background: #0284c7; border-color: #7dd3fc; }}
+    .sheet {{ width: 210mm; max-width: 100%; margin: 12px auto; background: #fff; padding: 7mm 8mm; box-shadow: 0 10px 28px rgba(15,23,42,.22); }}
+    .par-guia-danfe {{ margin-bottom: 10px; }}
+    .par-hdr {{ background: #f0fdfa; border: 1.5px solid #0f766e; color: #0f172a; padding: 5px 9px; border-radius: 4px; font-size: 10px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
+    .cut-line {{ border-top: 1.5px dashed #64748b; margin: 10px 0; text-align: center; position: relative; height: 1px; }}
+    .cut-line span {{ position: relative; top: -8px; background: #fff; padding: 0 8px; font-size: 8px; color: #64748b; font-weight: 700; text-transform: uppercase; }}
+    {CSS_ESPELHO_GNRE_OFICIAL}
+    {CSS_DANFE_NFE}
+    @media print {{
+      body {{ background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
+      .topbar {{ display: none !important; }}
+      .sheet {{ width: 100%; margin: 0; padding: 0; box-shadow: none; }}
+    }}
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div style="font-size:12px;font-weight:800;">JR FinCloud • {len(ordenadas)} Par(es) Guia + DANFE (Pronto p/ Imprimir Retrato A4)</div>
+    <div style="display:flex;gap:8px;">
+      <button class="btn btn-p" onclick="window.print()">Imprimir / Salvar PDF ({len(ordenadas)} pares)</button>
+      <button class="btn" onclick="window.close()">Fechar</button>
+    </div>
+  </div>
+  <div class="sheet">{corpo}</div>
 </body>
 </html>"""
 
@@ -2440,13 +2489,14 @@ def gerar_relatorio_html_lote_gnre(
     )
 
     pares_html = [
-        '<div style="page-break-before:always;"></div>' + _bloco_par_guia_e_danfe(g, idx=idx, total_lote=len(ordenadas), xml_nfe=g.get("xml_nfe"))
+        (('<div style="page-break-before:always;break-before:page;"></div>' if idx > 1 else '') + _bloco_par_guia_e_danfe(g, idx=idx, total_lote=len(ordenadas), xml_nfe=g.get("xml_nfe")))
         for idx, g in enumerate(ordenadas, start=1)
     ]
     bloco_pares = ""
     if pares_html:
         bloco_pares = (
-            '<div class="sec"><div class="sec-title">3. Guias e Notas Fiscais Eletrônicas Relacionadas (DANFEs) — Sequência Pareada (Guia → DANFE)</div>'
+            '<div class="sec pares-section" style="page-break-before:always;break-before:page;">'
+            '<div class="sec-title">3. Guias e Notas Fiscais Eletrônicas Relacionadas (DANFEs) — Sequência Pareada (Guia → DANFE)</div>'
             + "".join(pares_html)
             + "</div>"
         )
@@ -2456,59 +2506,70 @@ def gerar_relatorio_html_lote_gnre(
 <head>
   <meta charset="utf-8">
   <title>{html.escape(titulo_lote)}</title>
-  <style id="page-style">
-    @page capa {{ size: A4 landscape; margin: 9mm; }}
-    @page doc {{ size: A4 portrait; margin: 8mm; }}
-  </style>
+  <style id="page-style">@page {{ size: A4 portrait; margin: 8mm; }}</style>
   <style>
     * {{ box-sizing: border-box; font-family: 'Segoe UI', Arial, sans-serif; }}
     body {{ margin: 0; padding: 0; background: #e2e8f0; color: #0f172a; }}
-    .topbar {{ position: sticky; top: 0; z-index: 50; background: #0f766e; color: #fff; padding: 9px 16px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }}
+    .topbar {{ position: sticky; top: 0; z-index: 50; background: #0f766e; color: #fff; padding: 9px 16px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }}
     .topbar .btn {{ border: 1px solid #5eead4; background: #115e59; color: #fff; padding: 6px 11px; border-radius: 5px; font-size: 11.5px; font-weight: 700; cursor: pointer; }}
     .topbar .btn-p {{ background: #0284c7; border-color: #7dd3fc; }}
-    .sheet {{ width: 297mm; max-width: 100%; margin: 12px auto; background: #fff; padding: 10mm 11mm; box-shadow: 0 10px 30px rgba(15,23,42,0.2); }}
-    .capa-wrap {{ page: capa; }}
-    .par-guia-danfe {{ page: doc; max-width: 210mm; margin: 10px auto 0; }}
-    .par-hdr {{ background: #0f766e; color: #fff; padding: 5px 9px; border-radius: 4px; font-size: 10px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }}
+    .sheet {{ width: 210mm; max-width: 100%; margin: 12px auto; background: #fff; padding: 7mm 8mm; box-shadow: 0 10px 30px rgba(15,23,42,0.2); }}
+    .capa-wrap {{ page-break-after: always; break-after: page; margin-bottom: 14px; }}
+    .pares-section {{ page-break-before: always; break-before: page; }}
+    .par-guia-danfe {{ margin-bottom: 10px; }}
+    .par-hdr {{ background: #f0fdfa; border: 1.5px solid #0f766e; color: #0f172a; padding: 5px 9px; border-radius: 4px; font-size: 10px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
     .cut-line {{ border-top: 1.5px dashed #64748b; margin: 10px 0; text-align: center; position: relative; height: 1px; }}
     .cut-line span {{ position: relative; top: -8px; background: #fff; padding: 0 8px; font-size: 8px; color: #64748b; font-weight: 700; text-transform: uppercase; }}
-    .hdr {{ display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2.5px solid #0f766e; padding-bottom: 8px; margin-bottom: 10px; }}
-    .hdr h1 {{ margin: 0; font-size: 15px; color: #0f766e; text-transform: uppercase; }}
-    .hdr .sub {{ font-size: 9.5px; color: #475569; margin-top: 2px; }}
-    .tot-pill {{ background: #f0fdfa; border: 1.5px solid #0f766e; border-radius: 6px; padding: 6px 12px; text-align: right; }}
-    .kpis {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }}
-    .kpi {{ border: 1px solid #cbd5e1; border-radius: 5px; padding: 6px 8px; }}
-    .kpi .kl {{ font-size: 8.5px; font-weight: 700; color: #64748b; text-transform: uppercase; }}
-    .kpi .kv {{ font-size: 13px; font-weight: 800; color: #0f172a; margin-top: 2px; }}
-    .sec {{ margin-bottom: 11px; }}
-    .sec-title {{ font-size: 10px; font-weight: 800; color: #0f766e; text-transform: uppercase; background: #f1f5f9; padding: 4px 8px; border-left: 3.5px solid #0f766e; margin-bottom: 6px; }}
-    table {{ width: 100%; border-collapse: collapse; font-size: 8.8px; }}
-    th {{ background: #0f766e; color: #fff; padding: 5px 6px; text-align: left; font-size: 8.4px; text-transform: uppercase; }}
-    td {{ padding: 4.5px 6px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }}
+    .hdr {{ display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2.5px solid #0f766e; padding-bottom: 7px; margin-bottom: 9px; }}
+    .hdr h1 {{ margin: 0; font-size: 13.5px; color: #0f766e; text-transform: uppercase; }}
+    .hdr .sub {{ font-size: 8.8px; color: #475569; margin-top: 2px; }}
+    .tot-pill {{ background: #f0fdfa; border: 1.5px solid #0f766e; border-radius: 6px; padding: 5px 10px; text-align: right; flex-shrink: 0; }}
+    .kpis {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 9px; }}
+    .kpi {{ border: 1px solid #cbd5e1; border-radius: 5px; padding: 5px 7px; }}
+    .kpi .kl {{ font-size: 7.5px; font-weight: 700; color: #64748b; text-transform: uppercase; }}
+    .kpi .kv {{ font-size: 12px; font-weight: 800; color: #0f172a; margin-top: 2px; }}
+    .sec {{ margin-bottom: 9px; }}
+    .sec-title {{ font-size: 9px; font-weight: 800; color: #0f766e; text-transform: uppercase; background: #f1f5f9; padding: 4px 7px; border-left: 3.5px solid #0f766e; margin-bottom: 5px; }}
+    table {{ width: 100%; border-collapse: collapse; font-size: 7.4px; table-layout: fixed; }}
+    th {{ background: #0f766e; color: #fff; padding: 4px 4px; text-align: left; font-size: 7px; text-transform: uppercase; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
+    td {{ padding: 3.5px 4px; border-bottom: 1px solid #e2e8f0; vertical-align: top; word-break: break-word; }}
     {CSS_ESPELHO_GNRE_OFICIAL}
     {CSS_DANFE_NFE}
-    .signs {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 24px; }}
-    .sign-line {{ border-top: 1px solid #334155; padding-top: 4px; text-align: center; font-size: 9px; font-weight: 700; color: #334155; }}
+    .signs {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 18px; }}
+    .sign-line {{ border-top: 1px solid #334155; padding-top: 4px; text-align: center; font-size: 8.5px; font-weight: 700; color: #334155; }}
     @media print {{
-      body {{ background: #fff; }}
+      body {{ background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
       .topbar {{ display: none !important; }}
       .sheet {{ width: 100%; margin: 0; padding: 0; box-shadow: none; }}
-      .par-guia-danfe {{ max-width: 100%; margin: 0; }}
+      .capa-wrap.ocultar-capa {{ display: none !important; page-break-after: auto !important; break-after: auto !important; }}
+      .capa-wrap.ocultar-capa + .pares-section {{ page-break-before: auto !important; break-before: auto !important; }}
     }}
   </style>
+  <script>
+    function imprimirSomentePares() {{
+      var c = document.getElementById('capa-lote');
+      if (c) c.classList.add('ocultar-capa');
+      window.addEventListener('afterprint', function _rst() {{
+        if (c) c.classList.remove('ocultar-capa');
+        window.removeEventListener('afterprint', _rst);
+      }});
+      window.print();
+    }}
+  </script>
 </head>
 <body>
   <div class="topbar">
-    <div style="font-size:12px;font-weight:800;">JR FinCloud • Relação Completa: Guias × NFs Relacionadas</div>
-    <div style="display:flex;gap:6px;">
-      <button class="btn" onclick="document.getElementById('page-style').innerHTML='@page{{size:A4 portrait;margin:9mm;}}'">Retrato (A4)</button>
-      <button class="btn" onclick="document.getElementById('page-style').innerHTML='@page{{size:A4 landscape;margin:9mm;}}'">Paisagem (A4)</button>
+    <div style="font-size:12px;font-weight:800;">JR FinCloud • Relação Completa: Guias × NFs Relacionadas (Retrato A4)</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+      <button class="btn" onclick="document.getElementById('page-style').innerHTML='@page{{size:A4 portrait;margin:8mm;}}'">Retrato (A4)</button>
+      <button class="btn" onclick="document.getElementById('page-style').innerHTML='@page{{size:A4 landscape;margin:8mm;}}'">Paisagem (A4)</button>
       <button class="btn" onclick="const b=new Blob([document.documentElement.outerHTML],{{type:'text/html;charset=utf-8'}});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='Relacao_Guias_NFs.html';a.click();">Baixar HTML</button>
-      <button class="btn btn-p" onclick="window.print()">Imprimir / Salvar PDF</button>
+      <button class="btn" style="background:#0f172a;border-color:#94a3b8;" onclick="imprimirSomentePares()">🖨️ Imprimir Só Pares (Sem Capa)</button>
+      <button class="btn btn-p" onclick="window.print()">Imprimir / Salvar PDF Tudo</button>
     </div>
   </div>
   <div class="sheet">
-    <div class="capa-wrap">
+    <div class="capa-wrap" id="capa-lote">
       <div class="hdr">
         <div>
           <h1>{html.escape(titulo_lote)}</h1>
@@ -2516,8 +2577,8 @@ def gerar_relatorio_html_lote_gnre(
           <div class="sub">Gerado em: {agora_str} • Conferência de Guias Emitidas × Notas Fiscais × Contas a Pagar</div>
         </div>
         <div class="tot-pill">
-          <div style="font-size:8.5px;font-weight:700;color:#0f766e;text-transform:uppercase;">Valor Total do Lote</div>
-          <div style="font-size:15px;font-weight:800;color:#0f172a;">{_fmt_brl(tot_geral)}</div>
+          <div style="font-size:8px;font-weight:700;color:#0f766e;text-transform:uppercase;">Valor Total do Lote</div>
+          <div style="font-size:14px;font-weight:800;color:#0f172a;">{_fmt_brl(tot_geral)}</div>
         </div>
       </div>
 
@@ -2531,7 +2592,7 @@ def gerar_relatorio_html_lote_gnre(
       <div class="sec">
         <div class="sec-title">1. Resumo Consolidado por Estado (UF)</div>
         <table>
-          <thead><tr><th>UF</th><th>Tipo Guia</th><th style="width:90px;text-align:center;">Qtd. NFs</th><th style="width:120px;text-align:right;">DIFAL</th><th style="width:110px;text-align:right;">FCP</th><th style="width:130px;text-align:right;">Total</th></tr></thead>
+          <thead><tr><th>UF</th><th>Tipo Guia</th><th style="width:65px;text-align:center;">Qtd. NFs</th><th style="width:90px;text-align:right;">DIFAL</th><th style="width:80px;text-align:right;">FCP</th><th style="width:95px;text-align:right;">Total</th></tr></thead>
           <tbody>{linhas_uf}</tbody>
         </table>
       </div>
@@ -2541,16 +2602,16 @@ def gerar_relatorio_html_lote_gnre(
         <table>
           <thead>
             <tr>
-              <th style="width:24px;text-align:center;">#</th>
-              <th style="width:68px;">NF-e</th>
-              <th style="width:62px;">UF / Guia</th>
+              <th style="width:20px;text-align:center;">#</th>
+              <th style="width:52px;">NF-e</th>
+              <th style="width:46px;">UF / Guia</th>
               <th>Destinatário / Município</th>
-              <th style="width:190px;">Chave de Acesso NF-e</th>
-              <th style="width:86px;text-align:right;">DIFAL / FCP</th>
-              <th style="width:76px;text-align:right;">Total</th>
-              <th style="width:66px;text-align:center;">Venc.</th>
-              <th style="width:175px;">Linha Digitável / Controle</th>
-              <th style="width:68px;text-align:center;">Status</th>
+              <th style="width:128px;">Chave de Acesso NF-e</th>
+              <th style="width:64px;text-align:right;">DIFAL / FCP</th>
+              <th style="width:58px;text-align:right;">Total</th>
+              <th style="width:48px;text-align:center;">Venc.</th>
+              <th style="width:118px;">Linha Digitável / Controle</th>
+              <th style="width:50px;text-align:center;">Status</th>
             </tr>
           </thead>
           <tbody>{linhas_itens}</tbody>
@@ -2671,6 +2732,7 @@ def gerar_pacote_zip_guias_e_nfs(
     ordenadas = _ordenar_guias_uf_nf(guias)
     xlsx_bytes = gerar_xlsx_relacao_gnre(ordenadas)
     html_capa = gerar_relatorio_html_lote_gnre(ordenadas, dados_empresa, titulo_lote=titulo_lote)
+    html_pares_unico = gerar_html_todos_pares_guia_danfe(ordenadas, titulo_lote=titulo_lote)
 
     writer_unificado = PdfWriter()
     qtd_paginas_pdf = 0
@@ -2679,6 +2741,7 @@ def gerar_pacote_zip_guias_e_nfs(
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("00_Relacao_Guias_e_NFs.xlsx", xlsx_bytes)
         zf.writestr("01_Capa_e_Guias_Imprimir.html", html_capa.encode("utf-8"))
+        zf.writestr("03_Todos_Pares_Guia_e_DANFE.html", html_pares_unico.encode("utf-8"))
 
         for idx_par, g in enumerate(ordenadas, start=1):
             tipo = re.sub(r"[^A-Za-z0-9_]", "", str(g.get("tipo_guia") or "GUIA"))

@@ -1007,7 +1007,18 @@ def test_dare_sp_pdf_stream_corrompido_e_danfe_nfe_no_pacote(client, monkeypatch
         assert "nfs_relacionadas/DANFE_NF54597_SP.html" in nomes
         assert f"nfs_relacionadas/xml/NFe_54597_{ch_sp}.xml" in nomes
         assert "pares_guia_e_danfe/01_SP_NF54597_Guia_e_DANFE.html" in nomes
+        assert "03_Todos_Pares_Guia_e_DANFE.html" in nomes
+
+        html_todos_pares = zf.read("03_Todos_Pares_Guia_e_DANFE.html").decode("utf-8")
+        assert "@page { size: A4 portrait;" in html_todos_pares
+        assert "1. Resumo Consolidado por Estado" not in html_todos_pares
+        assert "DARE-SP" in html_todos_pares
+        assert "Documento Auxiliar da Nota Fiscal Eletrônica" in html_todos_pares
+
         html_capa = zf.read("01_Capa_e_Guias_Imprimir.html").decode("utf-8")
+        assert '<style id="page-style">@page { size: A4 portrait;' in html_capa
+        assert "break-after: page" in html_capa
+        assert 'class="sec pares-section" style="page-break-before:always;break-before:page;"' in html_capa
         assert "Notas Fiscais Eletrônicas Relacionadas (DANFEs)" in html_capa
         assert "CLIENTE TESTE SP" in html_capa
 
