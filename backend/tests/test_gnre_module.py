@@ -1006,9 +1006,52 @@ def test_dare_sp_pdf_stream_corrompido_e_danfe_nfe_no_pacote(client, monkeypatch
         nomes = set(zf.namelist())
         assert "nfs_relacionadas/DANFE_NF54597_SP.html" in nomes
         assert f"nfs_relacionadas/xml/NFe_54597_{ch_sp}.xml" in nomes
+        assert "pares_guia_e_danfe/01_SP_NF54597_Guia_e_DANFE.html" in nomes
         html_capa = zf.read("01_Capa_e_Guias_Imprimir.html").decode("utf-8")
         assert "Notas Fiscais Eletrônicas Relacionadas (DANFEs)" in html_capa
         assert "CLIENTE TESTE SP" in html_capa
+
+    # 4b) Endpoint individual /guia-e-danfe traz Guia antes do seu DANFE
+    r_par = client.get(f"/api/v2/gnre/guias/{guia_id}/guia-e-danfe", headers=headers)
+    assert r_par.status_code == 200, r_par.text
+    assert "text/html" in r_par.headers["content-type"]
+    html_par = r_par.text
+    assert "DARE-SP" in html_par
+    assert "85810000001-2  46700200202-9  61211000000-7  00000054597-5" in html_par
+    assert "Documento Auxiliar da Nota Fiscal Eletrônica" in html_par
+    assert html_par.index("DARE-SP") < html_par.index("Documento Auxiliar da Nota Fiscal Eletrônica")
+
+    # 4c) Lote HTML intercala sequencialmente: Guia 1001 -> DANFE 1001 -> Guia 1002 -> DANFE 1002
+    g_1001 = {
+        "numero_nf": "1001",
+        "uf_favorecida": "AL",
+        "tipo_guia": "GNRE",
+        "valor_difal": 50.0,
+        "valor_fcp": 0.0,
+        "valor_total": 50.0,
+        "codigo_barras": "85800000000500002912632450100000004000001001",
+        "linha_digitavel": "85800000000150002912632450100000004000001001009",
+        "chave_nfe": "29261110436619000105550020000010011000001001",
+    }
+    g_1002 = {
+        "numero_nf": "1002",
+        "uf_favorecida": "RJ",
+        "tipo_guia": "GNRE",
+        "valor_difal": 70.0,
+        "valor_fcp": 0.0,
+        "valor_total": 70.0,
+        "codigo_barras": "85800000000700002912632450100000004000001002",
+        "linha_digitavel": "85800000000170002912632450100000004000001002009",
+        "chave_nfe": "29261110436619000105550020000010021000001002",
+    }
+    html_intercalado = gnre_engine.gerar_relatorio_html_lote_gnre([g_1002, g_1001], {"razao_social": "LALUA TEST"})
+    idx_guia1 = html_intercalado.index("GUIA 01/02")
+    idx_danfe1 = html_intercalado.index("Documento Auxiliar da Nota Fiscal Eletrônica", idx_guia1)
+    idx_guia2 = html_intercalado.index("GUIA 02/02")
+    idx_danfe2 = html_intercalado.index("Documento Auxiliar da Nota Fiscal Eletrônica", idx_guia2)
+    assert idx_guia1 < idx_danfe1 < idx_guia2 < idx_danfe2
+    assert "NF-e 1001" in html_intercalado[idx_guia1:idx_guia2]
+    assert "NF-e 1002" in html_intercalado[idx_guia2:]
 
     # 5) Acabamento DANFE: mojibake UTF-8, qCom=1.0000 sem vírgula solta, " br " e dhRecbto BR
     xml_polido = f"""<?xml version="1.0" encoding="utf-8"?>

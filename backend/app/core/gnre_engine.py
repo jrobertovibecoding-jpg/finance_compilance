@@ -850,15 +850,32 @@ def _bloco_espelho_gnre_interno(guia: dict[str, Any], via_label: str = "1ª VIA 
         else ""
     )
 
+    tipo_guia = str(guia.get("tipo_guia") or "GNRE").upper()
+    if tipo_guia == "DARE_SP":
+        logo_sigla = "DARE-SP"
+        logo_sub = "SEFAZ São Paulo"
+        titulo_main = "Documento de Arrecadação de Receitas Estaduais — SP"
+        titulo_sec = "DARE-SP / LOTE XML — Documento Auxiliar para Pagamento em Rede Bancária / PIX"
+    elif tipo_guia == "DUA_ES":
+        logo_sigla = "DUA-ES"
+        logo_sub = "SEFAZ Espírito Santo"
+        titulo_main = "Documento Único de Arrecadação — Espírito Santo"
+        titulo_sec = "DUA-e SEFAZ-ES — Documento Auxiliar para Pagamento em Rede Bancária / PIX"
+    else:
+        logo_sigla = "GNRE"
+        logo_sub = "Portal Nacional SEFAZ"
+        titulo_main = "Guia Nacional de Recolhimento de Tributos Estaduais"
+        titulo_sec = "GNRE ON-LINE — Documento Auxiliar para Pagamento em Rede Bancária / PIX"
+
     return f"""<div class="gnre-doc">
   <div class="gnre-doc-hdr">
     <div class="gnre-logo-cell">
-      <div class="gnre-logo-sigla">GNRE</div>
-      <div class="gnre-logo-sub">Portal Nacional SEFAZ</div>
+      <div class="gnre-logo-sigla">{html.escape(logo_sigla)}</div>
+      <div class="gnre-logo-sub">{html.escape(logo_sub)}</div>
     </div>
     <div class="gnre-title-cell">
-      <div class="gnre-title-main">Guia Nacional de Recolhimento de Tributos Estaduais</div>
-      <div class="gnre-title-sec">GNRE ON-LINE — Documento Auxiliar para Pagamento em Rede Bancária / PIX</div>
+      <div class="gnre-title-main">{html.escape(titulo_main)}</div>
+      <div class="gnre-title-sec">{html.escape(titulo_sec)}</div>
     </div>
     <div class="gnre-uf-cell">
       <span class="lbl" style="margin-bottom:0;">01 - UF Favorecida</span>
@@ -2280,6 +2297,96 @@ def gerar_danfe_html_nfe(xml_nfe: Optional[str], guia: Optional[dict[str, Any]] 
 </html>"""
 
 
+def _bloco_par_guia_e_danfe(
+    guia: dict[str, Any],
+    idx: Optional[int] = None,
+    total_lote: Optional[int] = None,
+    xml_nfe: Optional[str] = None,
+) -> str:
+    uf_fav = str(guia.get("uf_favorecida") or "-").upper()
+    tipo_guia = str(guia.get("tipo_guia") or "GNRE")
+    nf_num = str(guia.get("numero_nf") or "-")
+    val_tot = float(guia.get("valor_total") or 0)
+    val_fmt = f"{val_tot:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    tem_bar = bool(guia.get("codigo_barras") or guia.get("linha_digitavel"))
+
+    prefixo_par = (
+        f"PAR #{idx:02d}/{total_lote:02d} • "
+        if idx is not None and total_lote is not None
+        else ""
+    )
+    prefixo_via = f"GUIA {idx:02d}/{total_lote:02d} — " if idx is not None and total_lote is not None else ""
+
+    if tem_bar:
+        via1 = _bloco_espelho_gnre_interno(guia, via_label=f"{prefixo_via}1ª VIA — BANCO / PAGAMENTO")
+        via2 = _bloco_espelho_gnre_interno(guia, via_label=f"{prefixo_via}2ª VIA — CONTRIBUINTE / TRANSPORTE (ACOMPANHA NF-e)")
+        bloco_guia = (
+            f"{via1}"
+            '<div class="cut-line"><span>Corte Aqui — Destacar 1ª Via (Banco) / 2ª Via (Transporte)</span></div>'
+            f"{via2}"
+        )
+    else:
+        bloco_guia = (
+            '<div style="border:1.5px solid #f59e0b;background:#fef3c7;color:#92400e;padding:12px 14px;border-radius:6px;font-size:11px;font-weight:700;">'
+            f'Guia ({html.escape(tipo_guia)} • {html.escape(uf_fav)}) da NF-e {html.escape(nf_num)} ainda sem código de barras emitido (Status: {html.escape(str(guia.get("status") or "-"))}).'
+            "</div>"
+        )
+
+    bloco_danfe = _bloco_danfe_nfe_interno(xml_nfe if xml_nfe is not None else guia.get("xml_nfe"), guia)
+    return f"""<div class="par-guia-danfe">
+  <div class="par-hdr">
+    <span><strong>{html.escape(prefixo_par)}NF-e {html.escape(nf_num)} ({html.escape(uf_fav)} • {html.escape(tipo_guia)})</strong> — Guia de Pagamento + DANFE Vinculados</span>
+    <span>Total Guia: <strong>R$ {val_fmt}</strong></span>
+  </div>
+  {bloco_guia}
+  <div style="page-break-before:always;height:12px;"></div>
+  {bloco_danfe}
+</div>"""
+
+
+def gerar_par_guia_e_danfe_html(guia: dict[str, Any], xml_nfe: Optional[str] = None) -> str:
+    nf_num = html.escape(str(guia.get("numero_nf") or "-"))
+    uf_fav = html.escape(str(guia.get("uf_favorecida") or "-"))
+    tipo_guia = html.escape(str(guia.get("tipo_guia") or "GNRE"))
+    conteudo = _bloco_par_guia_e_danfe(guia, xml_nfe=xml_nfe)
+    return f"""<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>{tipo_guia} + DANFE NF-e {nf_num} ({uf_fav})</title>
+  <style>@page {{ size: A4 portrait; margin: 8mm; }}</style>
+  <style>
+    * {{ box-sizing: border-box; }}
+    body {{ font-family: Arial, Helvetica, sans-serif; margin: 0; padding: 0; background: #e2e8f0; color: #0f172a; }}
+    .topbar {{ position: sticky; top: 0; z-index: 40; background: #0f172a; color: #fff; padding: 8px 16px; display: flex; justify-content: space-between; align-items: center; }}
+    .topbar .btn {{ border: 1px solid #475569; background: #1e293b; color: #fff; padding: 5px 11px; border-radius: 4px; font-size: 11px; font-weight: 700; cursor: pointer; }}
+    .topbar .btn-p {{ background: #0f766e; border-color: #14b8a6; }}
+    .sheet {{ width: 210mm; max-width: 100%; margin: 12px auto; background: #fff; padding: 7mm 9mm; box-shadow: 0 10px 28px rgba(15,23,42,.22); }}
+    .cut-line {{ border-top: 1.5px dashed #64748b; margin: 12px 0; text-align: center; position: relative; height: 1px; }}
+    .cut-line span {{ position: relative; top: -8px; background: #fff; padding: 0 8px; font-size: 8px; color: #64748b; font-weight: 700; text-transform: uppercase; }}
+    .par-hdr {{ background: #0f766e; color: #fff; padding: 5px 9px; border-radius: 4px; font-size: 10px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }}
+    {CSS_ESPELHO_GNRE_OFICIAL}
+    {CSS_DANFE_NFE}
+    @media print {{
+      body {{ background: #fff; }}
+      .topbar {{ display: none !important; }}
+      .sheet {{ width: 100%; margin: 0; padding: 0; box-shadow: none; }}
+    }}
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div style="font-size:12px;font-weight:700;">Guia ({tipo_guia} • {uf_fav}) + DANFE NF-e {nf_num}</div>
+    <div style="display:flex;gap:8px;">
+      <button class="btn btn-p" onclick="window.print()">Imprimir / Salvar PDF</button>
+      <button class="btn" onclick="window.close()">Fechar</button>
+    </div>
+  </div>
+  <div class="sheet">{conteudo}</div>
+</body>
+</html>"""
+
+
 def gerar_relatorio_html_lote_gnre(
     guias: list[dict[str, Any]],
     dados_empresa: dict[str, Any],
@@ -2332,30 +2439,16 @@ def gerar_relatorio_html_lote_gnre(
         for idx, g in enumerate(ordenadas)
     )
 
-    espelhos_sem_pdf = [
-        _bloco_espelho_gnre_interno(g)
-        for g in ordenadas
-        if not g.get("pdf_b64") and (g.get("codigo_barras") or g.get("linha_digitavel"))
+    pares_html = [
+        '<div style="page-break-before:always;"></div>' + _bloco_par_guia_e_danfe(g, idx=idx, total_lote=len(ordenadas), xml_nfe=g.get("xml_nfe"))
+        for idx, g in enumerate(ordenadas, start=1)
     ]
-    bloco_danfes_lista = [
-        '<div style="page-break-before:always;"></div>' + _bloco_danfe_nfe_interno(g.get("xml_nfe"), g)
-        for g in ordenadas
-    ]
-    bloco_danfes = ""
-    if bloco_danfes_lista:
-        bloco_danfes = (
-            '<div class="sec"><div class="sec-title">3. Notas Fiscais Eletrônicas Relacionadas (DANFEs)</div>'
-            + "".join(bloco_danfes_lista)
+    bloco_pares = ""
+    if pares_html:
+        bloco_pares = (
+            '<div class="sec"><div class="sec-title">3. Guias e Notas Fiscais Eletrônicas Relacionadas (DANFEs) — Sequência Pareada (Guia → DANFE)</div>'
+            + "".join(pares_html)
             + "</div>"
-        )
-    bloco_espelhos = ""
-    if espelhos_sem_pdf:
-        bloco_espelhos = (
-            '<div style="page-break-before:always;"></div>'
-            '<div class="sec"><div class="sec-title">4. Espelhos Imprimíveis das Guias (Sem PDF Binário Anexo)</div>'
-            + '<div style="display:flex;flex-direction:column;gap:14px;">'
-            + "".join(espelhos_sem_pdf)
-            + "</div></div>"
         )
 
     return f"""<!DOCTYPE html>
@@ -2363,7 +2456,10 @@ def gerar_relatorio_html_lote_gnre(
 <head>
   <meta charset="utf-8">
   <title>{html.escape(titulo_lote)}</title>
-  <style id="page-style">@page {{ size: A4 landscape; margin: 9mm; }}</style>
+  <style id="page-style">
+    @page capa {{ size: A4 landscape; margin: 9mm; }}
+    @page doc {{ size: A4 portrait; margin: 8mm; }}
+  </style>
   <style>
     * {{ box-sizing: border-box; font-family: 'Segoe UI', Arial, sans-serif; }}
     body {{ margin: 0; padding: 0; background: #e2e8f0; color: #0f172a; }}
@@ -2371,6 +2467,11 @@ def gerar_relatorio_html_lote_gnre(
     .topbar .btn {{ border: 1px solid #5eead4; background: #115e59; color: #fff; padding: 6px 11px; border-radius: 5px; font-size: 11.5px; font-weight: 700; cursor: pointer; }}
     .topbar .btn-p {{ background: #0284c7; border-color: #7dd3fc; }}
     .sheet {{ width: 297mm; max-width: 100%; margin: 12px auto; background: #fff; padding: 10mm 11mm; box-shadow: 0 10px 30px rgba(15,23,42,0.2); }}
+    .capa-wrap {{ page: capa; }}
+    .par-guia-danfe {{ page: doc; max-width: 210mm; margin: 10px auto 0; }}
+    .par-hdr {{ background: #0f766e; color: #fff; padding: 5px 9px; border-radius: 4px; font-size: 10px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }}
+    .cut-line {{ border-top: 1.5px dashed #64748b; margin: 10px 0; text-align: center; position: relative; height: 1px; }}
+    .cut-line span {{ position: relative; top: -8px; background: #fff; padding: 0 8px; font-size: 8px; color: #64748b; font-weight: 700; text-transform: uppercase; }}
     .hdr {{ display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2.5px solid #0f766e; padding-bottom: 8px; margin-bottom: 10px; }}
     .hdr h1 {{ margin: 0; font-size: 15px; color: #0f766e; text-transform: uppercase; }}
     .hdr .sub {{ font-size: 9.5px; color: #475569; margin-top: 2px; }}
@@ -2392,6 +2493,7 @@ def gerar_relatorio_html_lote_gnre(
       body {{ background: #fff; }}
       .topbar {{ display: none !important; }}
       .sheet {{ width: 100%; margin: 0; padding: 0; box-shadow: none; }}
+      .par-guia-danfe {{ max-width: 100%; margin: 0; }}
     }}
   </style>
 </head>
@@ -2406,61 +2508,62 @@ def gerar_relatorio_html_lote_gnre(
     </div>
   </div>
   <div class="sheet">
-    <div class="hdr">
-      <div>
-        <h1>{html.escape(titulo_lote)}</h1>
-        <div class="sub"><strong>{html.escape(emp_nome)}</strong>{f' • CNPJ: {html.escape(emp_cnpj)}' if emp_cnpj else ''}</div>
-        <div class="sub">Gerado em: {agora_str} • Conferência de Guias Emitidas × Notas Fiscais × Contas a Pagar</div>
+    <div class="capa-wrap">
+      <div class="hdr">
+        <div>
+          <h1>{html.escape(titulo_lote)}</h1>
+          <div class="sub"><strong>{html.escape(emp_nome)}</strong>{f' • CNPJ: {html.escape(emp_cnpj)}' if emp_cnpj else ''}</div>
+          <div class="sub">Gerado em: {agora_str} • Conferência de Guias Emitidas × Notas Fiscais × Contas a Pagar</div>
+        </div>
+        <div class="tot-pill">
+          <div style="font-size:8.5px;font-weight:700;color:#0f766e;text-transform:uppercase;">Valor Total do Lote</div>
+          <div style="font-size:15px;font-weight:800;color:#0f172a;">{_fmt_brl(tot_geral)}</div>
+        </div>
       </div>
-      <div class="tot-pill">
-        <div style="font-size:8.5px;font-weight:700;color:#0f766e;text-transform:uppercase;">Valor Total do Lote</div>
-        <div style="font-size:15px;font-weight:800;color:#0f172a;">{_fmt_brl(tot_geral)}</div>
+
+      <div class="kpis">
+        <div class="kpi"><div class="kl">Guias / NFs Relacionadas</div><div class="kv">{len(ordenadas)} nota(s)</div></div>
+        <div class="kpi"><div class="kl">Total DIFAL</div><div class="kv">{_fmt_brl(tot_difal)}</div></div>
+        <div class="kpi"><div class="kl">Total FCP</div><div class="kv">{_fmt_brl(tot_fcp)}</div></div>
+        <div class="kpi"><div class="kl">UFs Envolvidas</div><div class="kv">{len(por_uf)} estado(s)</div></div>
+      </div>
+
+      <div class="sec">
+        <div class="sec-title">1. Resumo Consolidado por Estado (UF)</div>
+        <table>
+          <thead><tr><th>UF</th><th>Tipo Guia</th><th style="width:90px;text-align:center;">Qtd. NFs</th><th style="width:120px;text-align:right;">DIFAL</th><th style="width:110px;text-align:right;">FCP</th><th style="width:130px;text-align:right;">Total</th></tr></thead>
+          <tbody>{linhas_uf}</tbody>
+        </table>
+      </div>
+
+      <div class="sec">
+        <div class="sec-title">2. Relação Analítica — Guias × Notas Fiscais Relacionadas</div>
+        <table>
+          <thead>
+            <tr>
+              <th style="width:24px;text-align:center;">#</th>
+              <th style="width:68px;">NF-e</th>
+              <th style="width:62px;">UF / Guia</th>
+              <th>Destinatário / Município</th>
+              <th style="width:190px;">Chave de Acesso NF-e</th>
+              <th style="width:86px;text-align:right;">DIFAL / FCP</th>
+              <th style="width:76px;text-align:right;">Total</th>
+              <th style="width:66px;text-align:center;">Venc.</th>
+              <th style="width:175px;">Linha Digitável / Controle</th>
+              <th style="width:68px;text-align:center;">Status</th>
+            </tr>
+          </thead>
+          <tbody>{linhas_itens}</tbody>
+        </table>
+      </div>
+
+      <div class="signs">
+        <div class="sign-line">Fiscal / Faturamento (NFs)</div>
+        <div class="sign-line">Financeiro / Contas a Pagar</div>
+        <div class="sign-line">Diretoria / Autorização</div>
       </div>
     </div>
-
-    <div class="kpis">
-      <div class="kpi"><div class="kl">Guias / NFs Relacionadas</div><div class="kv">{len(ordenadas)} nota(s)</div></div>
-      <div class="kpi"><div class="kl">Total DIFAL</div><div class="kv">{_fmt_brl(tot_difal)}</div></div>
-      <div class="kpi"><div class="kl">Total FCP</div><div class="kv">{_fmt_brl(tot_fcp)}</div></div>
-      <div class="kpi"><div class="kl">UFs Envolvidas</div><div class="kv">{len(por_uf)} estado(s)</div></div>
-    </div>
-
-    <div class="sec">
-      <div class="sec-title">1. Resumo Consolidado por Estado (UF)</div>
-      <table>
-        <thead><tr><th>UF</th><th>Tipo Guia</th><th style="width:90px;text-align:center;">Qtd. NFs</th><th style="width:120px;text-align:right;">DIFAL</th><th style="width:110px;text-align:right;">FCP</th><th style="width:130px;text-align:right;">Total</th></tr></thead>
-        <tbody>{linhas_uf}</tbody>
-      </table>
-    </div>
-
-    <div class="sec">
-      <div class="sec-title">2. Relação Analítica — Guias × Notas Fiscais Relacionadas</div>
-      <table>
-        <thead>
-          <tr>
-            <th style="width:24px;text-align:center;">#</th>
-            <th style="width:68px;">NF-e</th>
-            <th style="width:62px;">UF / Guia</th>
-            <th>Destinatário / Município</th>
-            <th style="width:190px;">Chave de Acesso NF-e</th>
-            <th style="width:86px;text-align:right;">DIFAL / FCP</th>
-            <th style="width:76px;text-align:right;">Total</th>
-            <th style="width:66px;text-align:center;">Venc.</th>
-            <th style="width:175px;">Linha Digitável / Controle</th>
-            <th style="width:68px;text-align:center;">Status</th>
-          </tr>
-        </thead>
-        <tbody>{linhas_itens}</tbody>
-      </table>
-    </div>
-
-    <div class="signs">
-      <div class="sign-line">Fiscal / Faturamento (NFs)</div>
-      <div class="sign-line">Financeiro / Contas a Pagar</div>
-      <div class="sign-line">Diretoria / Autorização</div>
-    </div>
-    {bloco_danfes}
-    {bloco_espelhos}
+    {bloco_pares}
   </div>
 </body>
 </html>"""
@@ -2577,7 +2680,7 @@ def gerar_pacote_zip_guias_e_nfs(
         zf.writestr("00_Relacao_Guias_e_NFs.xlsx", xlsx_bytes)
         zf.writestr("01_Capa_e_Guias_Imprimir.html", html_capa.encode("utf-8"))
 
-        for g in ordenadas:
+        for idx_par, g in enumerate(ordenadas, start=1):
             tipo = re.sub(r"[^A-Za-z0-9_]", "", str(g.get("tipo_guia") or "GUIA"))
             uf = re.sub(r"[^A-Za-z0-9]", "", str(g.get("uf_favorecida") or "XX"))
             nf = re.sub(r"[^A-Za-z0-9]", "", str(g.get("numero_nf") or "0"))
@@ -2611,6 +2714,9 @@ def gerar_pacote_zip_guias_e_nfs(
             if g.get("xml_nfe"):
                 ch_seg = re.sub(r"[^A-Za-z0-9]", "", str(g.get("chave_nfe") or "")) or nf
                 zf.writestr(f"nfs_relacionadas/xml/NFe_{nf}_{ch_seg}.xml", str(g["xml_nfe"]).encode("utf-8"))
+
+            par_html = gerar_par_guia_e_danfe_html(g, g.get("xml_nfe"))
+            zf.writestr(f"pares_guia_e_danfe/{idx_par:02d}_{uf}_NF{nf}_Guia_e_DANFE.html", par_html.encode("utf-8"))
 
         if qtd_paginas_pdf > 0:
             pdf_buf = io.BytesIO()

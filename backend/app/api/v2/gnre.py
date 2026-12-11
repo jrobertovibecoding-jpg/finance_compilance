@@ -1158,6 +1158,25 @@ def baixar_xml_nfe_guia(
     )
 
 
+@router.get("/guias/{guia_id}/guia-e-danfe")
+def obter_par_guia_e_danfe(
+    guia_id: str,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONSULTOR")),
+    db: Session = Depends(get_db),
+):
+    guia = (
+        db.query(GnreGuia)
+        .filter(GnreGuia.id == guia_id, GnreGuia.tenant_id == ctx.tenant_id)
+        .first()
+    )
+    if not guia:
+        raise HTTPException(status_code=404, detail="Guia não encontrada.")
+
+    _tentar_preencher_xmls_nfe(db, ctx.tenant_id, [guia])
+    html_par = gnre_engine.gerar_par_guia_e_danfe_html(_guia_para_engine_dict(guia), guia.xml_nfe)
+    return Response(content=html_par.encode("utf-8"), media_type="text/html; charset=utf-8")
+
+
 @router.delete("/guias/{guia_id}")
 def excluir_guia_gnre(
     guia_id: str,

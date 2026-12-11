@@ -329,10 +329,11 @@
         const ufCor = g.uf_favorecida === "SP" ? "#7c3aed" : g.uf_favorecida === "ES" ? "#0369a1" : "#0f766e";
         const barInfo = g.linha_digitavel || g.codigo_barras || g.numero_controle || "-";
         const acoes = [];
-        acoes.push(`<button type="button" class="gnre-btn" data-acao="nfe" data-id="${escHtml(g.id)}" style="background:#f1f5f9;border-color:#cbd5e1;color:#0f172a;padding:4px 7px;" title="Abrir DANFE / NF-e relacionada">📄 NF-e</button>`);
         if (g.tem_documento) {
+          acoes.push(`<button type="button" class="gnre-btn" data-acao="par" data-id="${escHtml(g.id)}" style="background:#f0fdfa;border-color:#0f766e;color:#0f766e;padding:4px 7px;" title="Abrir Guia + DANFE juntos para imprimir">📑 Guia+NF</button>`);
           acoes.push(`<button type="button" class="gnre-btn" data-acao="doc" data-id="${escHtml(g.id)}" style="background:#e0f2fe;color:#0369a1;padding:4px 7px;" title="Abrir PDF ou Espelho">🖨️ Guia</button>`);
         }
+        acoes.push(`<button type="button" class="gnre-btn" data-acao="nfe" data-id="${escHtml(g.id)}" style="background:#f1f5f9;border-color:#cbd5e1;color:#0f172a;padding:4px 7px;" title="Abrir DANFE / NF-e relacionada">📄 NF-e</button>`);
         if (g.status !== "LANCADO" && (g.codigo_barras || g.status === "EMITIDA")) {
           acoes.push(`<button type="button" class="gnre-btn" data-acao="lancar" data-id="${escHtml(g.id)}" style="background:#dcfce7;color:#166534;padding:4px 7px;" title="Lançar no Contas a Pagar">💸 Lançar</button>`);
         }
@@ -381,6 +382,7 @@
         const acao = btn.getAttribute("data-acao");
         const id = btn.getAttribute("data-id");
         if (acao === "doc") abrirDocumentoGuia(id);
+        else if (acao === "par") abrirParGuiaDanfe(id);
         else if (acao === "nfe") abrirNfeGuia(id);
         else if (acao === "lancar") lancarGuiaIndividual(id);
         else if (acao === "excluir") excluirGuia(id);
@@ -623,36 +625,32 @@
     }
   }
 
-  async function abrirDocumentoGuia(guiaId) {
+  async function _abrirHtmlOuPdfNovaAba(url, msgErroPrefix) {
     try {
-      const resp = await reqAuth(`${GNRE_API}/guias/${encodeURIComponent(guiaId)}/documento`);
+      const resp = await reqAuth(url);
       if (!resp.ok) {
         const err = await resp.json().catch(() => ({}));
         throw new Error(err.detail || `Erro HTTP ${resp.status}`);
       }
       const blob = await resp.blob();
-      const url = URL.createObjectURL(blob);
-      window.open(url, "_blank", "noopener");
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      const blobUrl = URL.createObjectURL(blob);
+      window.open(blobUrl, "_blank", "noopener");
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
     } catch (e) {
-      setStatusMsg(`Não foi possível abrir o documento: ${e.message}`, "erro");
+      setStatusMsg(`${msgErroPrefix}: ${e.message}`, "erro");
     }
   }
 
+  async function abrirDocumentoGuia(guiaId) {
+    await _abrirHtmlOuPdfNovaAba(`${GNRE_API}/guias/${encodeURIComponent(guiaId)}/documento`, "Não foi possível abrir o documento");
+  }
+
   async function abrirNfeGuia(guiaId) {
-    try {
-      const resp = await reqAuth(`${GNRE_API}/guias/${encodeURIComponent(guiaId)}/nfe`);
-      if (!resp.ok) {
-        const err = await resp.json().catch(() => ({}));
-        throw new Error(err.detail || `Erro HTTP ${resp.status}`);
-      }
-      const blob = await resp.blob();
-      const url = URL.createObjectURL(blob);
-      window.open(url, "_blank", "noopener");
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-    } catch (e) {
-      setStatusMsg(`Não foi possível abrir a NF-e: ${e.message}`, "erro");
-    }
+    await _abrirHtmlOuPdfNovaAba(`${GNRE_API}/guias/${encodeURIComponent(guiaId)}/nfe`, "Não foi possível abrir a NF-e");
+  }
+
+  async function abrirParGuiaDanfe(guiaId) {
+    await _abrirHtmlOuPdfNovaAba(`${GNRE_API}/guias/${encodeURIComponent(guiaId)}/guia-e-danfe`, "Não foi possível abrir Guia + DANFE");
   }
 
   async function lancarGuiaIndividual(guiaId) {
