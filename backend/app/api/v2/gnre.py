@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from ...core import gnre_engine
 from ...core.auth_v2 import TenantContext, require_v2_roles
 from ...core.sefaz_dfe import criptografar_texto, descriptografar_bytes, descriptografar_texto
-from ...db.models import CertificadoDigital, Empresa, GnreGuia, GnreMicrovixConfig, Titulo
+from ...db.models import CertificadoDigital, Empresa, GnreGuia, GnreMicrovixConfig, PlanoConta, Titulo
 from ...db.session import get_db
 from .deps import extrair_ip, registrar_audit_v2, to_dec
 
@@ -37,6 +37,12 @@ class LoteSpXmlRequest(BaseModel):
     guia_ids: list[str] = Field(default_factory=list)
     dt_vencimento: Optional[str] = Field(default=None, max_length=20)
     dt_pagamento: Optional[str] = Field(default=None, max_length=20)
+
+
+class PacoteGuiasRequest(BaseModel):
+    guia_ids: list[str] = Field(default_factory=list)
+    formato: str = Field(default="zip", pattern="^(zip|html|xlsx)$")
+    titulo_lote: Optional[str] = Field(default=None, max_length=180)
 
 
 class LancarGuiaRequest(BaseModel):
@@ -216,6 +222,25 @@ def _resolver_empresa_titulo(db: Session, tenant_id: str, emit_cnpj: Optional[st
     raise HTTPException(status_code=400, detail="Nenhuma empresa ativa cadastrada neste workspace.")
 
 
+def _resolver_plano_conta_gnre(db: Session, tenant_id: str) -> Optional[str]:
+    pc = (
+        db.query(PlanoConta)
+        .filter(PlanoConta.tenant_id == tenant_id, PlanoConta.codigo == "22309")
+        .first()
+    )
+    if pc:
+        return pc.id
+    pc_alt = (
+        db.query(PlanoConta)
+        .filter(
+            PlanoConta.tenant_id == tenant_id,
+            (PlanoConta.nome.ilike("%GNRE%") | PlanoConta.nome.ilike("%DIFAL%")),
+        )
+        .first()
+    )
+    return pc_alt.id if pc_alt else None
+
+
 def _lancar_guia_como_titulo(
     db: Session,
     tenant_id: str,
@@ -224,6 +249,8 @@ def _lancar_guia_como_titulo(
     ip: str = "",
     observacao_extra: Optional[str] = None,
 ) -> Titulo:
+    cod_barras = _limpar_digitos(guia.linha_digitavel or guia.codigo_barras)[:80] or None
+    pc_id = _resolver_plano_conta_gnre(db, tenant_id)
     if guia.titulo_id:
         existente = (
             db.query(Titulo)
@@ -231,6 +258,13 @@ def _lancar_guia_como_titulo(
             .first()
         )
         if existente:
+            if not existente.conciliado and existente.status == "PENDENTE":
+                if cod_barras and cod_barras != (existente.cod_barras or ""):
+                    existente.cod_barras = cod_barras
+                if guia.dt_vencimento:
+                    existente.dt_vencimento = _parse_data_iso(guia.dt_vencimento, fallback=existente.dt_vencimento)
+                if not existente.plano_conta_id and pc_id:
+                    existente.plano_conta_id = pc_id
             guia.status = "LANCADO"
             return existente
 
@@ -242,7 +276,6 @@ def _lancar_guia_como_titulo(
     dt_emi = _parse_data_iso(guia.data_emissao_nf)
     dt_venc = _parse_data_iso(guia.dt_vencimento, fallback=date.today())
 
-    cod_barras = _limpar_digitos(guia.linha_digitavel or guia.codigo_barras)[:80] or None
     num_doc = f"{guia.tipo_guia}-{guia.uf_favorecida}-NF{guia.numero_nf}"[:60]
     favorecido = f"SEFAZ-{guia.uf_favorecida} ({guia.tipo_guia})"[:200]
 
@@ -260,6 +293,7 @@ def _lancar_guia_como_titulo(
     titulo = Titulo(
         tenant_id=tenant_id,
         empresa_id=emp.id,
+        plano_conta_id=pc_id,
         tipo_movimento="PAGAR",
         tipo_documento=guia.tipo_guia[:30],
         numero_documento=num_doc,
@@ -677,6 +711,16 @@ def exportar_lote_sp_xml(
     if not guias_sp:
         raise HTTPException(status_code=400, detail="Nenhuma guia de São Paulo (SP) disponível para gerar o lote XML.")
 
+    if req.dt_vencimento or req.dt_pagamento:
+        for g in guias_sp:
+            if req.dt_vencimento:
+                g.dt_vencimento = req.dt_vencimento[:10]
+            if req.dt_pagamento:
+                g.dt_pagamento = req.dt_pagamento[:10]
+            elif req.dt_vencimento:
+                g.dt_pagamento = req.dt_vencimento[:10]
+        db.commit()
+
     dados_emp = _obter_dados_empresa(db, ctx.tenant_id, guias_sp[0].emit_cnpj)
     lista_dicts = [_guia_para_engine_dict(g, req.dt_vencimento, req.dt_pagamento) for g in guias_sp]
     xml_sp = gnre_engine.gerar_xml_lote_sp_raw(lista_dicts, dados_emp)
@@ -731,6 +775,7 @@ async def importar_retorno_dare_sp(
             })
             continue
 
+        ja_lancada = alvo.status == "LANCADO" and bool(alvo.titulo_id)
         alvo.codigo_barras = item.get("codigo_barras")
         alvo.linha_digitavel = item.get("linha_digitavel") or item.get("codigo_barras")
         if item.get("dt_vencimento"):
@@ -740,7 +785,7 @@ async def importar_retorno_dare_sp(
         alvo.status = "EMITIDA"
         alvo.mensagem_sefaz = f"DARE-SP importada de {item.get('arquivo') or nome}."
 
-        if lancar_automatico and alvo.status != "LANCADO":
+        if lancar_automatico or ja_lancada:
             _lancar_guia_como_titulo(db, ctx.tenant_id, ctx.usuario, alvo, ip=ip)
 
         vinculadas.append(_guia_para_dict(alvo))
@@ -751,6 +796,78 @@ async def importar_retorno_dare_sp(
         "nao_encontradas": nao_encontradas,
         "total_extraido": len(itens),
     }
+
+
+@router.post("/pacote-guias")
+def exportar_pacote_guias_e_nfs(
+    req: PacoteGuiasRequest,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONSULTOR")),
+    db: Session = Depends(get_db),
+):
+    """
+    Gera um arquivo consolidado com as Guias + NFs relacionadas nos formatos:
+      - zip: Excel Guias x NFs + Capa/Espelhos HTML + PDF único unificado + pasta guias individuais
+      - html: Capa executiva Guias x NFs + Espelhos imprimíveis A4
+      - xlsx: Planilha Excel Guias x NFs + Resumo por UF
+    """
+    q = db.query(GnreGuia).filter(GnreGuia.tenant_id == ctx.tenant_id)
+    if req.guia_ids:
+        q = q.filter(GnreGuia.id.in_(req.guia_ids))
+    else:
+        q = q.filter(GnreGuia.status.in_(["EMITIDA", "LANCADO"]))
+
+    guias = q.order_by(GnreGuia.uf_favorecida.asc(), GnreGuia.numero_nf.asc()).all()
+    if not guias:
+        raise HTTPException(
+            status_code=400,
+            detail="Nenhuma guia emitida/vinculada encontrada para gerar o pacote Guias + NFs.",
+        )
+
+    dados_emp = _obter_dados_empresa(db, ctx.tenant_id, guias[0].emit_cnpj)
+    lista_dicts: list[dict[str, Any]] = []
+    for g in guias:
+        d = _guia_para_engine_dict(g)
+        d["status"] = g.status
+        d["titulo_id"] = g.titulo_id or ""
+        d["pdf_b64"] = g.pdf_b64 or ""
+        d["html_espelho"] = g.html_espelho or ""
+        lista_dicts.append(d)
+
+    titulo = (req.titulo_lote or "").strip() or "Relação de Guias Interestaduais & NFs Relacionadas"
+    hoje_str = date.today().isoformat()
+    fmt = req.formato.lower()
+
+    if fmt == "html":
+        html_doc = gnre_engine.gerar_relatorio_html_lote_gnre(lista_dicts, dados_emp, titulo_lote=titulo)
+        return Response(
+            content=html_doc.encode("utf-8"),
+            media_type="text/html; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="Relacao_Guias_NFs_{hoje_str}.html"',
+                "Access-Control-Expose-Headers": "Content-Disposition",
+            },
+        )
+
+    if fmt == "xlsx":
+        xlsx_bytes = gnre_engine.gerar_xlsx_relacao_gnre(lista_dicts)
+        return Response(
+            content=xlsx_bytes,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={
+                "Content-Disposition": f'attachment; filename="Relacao_Guias_NFs_{hoje_str}.xlsx"',
+                "Access-Control-Expose-Headers": "Content-Disposition",
+            },
+        )
+
+    zip_bytes = gnre_engine.gerar_pacote_zip_guias_e_nfs(lista_dicts, dados_emp, titulo_lote=titulo)
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="Pacote_Guias_NFs_{hoje_str}.zip"',
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
+    )
 
 
 @router.post("/guias/{guia_id}/lancar")

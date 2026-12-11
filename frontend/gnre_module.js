@@ -125,10 +125,16 @@
               </div>
               <button type="button" id="gnre-btn-importar" class="gnre-btn" style="background:#0284c7;color:#fff;">📥 Carregar NF-es</button>
             </div>
-            <label style="display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:#1e293b;cursor:pointer;">
-              <input type="checkbox" id="gnre-chk-lancar-auto" checked>
-              Lançar automaticamente no Contas a Pagar após emissão/retorno
-            </label>
+            <div style="display:flex;flex-direction:column;gap:4px;">
+              <label style="display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:#1e293b;cursor:pointer;">
+                <input type="checkbox" id="gnre-chk-lancar-auto" checked>
+                Lançar automaticamente no Contas a Pagar após emissão/retorno
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:#0f766e;cursor:pointer;">
+                <input type="checkbox" id="gnre-chk-baixar-pacote" checked>
+                Gerar e baixar automaticamente o Pacote Guias + NFs (.ZIP) após emissão / retorno SP
+              </label>
+            </div>
           </div>
 
           <div class="gnre-card" style="background:#f0fdfa;border-color:#99f6e4;flex-direction:column;align-items:stretch;">
@@ -181,6 +187,8 @@
               <button type="button" id="gnre-btn-lote-sp" class="gnre-btn" style="background:#7c3aed;color:#fff;">📄 Baixar Lote XML SP</button>
               <button type="button" id="gnre-btn-retorno-sp" class="gnre-btn" style="background:#b45309;color:#fff;">📎 Importar Retorno DARE-SP (.zip / .pdf)</button>
               <input type="file" id="gnre-input-retorno-sp" accept=".zip,.pdf" style="display:none;">
+              <button type="button" id="gnre-btn-pacote-zip" class="gnre-btn" style="background:#0369a1;color:#fff;" title="Baixar .ZIP com Excel Guias × NFs, Capa Imprimível, PDF Unificado e Guias Individuais">📦 Pacote Guias + NFs (.ZIP)</button>
+              <button type="button" id="gnre-btn-relacao-pdf" class="gnre-btn" style="background:#0f172a;color:#fff;" title="Abrir Relação Completa Guias × NFs e Espelhos pronta para Imprimir/PDF">🖨️ Relação Guias × NFs (PDF)</button>
               <button type="button" id="gnre-btn-atualizar" class="gnre-btn" style="background:#fff;border-color:#cbd5e1;color:#334155;">🔄 Atualizar</button>
             </div>
             <div class="gnre-tabs" id="gnre-tabs">
@@ -242,6 +250,12 @@
       document.getElementById("gnre-input-retorno-sp").click();
     });
     document.getElementById("gnre-input-retorno-sp").addEventListener("change", importarRetornoSp);
+    document.getElementById("gnre-btn-pacote-zip").addEventListener("click", function () {
+      baixarPacoteGuiasNfs("zip");
+    });
+    document.getElementById("gnre-btn-relacao-pdf").addEventListener("click", function () {
+      baixarPacoteGuiasNfs("html");
+    });
     document.getElementById("gnre-btn-atualizar").addEventListener("click", carregarGuias);
     document.getElementById("gnre-chk-todas").addEventListener("change", function (ev) {
       const visiveis = filtrarLista();
@@ -461,6 +475,11 @@
       if (qtdOk && lancarAuto && typeof window.carregarDadosIniciais === "function") {
         await window.carregarDadosIniciais();
       }
+      const baixarAuto = document.getElementById("gnre-chk-baixar-pacote")?.checked;
+      if (qtdOk > 0 && baixarAuto) {
+        const idsOk = (data.emitidas || []).map((g) => g.id).filter(Boolean);
+        await baixarPacoteGuiasNfs("zip", idsOk, "Lote Emissão GNRE / DUA-ES");
+      }
     } catch (e) {
       setStatusMsg(`Falha ao emitir: ${e.message}`, "erro");
     } finally {
@@ -528,10 +547,73 @@
       if (vinc && document.getElementById("gnre-chk-lancar-auto").checked && typeof window.carregarDadosIniciais === "function") {
         await window.carregarDadosIniciais();
       }
+      if (vinc > 0 && document.getElementById("gnre-chk-baixar-pacote")?.checked) {
+        const idsSp = (data.vinculadas || []).map((g) => g.id).filter(Boolean);
+        await baixarPacoteGuiasNfs("zip", idsSp, "Lote Retorno DARE-SP", "Pacote_DARE_SP_NFs");
+      }
     } catch (e) {
       setStatusMsg(`Erro no retorno DARE-SP: ${e.message}`, "erro");
     } finally {
       input.value = "";
+    }
+  }
+
+  async function baixarPacoteGuiasNfs(formato = "zip", idsOverride = null, tituloLote = "", prefixoArquivo = "") {
+    let ids = Array.isArray(idsOverride) && idsOverride.length ? idsOverride : Array.from(_selecionadas);
+    if (!ids.length) {
+      ids = _guias.filter((g) => ["EMITIDA", "LANCADO"].includes(g.status)).map((g) => g.id);
+    }
+    if (!ids.length) {
+      setStatusMsg("Nenhuma guia emitida/vinculada disponível para gerar o pacote Guias + NFs.", "erro");
+      return;
+    }
+
+    const fmt = (formato || "zip").toLowerCase();
+    try {
+      const resp = await reqAuth(`${GNRE_API}/pacote-guias`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          guia_ids: ids,
+          formato: fmt,
+          titulo_lote: tituloLote || "Relação de Guias Interestaduais & NFs Relacionadas",
+        }),
+      });
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        throw new Error(err.detail || `Erro HTTP ${resp.status}`);
+      }
+
+      if (fmt === "html") {
+        const htmlTxt = await resp.text();
+        const win = window.open("", "_blank", "width=1060,height=800");
+        if (!win) {
+          const blobHtml = new Blob([htmlTxt], { type: "text/html;charset=utf-8" });
+          const url = URL.createObjectURL(blobHtml);
+          window.open(url, "_blank", "noopener");
+          setTimeout(() => URL.revokeObjectURL(url), 60000);
+          return;
+        }
+        win.document.open();
+        win.document.write(htmlTxt);
+        win.document.close();
+        return;
+      }
+
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      const dt = document.getElementById("gnre-dt-vencimento")?.value || hojeISO();
+      const basePref = prefixoArquivo || (fmt === "xlsx" ? "Relacao_Guias_NFs" : "Pacote_GNRE_NFs");
+      a.download = `${basePref}_${dt}.${fmt}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      setStatusMsg(`Pacote Guias + NFs (${fmt.toUpperCase()}) gerado para ${ids.length} guia(s)!`, "ok");
+    } catch (e) {
+      setStatusMsg(`Aviso ao gerar pacote Guias + NFs: ${e.message}`, "erro");
     }
   }
 

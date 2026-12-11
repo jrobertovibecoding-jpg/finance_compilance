@@ -8,6 +8,7 @@ Motor isolado de emissão de guias interestaduais (DIFAL/FCP):
 """
 from __future__ import annotations
 
+import base64
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 import html
@@ -887,6 +888,8 @@ def _extrair_dare_texto(texto: str, nome_arquivo: str = "") -> Optional[dict[str
         r"N[ºuúo°]*mero\s+da\s+Nota\s*Fiscal[\s:]*0*(\d{3,10})",
         r"NF-?e?\s*[nº°:\-]+\s*0*(\d{3,10})",
         r"Documento\s+de\s+Origem[\s:]*0*(\d{3,10})",
+        r"Documento(?:\s+de\s+Origem)?\s*[:\-º°]*\s*0*(\d{3,10})",
+        r"Ref(?:er[êe]ncia)?\s*[:\-]*\s*0*(\d{3,10})",
     ):
         m_nf = re.search(pat, texto, re.IGNORECASE)
         if m_nf:
@@ -1471,3 +1474,373 @@ def extrair_nfs_em_aberto_microvix_pdf(pdf_bytes: bytes) -> dict[str, Any]:
         "janelas": janelas,
         "total_valor": float(total_valor.quantize(Decimal("0.01"))),
     }
+
+
+def _fmt_brl(v: Any) -> str:
+    return f"R$ {float(v or 0):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _fmt_data_br_gnre(iso: Any) -> str:
+    s = str(iso or "").strip()[:10]
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", s):
+        return f"{s[8:10]}/{s[5:7]}/{s[0:4]}"
+    return s or "-"
+
+
+def _ordenar_guias_uf_nf(guias: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _key(g: dict[str, Any]) -> tuple[str, int, str]:
+        nf_raw = str(g.get("numero_nf") or "")
+        dig = re.sub(r"\D", "", nf_raw)
+        return (str(g.get("uf_favorecida") or ""), int(dig) if dig else 0, nf_raw)
+    return sorted(guias, key=_key)
+
+
+def _bloco_espelho_gnre_interno(guia: dict[str, Any]) -> str:
+    ld_raw = re.sub(r"\D", "", str(guia.get("linha_digitavel") or guia.get("codigo_barras") or ""))
+    if len(ld_raw) == 48:
+        ld_fmt = f"{ld_raw[0:12]} {ld_raw[12:24]} {ld_raw[24:36]} {ld_raw[36:48]}"
+    elif len(ld_raw) == 44:
+        ld_fmt = f"{ld_raw[0:11]} {ld_raw[11:22]} {ld_raw[22:33]} {ld_raw[33:44]}"
+    else:
+        ld_fmt = ld_raw
+
+    svg_bc = gerar_svg_i25(str(guia.get("codigo_barras") or ""))
+    val_fmt = f"{float(guia.get('valor_total') or 0):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    return f"""<div class="box">
+  <div style="text-align:center;font-weight:700;font-size:13px;border-bottom:2px solid #000;padding-bottom:6px;">
+    GUIA DE RECOLHIMENTO — {html.escape(str(guia.get('tipo_guia') or 'GNRE'))} ({html.escape(str(guia.get('uf_favorecida') or '-'))}) • NF-e {html.escape(str(guia.get('numero_nf') or '-'))}
+  </div>
+  <table>
+    <tr><td><span class="lbl">CONTRIBUINTE EMITENTE</span>{html.escape(str(guia.get('emit_razao') or '-'))}</td><td><span class="lbl">CNPJ</span>{html.escape(str(guia.get('emit_cnpj') or '-'))}</td></tr>
+    <tr><td><span class="lbl">DESTINATÁRIO</span>{html.escape(str(guia.get('dest_nome') or '-'))} ({html.escape(str(guia.get('dest_doc') or '-'))})</td><td><span class="lbl">DOCUMENTO ORIGEM (NF-e)</span>NF {html.escape(str(guia.get('numero_nf') or '-'))} • Receita {html.escape(str(guia.get('codigo_receita') or '100102'))}</td></tr>
+    <tr><td><span class="lbl">CHAVE NF-e</span><span style="font-family:monospace;font-size:10px;">{html.escape(str(guia.get('chave_nfe') or '-'))}</span></td><td><span class="lbl">Nº CONTROLE / RECIBO</span>{html.escape(str(guia.get('numero_controle') or '-'))} / {html.escape(str(guia.get('recibo_lote') or '-'))}</td></tr>
+    <tr><td><span class="lbl">VENCIMENTO</span>{_fmt_data_br_gnre(guia.get('dt_vencimento'))}</td><td><span class="lbl">VALOR TOTAL</span><b>R$ {val_fmt}</b></td></tr>
+  </table>
+  <div class="ld">{html.escape(ld_fmt or 'Sem código de barras')}</div>
+  <div style="text-align:center;">{svg_bc}</div>
+</div>"""
+
+
+def gerar_relatorio_html_lote_gnre(
+    guias: list[dict[str, Any]],
+    dados_empresa: dict[str, Any],
+    titulo_lote: str = "Lote de Guias Interestaduais (GNRE / DUA-ES / DARE-SP)",
+) -> str:
+    """Gera documento A4 com relação completa Guias × NFs relacionadas, resumo por UF e espelhos para impressão."""
+    ordenadas = _ordenar_guias_uf_nf(guias)
+    agora_str = datetime.now().strftime("%d/%m/%Y %H:%M")
+    emp_nome = str(dados_empresa.get("razao_social") or (ordenadas[0].get("emit_razao") if ordenadas else "") or "BOAH / LALUA COMERCIO DE MODAS LTDA")
+    emp_cnpj = str(dados_empresa.get("cnpj") or (ordenadas[0].get("emit_cnpj") if ordenadas else "") or "")
+
+    tot_difal = sum(float(g.get("valor_difal") or 0) for g in ordenadas)
+    tot_fcp = sum(float(g.get("valor_fcp") or 0) for g in ordenadas)
+    tot_geral = sum(float(g.get("valor_total") or 0) for g in ordenadas)
+
+    por_uf: dict[str, dict[str, Any]] = {}
+    for g in ordenadas:
+        uf = str(g.get("uf_favorecida") or "-")
+        b = por_uf.setdefault(uf, {"uf": uf, "tipo": str(g.get("tipo_guia") or "GNRE"), "qtd": 0, "difal": 0.0, "fcp": 0.0, "total": 0.0})
+        b["qtd"] += 1
+        b["difal"] += float(g.get("valor_difal") or 0)
+        b["fcp"] += float(g.get("valor_fcp") or 0)
+        b["total"] += float(g.get("valor_total") or 0)
+
+    linhas_uf = "".join(
+        f"""<tr>
+          <td><strong>{html.escape(u['uf'])}</strong></td>
+          <td>{html.escape(u['tipo'])}</td>
+          <td style="text-align:center;">{u['qtd']}</td>
+          <td style="text-align:right;">{_fmt_brl(u['difal'])}</td>
+          <td style="text-align:right;">{_fmt_brl(u['fcp'])}</td>
+          <td style="text-align:right;font-weight:700;">{_fmt_brl(u['total'])}</td>
+        </tr>"""
+        for u in por_uf.values()
+    )
+
+    linhas_itens = "".join(
+        f"""<tr style="{('background:#f8fafc;' if idx % 2 else '')}">
+          <td style="text-align:center;">{idx + 1}</td>
+          <td><strong>{html.escape(str(g.get('numero_nf') or '-'))}</strong><br><span style="color:#64748b;font-size:8px;">{_fmt_data_br_gnre(g.get('data_emissao_nf'))}</span></td>
+          <td><strong>{html.escape(str(g.get('uf_favorecida') or '-'))}</strong><br><span style="color:#475569;font-size:8px;">{html.escape(str(g.get('tipo_guia') or ''))}</span></td>
+          <td>{html.escape(str(g.get('dest_nome') or '-'))}<br><span style="color:#64748b;font-size:8px;">{html.escape(str(g.get('dest_doc') or ''))} • {html.escape(str(g.get('dest_municipio') or ''))}</span></td>
+          <td style="font-family:monospace;font-size:8px;word-break:break-all;">{html.escape(str(g.get('chave_nfe') or '-'))}</td>
+          <td style="text-align:right;">{_fmt_brl(g.get('valor_difal'))}<br><span style="color:#64748b;font-size:8px;">FCP: {_fmt_brl(g.get('valor_fcp'))}</span></td>
+          <td style="text-align:right;font-weight:700;">{_fmt_brl(g.get('valor_total'))}</td>
+          <td style="text-align:center;">{_fmt_data_br_gnre(g.get('dt_vencimento'))}</td>
+          <td style="font-family:monospace;font-size:8px;word-break:break-all;">{html.escape(str(g.get('linha_digitavel') or g.get('codigo_barras') or g.get('numero_controle') or '-'))}</td>
+          <td style="text-align:center;font-weight:700;">{html.escape(str(g.get('status') or '-'))}</td>
+        </tr>"""
+        for idx, g in enumerate(ordenadas)
+    )
+
+    espelhos_sem_pdf = [
+        _bloco_espelho_gnre_interno(g)
+        for g in ordenadas
+        if not g.get("pdf_b64") and (g.get("codigo_barras") or g.get("linha_digitavel"))
+    ]
+    bloco_espelhos = ""
+    if espelhos_sem_pdf:
+        bloco_espelhos = (
+            '<div style="page-break-before:always;"></div>'
+            '<div class="sec"><div class="sec-title">4. Espelhos Imprimíveis das Guias (Sem PDF Binário Anexo)</div>'
+            + '<div style="display:flex;flex-direction:column;gap:14px;">'
+            + "".join(espelhos_sem_pdf)
+            + "</div></div>"
+        )
+
+    return f"""<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>{html.escape(titulo_lote)}</title>
+  <style id="page-style">@page {{ size: A4 landscape; margin: 9mm; }}</style>
+  <style>
+    * {{ box-sizing: border-box; font-family: 'Segoe UI', Arial, sans-serif; }}
+    body {{ margin: 0; padding: 0; background: #e2e8f0; color: #0f172a; }}
+    .topbar {{ position: sticky; top: 0; z-index: 50; background: #0f766e; color: #fff; padding: 9px 16px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }}
+    .topbar .btn {{ border: 1px solid #5eead4; background: #115e59; color: #fff; padding: 6px 11px; border-radius: 5px; font-size: 11.5px; font-weight: 700; cursor: pointer; }}
+    .topbar .btn-p {{ background: #0284c7; border-color: #7dd3fc; }}
+    .sheet {{ width: 297mm; max-width: 100%; margin: 12px auto; background: #fff; padding: 10mm 11mm; box-shadow: 0 10px 30px rgba(15,23,42,0.2); }}
+    .hdr {{ display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2.5px solid #0f766e; padding-bottom: 8px; margin-bottom: 10px; }}
+    .hdr h1 {{ margin: 0; font-size: 15px; color: #0f766e; text-transform: uppercase; }}
+    .hdr .sub {{ font-size: 9.5px; color: #475569; margin-top: 2px; }}
+    .tot-pill {{ background: #f0fdfa; border: 1.5px solid #0f766e; border-radius: 6px; padding: 6px 12px; text-align: right; }}
+    .kpis {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }}
+    .kpi {{ border: 1px solid #cbd5e1; border-radius: 5px; padding: 6px 8px; }}
+    .kpi .kl {{ font-size: 8.5px; font-weight: 700; color: #64748b; text-transform: uppercase; }}
+    .kpi .kv {{ font-size: 13px; font-weight: 800; color: #0f172a; margin-top: 2px; }}
+    .sec {{ margin-bottom: 11px; }}
+    .sec-title {{ font-size: 10px; font-weight: 800; color: #0f766e; text-transform: uppercase; background: #f1f5f9; padding: 4px 8px; border-left: 3.5px solid #0f766e; margin-bottom: 6px; }}
+    table {{ width: 100%; border-collapse: collapse; font-size: 8.8px; }}
+    th {{ background: #0f766e; color: #fff; padding: 5px 6px; text-align: left; font-size: 8.4px; text-transform: uppercase; }}
+    td {{ padding: 4.5px 6px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }}
+    .box {{ border: 2px solid #000; padding: 10px; background: #fff; break-inside: avoid; }}
+    .box table {{ font-size: 10.5px; margin: 6px 0; }}
+    .box td {{ border: 1px solid #000; padding: 5px; }}
+    .box .lbl {{ font-size: 8px; font-weight: 700; color: #475569; display: block; }}
+    .box .ld {{ font-family: monospace; font-size: 12.5px; font-weight: 700; text-align: center; margin: 8px 0; }}
+    .signs {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 24px; }}
+    .sign-line {{ border-top: 1px solid #334155; padding-top: 4px; text-align: center; font-size: 9px; font-weight: 700; color: #334155; }}
+    @media print {{
+      body {{ background: #fff; }}
+      .topbar {{ display: none !important; }}
+      .sheet {{ width: 100%; margin: 0; padding: 0; box-shadow: none; }}
+    }}
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div style="font-size:12px;font-weight:800;">JR FinCloud • Relação Completa: Guias × NFs Relacionadas</div>
+    <div style="display:flex;gap:6px;">
+      <button class="btn" onclick="document.getElementById('page-style').innerHTML='@page{{size:A4 portrait;margin:9mm;}}'">Retrato (A4)</button>
+      <button class="btn" onclick="document.getElementById('page-style').innerHTML='@page{{size:A4 landscape;margin:9mm;}}'">Paisagem (A4)</button>
+      <button class="btn" onclick="const b=new Blob([document.documentElement.outerHTML],{{type:'text/html;charset=utf-8'}});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='Relacao_Guias_NFs.html';a.click();">Baixar HTML</button>
+      <button class="btn btn-p" onclick="window.print()">Imprimir / Salvar PDF</button>
+    </div>
+  </div>
+  <div class="sheet">
+    <div class="hdr">
+      <div>
+        <h1>{html.escape(titulo_lote)}</h1>
+        <div class="sub"><strong>{html.escape(emp_nome)}</strong>{f' • CNPJ: {html.escape(emp_cnpj)}' if emp_cnpj else ''}</div>
+        <div class="sub">Gerado em: {agora_str} • Conferência de Guias Emitidas × Notas Fiscais × Contas a Pagar</div>
+      </div>
+      <div class="tot-pill">
+        <div style="font-size:8.5px;font-weight:700;color:#0f766e;text-transform:uppercase;">Valor Total do Lote</div>
+        <div style="font-size:15px;font-weight:800;color:#0f172a;">{_fmt_brl(tot_geral)}</div>
+      </div>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi"><div class="kl">Guias / NFs Relacionadas</div><div class="kv">{len(ordenadas)} nota(s)</div></div>
+      <div class="kpi"><div class="kl">Total DIFAL</div><div class="kv">{_fmt_brl(tot_difal)}</div></div>
+      <div class="kpi"><div class="kl">Total FCP</div><div class="kv">{_fmt_brl(tot_fcp)}</div></div>
+      <div class="kpi"><div class="kl">UFs Envolvidas</div><div class="kv">{len(por_uf)} estado(s)</div></div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">1. Resumo Consolidado por Estado (UF)</div>
+      <table>
+        <thead><tr><th>UF</th><th>Tipo Guia</th><th style="width:90px;text-align:center;">Qtd. NFs</th><th style="width:120px;text-align:right;">DIFAL</th><th style="width:110px;text-align:right;">FCP</th><th style="width:130px;text-align:right;">Total</th></tr></thead>
+        <tbody>{linhas_uf}</tbody>
+      </table>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">2. Relação Analítica — Guias × Notas Fiscais Relacionadas</div>
+      <table>
+        <thead>
+          <tr>
+            <th style="width:24px;text-align:center;">#</th>
+            <th style="width:68px;">NF-e</th>
+            <th style="width:62px;">UF / Guia</th>
+            <th>Destinatário / Município</th>
+            <th style="width:190px;">Chave de Acesso NF-e</th>
+            <th style="width:86px;text-align:right;">DIFAL / FCP</th>
+            <th style="width:76px;text-align:right;">Total</th>
+            <th style="width:66px;text-align:center;">Venc.</th>
+            <th style="width:175px;">Linha Digitável / Controle</th>
+            <th style="width:68px;text-align:center;">Status</th>
+          </tr>
+        </thead>
+        <tbody>{linhas_itens}</tbody>
+      </table>
+    </div>
+
+    <div class="signs">
+      <div class="sign-line">Fiscal / Faturamento (NFs)</div>
+      <div class="sign-line">Financeiro / Contas a Pagar</div>
+      <div class="sign-line">Diretoria / Autorização</div>
+    </div>
+    {bloco_espelhos}
+  </div>
+</body>
+</html>"""
+
+
+def gerar_xlsx_relacao_gnre(guias: list[dict[str, Any]]) -> bytes:
+    """Gera planilha Excel (.xlsx) relacionando todas as Guias às suas NFs de origem e Resumo por UF."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+
+    ordenadas = _ordenar_guias_uf_nf(guias)
+    wb = Workbook()
+
+    ws = wb.active
+    ws.title = "Guias x NFs"
+    headers = [
+        "NF-e", "Série", "Emissão NF", "Chave NF-e", "UF", "Tipo Guia", "Receita",
+        "Destinatário", "CPF/CNPJ Dest.", "Município", "DIFAL (R$)", "FCP (R$)",
+        "Valor Total (R$)", "Vencimento", "Linha Digitável", "Código de Barras",
+        "Nº Controle / Recibo", "Status", "ID Título CP",
+    ]
+    ws.append(headers)
+    fill_hdr = PatternFill(start_color="0F766E", end_color="0F766E", fill_type="solid")
+    font_hdr = Font(bold=True, color="FFFFFF")
+    for col_idx in range(1, len(headers) + 1):
+        c = ws.cell(row=1, column=col_idx)
+        c.fill = fill_hdr
+        c.font = font_hdr
+
+    por_uf: dict[str, dict[str, Any]] = {}
+    for g in ordenadas:
+        ws.append([
+            str(g.get("numero_nf") or ""),
+            str(g.get("serie_nf") or ""),
+            _fmt_data_br_gnre(g.get("data_emissao_nf")),
+            str(g.get("chave_nfe") or ""),
+            str(g.get("uf_favorecida") or ""),
+            str(g.get("tipo_guia") or ""),
+            str(g.get("codigo_receita") or "100102"),
+            str(g.get("dest_nome") or ""),
+            str(g.get("dest_doc") or ""),
+            str(g.get("dest_municipio") or ""),
+            round(float(g.get("valor_difal") or 0), 2),
+            round(float(g.get("valor_fcp") or 0), 2),
+            round(float(g.get("valor_total") or 0), 2),
+            _fmt_data_br_gnre(g.get("dt_vencimento")),
+            str(g.get("linha_digitavel") or ""),
+            str(g.get("codigo_barras") or ""),
+            str(g.get("numero_controle") or g.get("recibo_lote") or ""),
+            str(g.get("status") or ""),
+            str(g.get("titulo_id") or ""),
+        ])
+        uf = str(g.get("uf_favorecida") or "-")
+        b = por_uf.setdefault(uf, {"uf": uf, "tipo": str(g.get("tipo_guia") or "GNRE"), "qtd": 0, "difal": 0.0, "fcp": 0.0, "total": 0.0})
+        b["qtd"] += 1
+        b["difal"] += float(g.get("valor_difal") or 0)
+        b["fcp"] += float(g.get("valor_fcp") or 0)
+        b["total"] += float(g.get("valor_total") or 0)
+
+    ws.append([
+        "TOTAL", "", "", "", "", "", "", f"{len(ordenadas)} NF(s)", "", "",
+        round(sum(float(g.get("valor_difal") or 0) for g in ordenadas), 2),
+        round(sum(float(g.get("valor_fcp") or 0) for g in ordenadas), 2),
+        round(sum(float(g.get("valor_total") or 0) for g in ordenadas), 2),
+        "", "", "", "", "", "",
+    ])
+    for col_idx in range(1, len(headers) + 1):
+        ws.cell(row=ws.max_row, column=col_idx).font = Font(bold=True)
+
+    ws_uf = wb.create_sheet("Resumo por UF")
+    hdr_uf = ["UF", "Tipo Guia", "Qtd. NFs", "DIFAL (R$)", "FCP (R$)", "Valor Total (R$)"]
+    ws_uf.append(hdr_uf)
+    for col_idx in range(1, len(hdr_uf) + 1):
+        c = ws_uf.cell(row=1, column=col_idx)
+        c.fill = fill_hdr
+        c.font = font_hdr
+    for u in por_uf.values():
+        ws_uf.append([u["uf"], u["tipo"], u["qtd"], round(u["difal"], 2), round(u["fcp"], 2), round(u["total"], 2)])
+    ws_uf.append([
+        "TOTAL", "", sum(u["qtd"] for u in por_uf.values()),
+        round(sum(u["difal"] for u in por_uf.values()), 2),
+        round(sum(u["fcp"] for u in por_uf.values()), 2),
+        round(sum(u["total"] for u in por_uf.values()), 2),
+    ])
+    for col_idx in range(1, len(hdr_uf) + 1):
+        ws_uf.cell(row=ws_uf.max_row, column=col_idx).font = Font(bold=True)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def gerar_pacote_zip_guias_e_nfs(
+    guias: list[dict[str, Any]],
+    dados_empresa: dict[str, Any],
+    titulo_lote: str = "Lote de Guias Interestaduais (GNRE / DUA-ES / DARE-SP)",
+) -> bytes:
+    """
+    Gera um .ZIP consolidado contendo:
+      - 00_Relacao_Guias_e_NFs.xlsx (planilha relacionando todas as guias x NFs)
+      - 01_Capa_e_Guias_Imprimir.html (capa A4 + resumo UF + espelhos)
+      - 02_Guias_PDF_Unificado.pdf (todas as guias com PDF unificadas na ordem UF + NF)
+      - guias_individuais/... (.pdf ou .html por NF)
+    """
+    ordenadas = _ordenar_guias_uf_nf(guias)
+    xlsx_bytes = gerar_xlsx_relacao_gnre(ordenadas)
+    html_capa = gerar_relatorio_html_lote_gnre(ordenadas, dados_empresa, titulo_lote=titulo_lote)
+
+    writer_unificado = PdfWriter()
+    qtd_paginas_pdf = 0
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("00_Relacao_Guias_e_NFs.xlsx", xlsx_bytes)
+        zf.writestr("01_Capa_e_Guias_Imprimir.html", html_capa.encode("utf-8"))
+
+        for g in ordenadas:
+            tipo = re.sub(r"[^A-Za-z0-9_]", "", str(g.get("tipo_guia") or "GUIA"))
+            uf = re.sub(r"[^A-Za-z0-9]", "", str(g.get("uf_favorecida") or "XX"))
+            nf = re.sub(r"[^A-Za-z0-9]", "", str(g.get("numero_nf") or "0"))
+            val_str = f"{float(g.get('valor_total') or 0):.2f}".replace(".", "_")
+            nome_base = f"guias_individuais/{tipo}_{uf}_NF{nf}_R{val_str}"
+
+            pdf_raw: Optional[bytes] = None
+            if g.get("pdf_bytes"):
+                pdf_raw = bytes(g["pdf_bytes"])
+            elif g.get("pdf_b64"):
+                try:
+                    pdf_raw = base64.b64decode(str(g["pdf_b64"]))
+                except Exception:
+                    pdf_raw = None
+
+            if pdf_raw:
+                zf.writestr(f"{nome_base}.pdf", pdf_raw)
+                try:
+                    rd = PdfReader(io.BytesIO(pdf_raw))
+                    for pg in rd.pages:
+                        writer_unificado.add_page(pg)
+                        qtd_paginas_pdf += 1
+                except Exception:
+                    pass
+            else:
+                espelho = str(g.get("html_espelho") or "").strip() or gerar_espelho_html_gnre(g)
+                zf.writestr(f"{nome_base}.html", espelho.encode("utf-8"))
+
+        if qtd_paginas_pdf > 0:
+            pdf_buf = io.BytesIO()
+            writer_unificado.write(pdf_buf)
+            zf.writestr("02_Guias_PDF_Unificado.pdf", pdf_buf.getvalue())
+
+    return buf.getvalue()

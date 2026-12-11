@@ -545,3 +545,176 @@ def test_fluxo_microvix_sincronizar_pdf_aberto_nao_traz_pagas(client, monkeypatc
     nfs_importadas = sorted(g["numero_nf"] for g in d["importadas"])
     assert nfs_importadas == ["53336", "55305"]
     assert "54000" not in nfs_importadas
+
+
+def test_pacote_guias_e_nfs_gnre_e_retorno_sp_e_classificacao_cp(client, monkeypatch):
+    from pypdf import PdfReader, PdfWriter
+    from openpyxl import load_workbook
+    from app.db.models import PlanoConta, Titulo
+    from app.db.session import get_sessionmaker, set_rls_context
+
+    reg = client.post(
+        "/api/v2/auth/register-tenant",
+        json={
+            "nome_empresa": "LALUA PACOTE GNRE TEST",
+            "cnpj": "10436619000105",
+            "is_bpo_partner": False,
+            "admin_nome": "Roberto GNRE",
+            "admin_email": "roberto.pacote@boah.com.br",
+            "admin_senha": "SenhaEnterprise@2026",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    reg_json = reg.json()
+    tenant_id = reg_json["tenant"]["id"]
+    headers = {"Authorization": f"Bearer {reg_json['access_token']}"}
+
+    # Garante existência do plano 22309 - GNRE no tenant
+    db = get_sessionmaker()()
+    try:
+        set_rls_context(db, tenant_id)
+        pc = db.query(PlanoConta).filter(PlanoConta.tenant_id == tenant_id, PlanoConta.codigo == "22309").first()
+        if not pc:
+            pc = PlanoConta(
+                tenant_id=tenant_id,
+                codigo="22309",
+                nome="GNRE",
+                macro_grupo="223 - Impostos",
+                tipo="DESPESA",
+                dre_grupo="IMPOSTOS",
+            )
+            db.add(pc)
+            db.commit()
+        pc_gnre_id = pc.id
+    finally:
+        db.close()
+
+    ch_sp1 = "29261110436619000105550020000545881048645304"
+    ch_sp2 = "29261110436619000105550020000545971052172546"
+    xml1 = _xml_nfe(ch_sp1, "54588", "BA", "SP", mun_dest="SAO PAULO", ibge_dest="3550308", v_difal="32.18", v_fcp="0.00")
+    xml2 = _xml_nfe(ch_sp2, "54597", "BA", "SP", mun_dest="SANTOS", ibge_dest="3548500", v_difal="146.70", v_fcp="0.00")
+
+    r_imp = client.post(
+        "/api/v2/gnre/importar-nfe",
+        headers=headers,
+        data={"dt_vencimento": "2026-12-10"},
+        files=[
+            ("arquivos", ("nf54588.xml", xml1.encode("utf-8"), "application/xml")),
+            ("arquivos", ("nf54597.xml", xml2.encode("utf-8"), "application/xml")),
+        ],
+    )
+    assert r_imp.status_code == 200, r_imp.text
+    ids_sp = [g["id"] for g in r_imp.json()["importadas"]]
+    assert len(ids_sp) == 2
+
+    # Exportar Lote SP atualizando dt_vencimento para 2026-12-11
+    r_lote = client.post(
+        "/api/v2/gnre/lote-sp-xml",
+        headers=headers,
+        json={"guia_ids": ids_sp, "dt_vencimento": "2026-12-11", "dt_pagamento": "2026-12-11"},
+    )
+    assert r_lote.status_code == 200, r_lote.text
+    assert "<dataVencimento>2026-12-11</dataVencimento>" in r_lote.text
+
+    # Verifica que dt_vencimento foi sincronizada no banco
+    r_list = client.get("/api/v2/gnre/guias", headers=headers)
+    assert all(g["dt_vencimento"] == "2026-12-11" for g in r_list.json()["guias"])
+
+    def _pdf_blank_bytes() -> bytes:
+        w = PdfWriter()
+        w.add_blank_page(width=595, height=842)
+        b = io.BytesIO()
+        w.write(b)
+        return b.getvalue()
+
+    pdf1_b = _pdf_blank_bytes()
+    pdf2_b = _pdf_blank_bytes()
+
+    # Simula retorno .zip do portal DARE-SP
+    monkeypatch.setattr(
+        gnre_engine,
+        "parse_retorno_dare_sp",
+        lambda raw, filename="": [
+            {
+                "arquivo": "dare_54588.pdf",
+                "linha_digitavel": "85810000000-4 32180200202-1 61211000000-7 00000054588-3",
+                "codigo_barras": "85810000000321802002026121100000000000054588",
+                "nota_fiscal": "54588",
+                "chave_nfe": ch_sp1,
+                "dt_vencimento": "2026-12-11",
+                "valor": 32.18,
+                "pdf_bytes": pdf1_b,
+            },
+            {
+                "arquivo": "dare_54597.pdf",
+                "linha_digitavel": "85810000001-2 46700200202-9 61211000000-7 00000054597-5",
+                "codigo_barras": "85810000001467002002026121100000000000054597",
+                "nota_fiscal": "54597",
+                "chave_nfe": ch_sp2,
+                "dt_vencimento": "2026-12-11",
+                "valor": 146.70,
+                "pdf_bytes": pdf2_b,
+            },
+        ],
+    )
+
+    r_ret = client.post(
+        "/api/v2/gnre/importar-retorno-sp",
+        headers=headers,
+        data={"lancar_automatico": "true"},
+        files={"arquivo": ("retorno_sp.zip", b"PK\x03\x04fakezip", "application/zip")},
+    )
+    assert r_ret.status_code == 200, r_ret.text
+    vinc = r_ret.json()["vinculadas"]
+    assert len(vinc) == 2
+    assert all(g["status"] == "LANCADO" and g["titulo_id"] for g in vinc)
+
+    # Verifica plano_conta_id 22309 - GNRE nos títulos criados no CP
+    db2 = get_sessionmaker()()
+    try:
+        set_rls_context(db2, tenant_id)
+        tits = db2.query(Titulo).filter(Titulo.tenant_id == tenant_id, Titulo.tipo_documento == "DARE_SP").all()
+        assert len(tits) == 2
+        assert all(t.plano_conta_id == pc_gnre_id for t in tits)
+    finally:
+        db2.close()
+
+    # Gera Pacote Guias + NFs (.ZIP)
+    r_zip = client.post(
+        "/api/v2/gnre/pacote-guias",
+        headers=headers,
+        json={"guia_ids": [g["id"] for g in vinc], "formato": "zip", "titulo_lote": "Lote DARE-SP Teste"},
+    )
+    assert r_zip.status_code == 200, r_zip.text
+    with zipfile.ZipFile(io.BytesIO(r_zip.content)) as zf:
+        nomes = set(zf.namelist())
+        assert "00_Relacao_Guias_e_NFs.xlsx" in nomes
+        assert "01_Capa_e_Guias_Imprimir.html" in nomes
+        assert "02_Guias_PDF_Unificado.pdf" in nomes
+        assert any(n.startswith("guias_individuais/DARE_SP_SP_NF54588") for n in nomes)
+        assert any(n.startswith("guias_individuais/DARE_SP_SP_NF54597") for n in nomes)
+
+        # Confere 2 páginas no PDF unificado
+        rd = PdfReader(io.BytesIO(zf.read("02_Guias_PDF_Unificado.pdf")))
+        assert len(rd.pages) == 2
+
+        # Confere abas da planilha Excel
+        wb = load_workbook(io.BytesIO(zf.read("00_Relacao_Guias_e_NFs.xlsx")))
+        assert wb.sheetnames == ["Guias x NFs", "Resumo por UF"]
+        ws = wb["Guias x NFs"]
+        assert ws.cell(row=2, column=1).value == "54588"
+        assert ws.cell(row=3, column=1).value == "54597"
+
+        html_capa = zf.read("01_Capa_e_Guias_Imprimir.html").decode("utf-8")
+        assert "54588" in html_capa and "54597" in html_capa and ch_sp1 in html_capa
+
+    # Formatos individuais html e xlsx
+    r_html = client.post("/api/v2/gnre/pacote-guias", headers=headers, json={"formato": "html"})
+    assert r_html.status_code == 200
+    assert "Relação Completa: Guias × NFs Relacionadas" in r_html.text
+
+    r_xlsx = client.post("/api/v2/gnre/pacote-guias", headers=headers, json={"formato": "xlsx"})
+    assert r_xlsx.status_code == 200
+    wb_dir = load_workbook(io.BytesIO(r_xlsx.content))
+    assert wb_dir["Resumo por UF"].cell(row=2, column=1).value == "SP"
+
