@@ -184,6 +184,7 @@
           <div class="gnre-card" style="background:#f1f5f9;">
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
               <button type="button" id="gnre-btn-emitir" class="gnre-btn" style="background:#0f766e;color:#fff;">⚡ Emitir Selecionadas (GNRE / DUA-ES)</button>
+              <button type="button" id="gnre-btn-consultar-proc" class="gnre-btn" style="background:#2563eb;color:#fff;display:none;" title="Consulta na SEFAZ-PE os recibos que ficaram em processamento sem duplicar guias">🔍 Consultar Processando SEFAZ</button>
               <button type="button" id="gnre-btn-lote-sp" class="gnre-btn" style="background:#7c3aed;color:#fff;">📄 Baixar Lote XML SP</button>
               <button type="button" id="gnre-btn-retorno-sp" class="gnre-btn" style="background:#b45309;color:#fff;">📎 Importar Retorno DARE-SP (.zip / .pdf)</button>
               <input type="file" id="gnre-input-retorno-sp" accept=".zip,.pdf" style="display:none;">
@@ -245,6 +246,7 @@
     });
     document.getElementById("gnre-btn-b2c-salvar").addEventListener("click", salvarConfigMicrovixB2C);
     document.getElementById("gnre-btn-emitir").addEventListener("click", emitirSelecionadas);
+    document.getElementById("gnre-btn-consultar-proc").addEventListener("click", consultarProcessandoSefaz);
     document.getElementById("gnre-btn-lote-sp").addEventListener("click", baixarLoteSpXml);
     document.getElementById("gnre-btn-retorno-sp").addEventListener("click", function () {
       document.getElementById("gnre-input-retorno-sp").click();
@@ -312,6 +314,17 @@
       <div class="gnre-kpi"><span>Lançadas no CP</span><strong style="color:#166534;">${Number(_resumo.lancadas || 0)}</strong></div>
       <div class="gnre-kpi"><span>Valor Total DIFAL/FCP</span><strong>${fmtBRL(_resumo.valor_total || 0)}</strong></div>
     `;
+
+    const btnProc = document.getElementById("gnre-btn-consultar-proc");
+    if (btnProc) {
+      const qtdProc = _guias.filter((g) => g.status === "PROCESSANDO" && g.recibo_lote).length;
+      if (qtdProc > 0) {
+        btnProc.style.display = "inline-flex";
+        btnProc.textContent = `🔍 Consultar Processando (${qtdProc})`;
+      } else {
+        btnProc.style.display = "none";
+      }
+    }
   }
 
   function renderTabela() {
@@ -492,6 +505,55 @@
       setStatusMsg(`Falha ao emitir: ${e.message}`, "erro");
     } finally {
       btn.disabled = false;
+    }
+  }
+
+  async function consultarProcessandoSefaz() {
+    const idsSel = Array.from(_selecionadas).filter((id) => {
+      const g = _guias.find((x) => x.id === id);
+      return g && g.status === "PROCESSANDO" && g.recibo_lote;
+    });
+    const lancarAuto = document.getElementById("gnre-chk-lancar-auto").checked;
+    const btn = document.getElementById("gnre-btn-consultar-proc");
+    if (btn) btn.disabled = true;
+    setStatusMsg("Consultando recibos em processamento na SEFAZ-PE (sem reenviar lotes)...", "info");
+
+    try {
+      const resp = await reqAuth(`${GNRE_API}/consultar-processando`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          guia_ids: idsSel,
+          lancar_automatico: lancarAuto,
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.detail || `Erro HTTP ${resp.status}`);
+
+      const qtdOk = (data.emitidas || []).length;
+      const qtdProc = (data.ainda_processando || []).length;
+      const qtdErr = (data.erros || []).length;
+      const partes = [`${qtdOk} emitida(s)`];
+      if (qtdProc) partes.push(`${qtdProc} ainda processando na SEFAZ`);
+      if (qtdErr) partes.push(`${qtdErr} com erro (${data.erros[0].erro})`);
+      setStatusMsg(
+        `Retorno da consulta SEFAZ (${data.recibos_consultados || 0} lote(s)): ${partes.join(" • ")}.`,
+        qtdErr && !qtdOk ? "erro" : (qtdOk ? "ok" : "info")
+      );
+
+      await carregarGuias();
+      if (qtdOk && lancarAuto && typeof window.carregarDadosIniciais === "function") {
+        await window.carregarDadosIniciais();
+      }
+      const baixarAuto = document.getElementById("gnre-chk-baixar-pacote")?.checked;
+      if (qtdOk > 0 && baixarAuto) {
+        const idsOk = (data.emitidas || []).map((g) => g.id).filter(Boolean);
+        await baixarPacoteGuiasNfs("zip", idsOk, "Lote GNRE Consultado SEFAZ");
+      }
+    } catch (e) {
+      setStatusMsg(`Falha ao consultar lotes em processamento: ${e.message}`, "erro");
+    } finally {
+      if (btn) btn.disabled = false;
     }
   }
 

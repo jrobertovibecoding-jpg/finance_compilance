@@ -33,6 +33,11 @@ class EmitirGuiasRequest(BaseModel):
     lancar_automatico: bool = True
 
 
+class ConsultarProcessandoRequest(BaseModel):
+    guia_ids: list[str] = Field(default_factory=list)
+    lancar_automatico: bool = True
+
+
 class LoteSpXmlRequest(BaseModel):
     guia_ids: list[str] = Field(default_factory=list)
     dt_vencimento: Optional[str] = Field(default=None, max_length=20)
@@ -539,6 +544,83 @@ async def importar_nfe_gnre(
     return {"importadas": importadas, "ignoradas": ignoradas, "erros": erros}
 
 
+def _aplicar_resultado_lote_gnre(
+    db: Session,
+    ctx: TenantContext,
+    grupo: list[GnreGuia],
+    recibo: str,
+    uf: str,
+    resultado: dict[str, Any],
+    lancar_automatico: bool,
+    ip: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    por_chave: dict[str, GnreGuia] = {g.chave_nfe: g for g in grupo if g.chave_nfe}
+    por_nf: dict[str, GnreGuia] = {_normalizar_num_nf(g.numero_nf): g for g in grupo}
+    guias_ret = resultado.get("guias", [])
+    pdf_map = gnre_engine.separar_pdf_lote_gnre(resultado.get("pdf_guias_b64") or "", guias_ret)
+
+    tocados: set[str] = set()
+    emitidas_lote: list[dict[str, Any]] = []
+    erros_lote: list[dict[str, Any]] = []
+
+    for ret_g in guias_ret:
+        alvo = por_chave.get(str(ret_g.get("chave_nfe") or "")) or por_nf.get(
+            _normalizar_num_nf(ret_g.get("documento_origem"))
+        )
+        if not alvo and ret_g.get("valor"):
+            val_ret = float(ret_g["valor"])
+            cands = [
+                g for g in grupo
+                if g.id not in tocados and abs(float(g.valor_total or 0) - val_ret) < 0.01
+            ]
+            if len(cands) == 1:
+                alvo = cands[0]
+        if not alvo and len(grupo) == 1:
+            alvo = grupo[0]
+        if not alvo:
+            continue
+
+        tocados.add(alvo.id)
+        alvo.codigo_barras = ret_g.get("codigo_barras")
+        alvo.linha_digitavel = ret_g.get("linha_digitavel") or ret_g.get("codigo_barras")
+        alvo.numero_controle = ret_g.get("numero_controle")
+        if ret_g.get("dt_vencimento"):
+            alvo.dt_vencimento = str(ret_g["dt_vencimento"])[:10]
+        pdf_guia_b64 = (
+            ret_g.get("pdf_b64")
+            or pdf_map.get(alvo.chave_nfe or "")
+            or pdf_map.get(f"DOC:{_normalizar_num_nf(ret_g.get('documento_origem'))}")
+            or pdf_map.get(f"DOC:{_normalizar_num_nf(alvo.numero_nf)}")
+            or (next(iter(pdf_map.values()), "") if len(grupo) == 1 and len(pdf_map) == 1 else "")
+        )
+        if pdf_guia_b64:
+            alvo.pdf_b64 = pdf_guia_b64
+        alvo.status = "EMITIDA"
+        alvo.mensagem_sefaz = f"GNRE emitida (Recibo {recibo})."
+        alvo.html_espelho = gnre_engine.gerar_espelho_html_gnre(_guia_para_engine_dict(alvo))
+        if lancar_automatico:
+            _lancar_guia_como_titulo(db, ctx.tenant_id, ctx.usuario, alvo, ip=ip)
+        emitidas_lote.append(_guia_para_dict(alvo))
+
+    for rej in resultado.get("rejeicoes", []):
+        alvo = por_chave.get(str(rej.get("chave_nfe") or "")) or por_nf.get(
+            _normalizar_num_nf(rej.get("documento_origem"))
+        )
+        if not alvo and len(grupo) == 1:
+            alvo = grupo[0]
+        if alvo:
+            alvo.status = "ERRO"
+            alvo.mensagem_sefaz = rej.get("motivo") or "Guia rejeitada pela SEFAZ GNRE."
+        erros_lote.append({
+            "guia_id": alvo.id if alvo else None,
+            "numero_nf": alvo.numero_nf if alvo else rej.get("documento_origem"),
+            "uf": uf,
+            "erro": rej.get("motivo") or "Guia rejeitada",
+        })
+
+    return emitidas_lote, erros_lote
+
+
 @router.post("/emitir")
 def emitir_guias_gnre(
     req: EmitirGuiasRequest,
@@ -569,12 +651,20 @@ def emitir_guias_gnre(
     avisos_sp: list[dict[str, Any]] = []
 
     grupos_gnre: dict[str, list[GnreGuia]] = {}
+    grupos_consulta_existente: dict[tuple[str, str], list[GnreGuia]] = {}
     guias_es: list[GnreGuia] = []
 
     for g in guias:
         if g.status == "LANCADO":
             emitidas.append(_guia_para_dict(g))
             continue
+
+        # Proteção contra duplicidade: guia já transmitida (PROCESSANDO com recibo) é consultada, nunca reenviada
+        if g.status == "PROCESSANDO" and g.recibo_lote and g.uf_favorecida not in ("SP", "ES") and g.tipo_guia == "GNRE":
+            amb_g = str(g.ambiente or req.ambiente or "PRODUCAO")
+            grupos_consulta_existente.setdefault((str(g.recibo_lote), amb_g), []).append(g)
+            continue
+
         if req.dt_vencimento:
             g.dt_vencimento = req.dt_vencimento[:10]
         if req.dt_pagamento:
@@ -594,6 +684,29 @@ def emitir_guias_gnre(
             guias_es.append(g)
         else:
             grupos_gnre.setdefault(g.uf_favorecida, []).append(g)
+
+    # 0) Consulta recibos já transmitidos (PROCESSANDO) sem reenviar lote duplicado
+    for (recibo_ex, amb_ex), grupo_ex in grupos_consulta_existente.items():
+        uf_ex = grupo_ex[0].uf_favorecida
+        try:
+            xml_ret = gnre_engine.consultar_lote_gnre(recibo_ex, pfx_bytes, senha_cert, ambiente=amb_ex)
+            resultado = gnre_engine.extrair_resultado_lote_gnre(xml_ret)
+            if resultado.get("em_processamento"):
+                for g in grupo_ex:
+                    g.status = "PROCESSANDO"
+                    g.mensagem_sefaz = f"Lote {recibo_ex} ainda em processamento na SEFAZ."
+                    avisos_sp.append(_guia_para_dict(g))
+                continue
+            em_ex, er_ex = _aplicar_resultado_lote_gnre(
+                db, ctx, grupo_ex, recibo_ex, uf_ex, resultado, req.lancar_automatico, ip
+            )
+            emitidas.extend(em_ex)
+            erros.extend(er_ex)
+        except Exception as exc:
+            for g in grupo_ex:
+                g.status = "ERRO"
+                g.mensagem_sefaz = str(exc)
+                erros.append({"guia_id": g.id, "numero_nf": g.numero_nf, "uf": uf_ex, "erro": str(exc)})
 
     # 1) DUA-ES (SEFAZ-ES SOAP 1.2)
     for g in guias_es:
@@ -635,12 +748,12 @@ def emitir_guias_gnre(
                 g.recibo_lote = recibo
 
             resultado = {"em_processamento": True, "guias": [], "rejeicoes": []}
-            for tentativa in range(4):
+            for tentativa in range(6):
                 xml_ret = gnre_engine.consultar_lote_gnre(recibo, pfx_bytes, senha_cert, ambiente=req.ambiente)
                 resultado = gnre_engine.extrair_resultado_lote_gnre(xml_ret)
                 if not resultado.get("em_processamento"):
                     break
-                if tentativa < 3:
+                if tentativa < 5:
                     time.sleep(2.0)
 
             if resultado.get("em_processamento"):
@@ -650,55 +763,11 @@ def emitir_guias_gnre(
                     avisos_sp.append(_guia_para_dict(g))
                 continue
 
-            por_chave: dict[str, GnreGuia] = {g.chave_nfe: g for g in grupo if g.chave_nfe}
-            por_nf: dict[str, GnreGuia] = {_normalizar_num_nf(g.numero_nf): g for g in grupo}
-            guias_ret = resultado.get("guias", [])
-            pdf_map = gnre_engine.separar_pdf_lote_gnre(resultado.get("pdf_guias_b64") or "", guias_ret)
-
-            for ret_g in guias_ret:
-                alvo = por_chave.get(str(ret_g.get("chave_nfe") or "")) or por_nf.get(
-                    _normalizar_num_nf(ret_g.get("documento_origem"))
-                )
-                if not alvo and len(grupo) == 1:
-                    alvo = grupo[0]
-                if not alvo:
-                    continue
-                alvo.codigo_barras = ret_g.get("codigo_barras")
-                alvo.linha_digitavel = ret_g.get("linha_digitavel") or ret_g.get("codigo_barras")
-                alvo.numero_controle = ret_g.get("numero_controle")
-                if ret_g.get("dt_vencimento"):
-                    alvo.dt_vencimento = str(ret_g["dt_vencimento"])[:10]
-                pdf_guia_b64 = (
-                    ret_g.get("pdf_b64")
-                    or pdf_map.get(alvo.chave_nfe or "")
-                    or pdf_map.get(f"DOC:{_normalizar_num_nf(ret_g.get('documento_origem'))}")
-                    or pdf_map.get(f"DOC:{_normalizar_num_nf(alvo.numero_nf)}")
-                    or (next(iter(pdf_map.values()), "") if len(grupo) == 1 and len(pdf_map) == 1 else "")
-                )
-                if pdf_guia_b64:
-                    alvo.pdf_b64 = pdf_guia_b64
-                alvo.status = "EMITIDA"
-                alvo.mensagem_sefaz = f"GNRE emitida (Recibo {recibo})."
-                alvo.html_espelho = gnre_engine.gerar_espelho_html_gnre(_guia_para_engine_dict(alvo))
-                if req.lancar_automatico:
-                    _lancar_guia_como_titulo(db, ctx.tenant_id, ctx.usuario, alvo, ip=ip)
-                emitidas.append(_guia_para_dict(alvo))
-
-            for rej in resultado.get("rejeicoes", []):
-                alvo = por_chave.get(str(rej.get("chave_nfe") or "")) or por_nf.get(
-                    _normalizar_num_nf(rej.get("documento_origem"))
-                )
-                if not alvo and len(grupo) == 1:
-                    alvo = grupo[0]
-                if alvo:
-                    alvo.status = "ERRO"
-                    alvo.mensagem_sefaz = rej.get("motivo") or "Guia rejeitada pela SEFAZ GNRE."
-                erros.append({
-                    "guia_id": alvo.id if alvo else None,
-                    "numero_nf": alvo.numero_nf if alvo else rej.get("documento_origem"),
-                    "uf": uf,
-                    "erro": rej.get("motivo") or "Guia rejeitada",
-                })
+            em_lote, er_lote = _aplicar_resultado_lote_gnre(
+                db, ctx, grupo, recibo, uf, resultado, req.lancar_automatico, ip
+            )
+            emitidas.extend(em_lote)
+            erros.extend(er_lote)
         except Exception as exc:
             for g in grupo:
                 g.status = "ERRO"
@@ -707,6 +776,75 @@ def emitir_guias_gnre(
 
     db.commit()
     return {"emitidas": emitidas, "erros": erros, "avisos": avisos_sp}
+
+
+@router.post("/consultar-processando")
+def consultar_processando_gnre(
+    req: ConsultarProcessandoRequest,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    """
+    Consulta na SEFAZ-PE os recibos já transmitidos que ficaram com status PROCESSANDO,
+    baixando códigos de barras e PDFs oficiais sem reenviar novos lotes.
+    """
+    q = db.query(GnreGuia).filter(
+        GnreGuia.tenant_id == ctx.tenant_id,
+        GnreGuia.status == "PROCESSANDO",
+        GnreGuia.recibo_lote.isnot(None),
+        GnreGuia.recibo_lote != "",
+    )
+    if req.guia_ids:
+        q = q.filter(GnreGuia.id.in_(req.guia_ids))
+
+    pendentes = q.all()
+    if not pendentes:
+        raise HTTPException(
+            status_code=400,
+            detail="Nenhuma guia em processamento com recibo SEFAZ encontrada.",
+        )
+
+    pfx_bytes, senha_cert, _ = _obter_certificado_a1(db, ctx.tenant_id)
+    ip = extrair_ip(request)
+
+    por_recibo: dict[tuple[str, str], list[GnreGuia]] = {}
+    for g in pendentes:
+        por_recibo.setdefault((str(g.recibo_lote), str(g.ambiente or "PRODUCAO")), []).append(g)
+
+    emitidas: list[dict[str, Any]] = []
+    erros: list[dict[str, Any]] = []
+    ainda_processando: list[dict[str, Any]] = []
+
+    for (recibo, ambiente), grupo in por_recibo.items():
+        uf = grupo[0].uf_favorecida
+        try:
+            xml_ret = gnre_engine.consultar_lote_gnre(recibo, pfx_bytes, senha_cert, ambiente=ambiente)
+            resultado = gnre_engine.extrair_resultado_lote_gnre(xml_ret)
+            if resultado.get("em_processamento"):
+                for g in grupo:
+                    g.mensagem_sefaz = f"Lote {recibo} ainda em processamento na SEFAZ."
+                    ainda_processando.append(_guia_para_dict(g))
+                continue
+
+            em_lote, er_lote = _aplicar_resultado_lote_gnre(
+                db, ctx, grupo, recibo, uf, resultado, req.lancar_automatico, ip
+            )
+            emitidas.extend(em_lote)
+            erros.extend(er_lote)
+        except Exception as exc:
+            for g in grupo:
+                g.status = "ERRO"
+                g.mensagem_sefaz = str(exc)
+                erros.append({"guia_id": g.id, "numero_nf": g.numero_nf, "uf": uf, "erro": str(exc)})
+
+    db.commit()
+    return {
+        "emitidas": emitidas,
+        "erros": erros,
+        "ainda_processando": ainda_processando,
+        "recibos_consultados": len(por_recibo),
+    }
 
 
 @router.post("/lote-sp-xml")

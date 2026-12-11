@@ -1096,5 +1096,209 @@ def test_dare_sp_pdf_stream_corrompido_e_danfe_nfe_no_pacote(client, monkeypatch
     assert ">1,<" not in danfe_polido
 
 
+def test_gnre_consultar_processando_nao_duplica_lote_e_baixa_guias(client, monkeypatch):
+    """
+    Garante que guias PROCESSANDO com recibo_lote:
+      1) Nunca são reenviadas em /emitir (trava anti-duplicidade -> apenas consulta recibo_lote).
+      2) Podem ser destravadas via POST /consultar-processando com 1 chamada por recibo,
+         salvando PDFs oficiais e lançando automaticamente no Contas a Pagar.
+    """
+    import base64
+    import uuid
+    from reportlab.pdfgen import canvas as rl_canvas
+    from app.api.v2 import gnre as gnre_router
+    from app.db.models import GnreGuia
+    from app.db.session import get_sessionmaker, set_rls_context
+
+    reg = client.post(
+        "/api/v2/auth/register-tenant",
+        json={
+            "nome_empresa": "LALUA PROCESSANDO TEST",
+            "cnpj": "10436619000105",
+            "is_bpo_partner": False,
+            "admin_nome": "Roberto Processando",
+            "admin_email": "roberto.processando@boah.com.br",
+            "admin_senha": "SenhaEnterprise@2026",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    reg_json = reg.json()
+    tenant_id = reg_json["tenant"]["id"]
+    headers = {"Authorization": f"Bearer {reg_json['access_token']}"}
+
+    g_rj1_id = str(uuid.uuid4())
+    g_rj2_id = str(uuid.uuid4())
+    g_mg1_id = str(uuid.uuid4())
+    db = get_sessionmaker()()
+    try:
+        set_rls_context(db, tenant_id)
+        db.add_all([
+            GnreGuia(
+                id=g_rj1_id,
+                tenant_id=tenant_id,
+                tipo_guia="GNRE",
+                uf_favorecida="RJ",
+                codigo_receita="100102",
+                emit_cnpj="10436619000105",
+                emit_razao="LALUA COMERCIO DE MODAS EIRELI",
+                emit_uf="BA",
+                dest_nome="Manuela Wolynec",
+                numero_nf="55374",
+                chave_nfe="29261210436619000105550020000553741000000001",
+                data_emissao_nf="2026-12-09",
+                valor_difal=88.35,
+                valor_fcp=0.0,
+                valor_total=88.35,
+                dt_vencimento="2026-12-11",
+                recibo_lote="26000612298762",
+                ambiente="PRODUCAO",
+                status="PROCESSANDO",
+                mensagem_sefaz="Lote 26000612298762 ainda em processamento na SEFAZ.",
+            ),
+            GnreGuia(
+                id=g_rj2_id,
+                tenant_id=tenant_id,
+                tipo_guia="GNRE",
+                uf_favorecida="RJ",
+                codigo_receita="100102",
+                emit_cnpj="10436619000105",
+                emit_razao="LALUA COMERCIO DE MODAS EIRELI",
+                emit_uf="BA",
+                dest_nome="Thatiany Menezes",
+                numero_nf="55342",
+                chave_nfe="29261210436619000105550020000553421000000002",
+                data_emissao_nf="2026-12-09",
+                valor_difal=43.12,
+                valor_fcp=0.0,
+                valor_total=43.12,
+                dt_vencimento="2026-12-11",
+                recibo_lote="26000612298762",
+                ambiente="PRODUCAO",
+                status="PROCESSANDO",
+                mensagem_sefaz="Lote 26000612298762 ainda em processamento na SEFAZ.",
+            ),
+            GnreGuia(
+                id=g_mg1_id,
+                tenant_id=tenant_id,
+                tipo_guia="GNRE",
+                uf_favorecida="MG",
+                codigo_receita="100102",
+                emit_cnpj="10436619000105",
+                emit_razao="LALUA COMERCIO DE MODAS EIRELI",
+                emit_uf="BA",
+                dest_nome="Isabella milagres cunha",
+                numero_nf="55318",
+                chave_nfe="29261210436619000105550020000553181000000003",
+                data_emissao_nf="2026-12-09",
+                valor_difal=37.44,
+                valor_fcp=0.0,
+                valor_total=37.44,
+                dt_vencimento="2026-12-11",
+                recibo_lote="26000612300495",
+                ambiente="PRODUCAO",
+                status="PROCESSANDO",
+                mensagem_sefaz="Lote 26000612300495 ainda em processamento na SEFAZ.",
+            ),
+        ])
+        db.commit()
+    finally:
+        db.close()
+
+    def _pdf_pages_b64(textos: list[str]) -> str:
+        b = io.BytesIO()
+        cv = rl_canvas.Canvas(b)
+        for t in textos:
+            cv.drawString(72, 720, t)
+            cv.showPage()
+        cv.save()
+        return base64.b64encode(b.getvalue()).decode("ascii")
+
+    pdf_rj_b64 = _pdf_pages_b64(["GNRE RJ Controle 0000000203755374", "GNRE RJ Controle 0000000203755342"])
+    pdf_mg_b64 = _pdf_pages_b64(["GNRE MG Controle 0000000203755318"])
+
+    chamadas_consulta: dict[str, int] = {}
+
+    def proibir_reenvio(*args, **kwargs):
+        raise AssertionError("Não deve reenviar lote já em processamento!")
+
+    def fake_consultar(recibo, pfx, senha, ambiente="PRODUCAO"):
+        chamadas_consulta[recibo] = chamadas_consulta.get(recibo, 0) + 1
+        if recibo == "26000612298762":
+            return f"""<?xml version="1.0" encoding="utf-8"?>
+            <TResultLote_GNRE xmlns="http://www.gnre.pe.gov.br">
+              <situacaoProcess><codigo>402</codigo><descricao>Lote Processado</descricao></situacaoProcess>
+              <resultado>
+                <guia>
+                  <situacaoGuia>0</situacaoGuia>
+                  <documentoOrigem>29261210436619000105550020000553741000000001</documentoOrigem>
+                  <chaveNFe>29261210436619000105550020000553741000000001</chaveNFe>
+                  <nossoNumero>0000000203755374</nossoNumero>
+                  <codigoBarras>85800000000883502912632450100000004203755374009</codigoBarras>
+                  <linhaDigitavel>858000000008883502912632450100000004203755374009</linhaDigitavel>
+                  <dataVencimento>2026-12-11</dataVencimento>
+                </guia>
+                <guia>
+                  <situacaoGuia>0</situacaoGuia>
+                  <documentoOrigem>29261210436619000105550020000553421000000002</documentoOrigem>
+                  <chaveNFe>29261210436619000105550020000553421000000002</chaveNFe>
+                  <nossoNumero>0000000203755342</nossoNumero>
+                  <codigoBarras>85800000000431202912632450100000004203755342009</codigoBarras>
+                  <linhaDigitavel>858000000004431202912632450100000004203755342009</linhaDigitavel>
+                  <dataVencimento>2026-12-11</dataVencimento>
+                </guia>
+              </resultado>
+              <pdfGuias>{pdf_rj_b64}</pdfGuias>
+            </TResultLote_GNRE>"""
+        return f"""<?xml version="1.0" encoding="utf-8"?>
+        <TResultLote_GNRE xmlns="http://www.gnre.pe.gov.br">
+          <situacaoProcess><codigo>402</codigo><descricao>Lote Processado</descricao></situacaoProcess>
+          <resultado>
+            <guia>
+              <situacaoGuia>0</situacaoGuia>
+              <documentoOrigem>55318</documentoOrigem>
+              <chaveNFe>29261210436619000105550020000553181000000003</chaveNFe>
+              <nossoNumero>0000000203755318</nossoNumero>
+              <codigoBarras>85800000000374402912632450100000004203755318009</codigoBarras>
+              <linhaDigitavel>858000000003374402912632450100000004203755318009</linhaDigitavel>
+              <dataVencimento>2026-12-11</dataVencimento>
+            </guia>
+          </resultado>
+          <pdfGuias>{pdf_mg_b64}</pdfGuias>
+        </TResultLote_GNRE>"""
+
+    monkeypatch.setattr(gnre_router, "_obter_certificado_a1", lambda db_, tid_: (b"pfx", "123", "A1"))
+    monkeypatch.setattr(gnre_engine, "enviar_lote_gnre", proibir_reenvio)
+    monkeypatch.setattr(gnre_engine, "consultar_lote_gnre", fake_consultar)
+
+    # 1) Clicar em /emitir nas guias RJ já PROCESSANDO consulta o recibo 1 vez (não duplica envio!)
+    r_emit_ex = client.post(
+        "/api/v2/gnre/emitir",
+        headers=headers,
+        json={"guia_ids": [g_rj1_id, g_rj2_id], "lancar_automatico": True},
+    )
+    assert r_emit_ex.status_code == 200, r_emit_ex.text
+    d_emit = r_emit_ex.json()
+    assert len(d_emit["emitidas"]) == 2
+    assert all(g["status"] == "LANCADO" and g["tem_pdf"] for g in d_emit["emitidas"])
+    assert chamadas_consulta == {"26000612298762": 1}
+
+    # 2) Botão /consultar-processando consulta a guia MG restante sem informar IDs
+    r_proc = client.post(
+        "/api/v2/gnre/consultar-processando",
+        headers=headers,
+        json={"lancar_automatico": True},
+    )
+    assert r_proc.status_code == 200, r_proc.text
+    d_proc = r_proc.json()
+    assert d_proc["recibos_consultados"] == 1
+    assert len(d_proc["emitidas"]) == 1
+    assert d_proc["emitidas"][0]["numero_nf"] == "55318"
+    assert d_proc["emitidas"][0]["status"] == "LANCADO"
+    assert d_proc["emitidas"][0]["tem_pdf"] is True
+    assert d_proc["ainda_processando"] == []
+    assert chamadas_consulta == {"26000612298762": 1, "26000612300495": 1}
+
+
+
 
 
