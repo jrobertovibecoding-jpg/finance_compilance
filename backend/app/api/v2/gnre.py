@@ -646,8 +646,10 @@ def emitir_guias_gnre(
 
             por_chave: dict[str, GnreGuia] = {g.chave_nfe: g for g in grupo if g.chave_nfe}
             por_nf: dict[str, GnreGuia] = {_normalizar_num_nf(g.numero_nf): g for g in grupo}
+            guias_ret = resultado.get("guias", [])
+            pdf_map = gnre_engine.separar_pdf_lote_gnre(resultado.get("pdf_guias_b64") or "", guias_ret)
 
-            for ret_g in resultado.get("guias", []):
+            for ret_g in guias_ret:
                 alvo = por_chave.get(str(ret_g.get("chave_nfe") or "")) or por_nf.get(
                     _normalizar_num_nf(ret_g.get("documento_origem"))
                 )
@@ -660,6 +662,15 @@ def emitir_guias_gnre(
                 alvo.numero_controle = ret_g.get("numero_controle")
                 if ret_g.get("dt_vencimento"):
                     alvo.dt_vencimento = str(ret_g["dt_vencimento"])[:10]
+                pdf_guia_b64 = (
+                    ret_g.get("pdf_b64")
+                    or pdf_map.get(alvo.chave_nfe or "")
+                    or pdf_map.get(f"DOC:{_normalizar_num_nf(ret_g.get('documento_origem'))}")
+                    or pdf_map.get(f"DOC:{_normalizar_num_nf(alvo.numero_nf)}")
+                    or (next(iter(pdf_map.values()), "") if len(grupo) == 1 and len(pdf_map) == 1 else "")
+                )
+                if pdf_guia_b64:
+                    alvo.pdf_b64 = pdf_guia_b64
                 alvo.status = "EMITIDA"
                 alvo.mensagem_sefaz = f"GNRE emitida (Recibo {recibo})."
                 alvo.html_espelho = gnre_engine.gerar_espelho_html_gnre(_guia_para_engine_dict(alvo))
@@ -798,6 +809,74 @@ async def importar_retorno_dare_sp(
     }
 
 
+def _tentar_baixar_pdfs_oficiais_gnre(db: Session, tenant_id: str, guias: list[GnreGuia]) -> None:
+    """
+    Busca sob demanda o PDF oficial da SEFAZ (<pdfGuias>) para guias GNRE emitidas
+    que ainda não tenham `pdf_b64` salvo no banco, agrupando por `recibo_lote`.
+    Falhas silenciosas garantem que o espelho HTML oficial continue disponível.
+    """
+    pendentes = [g for g in guias if g.tipo_guia == "GNRE" and not g.pdf_b64 and g.recibo_lote]
+    if not pendentes:
+        return
+
+    try:
+        pfx_bytes, senha_cert, _ = _obter_certificado_a1(db, tenant_id)
+    except Exception:
+        return
+
+    por_lote: dict[tuple[str, str], list[GnreGuia]] = {}
+    for g in pendentes:
+        por_lote.setdefault((str(g.recibo_lote), str(g.ambiente or "PRODUCAO")), []).append(g)
+
+    alterou = False
+    for (recibo, ambiente), lote_guias in por_lote.items():
+        try:
+            xml_ret = gnre_engine.consultar_lote_gnre(recibo, pfx_bytes, senha_cert, ambiente=ambiente)
+            resultado = gnre_engine.extrair_resultado_lote_gnre(xml_ret)
+            guias_ret = resultado.get("guias", [])
+            pdf_map = gnre_engine.separar_pdf_lote_gnre(resultado.get("pdf_guias_b64") or "", guias_ret)
+            if not pdf_map and not any(r.get("pdf_b64") for r in guias_ret):
+                continue
+
+            por_chave: dict[str, GnreGuia] = {g.chave_nfe: g for g in lote_guias if g.chave_nfe}
+            por_nf: dict[str, GnreGuia] = {_normalizar_num_nf(g.numero_nf): g for g in lote_guias}
+
+            for ret_g in guias_ret:
+                alvo = por_chave.get(str(ret_g.get("chave_nfe") or "")) or por_nf.get(
+                    _normalizar_num_nf(ret_g.get("documento_origem"))
+                )
+                if not alvo and len(lote_guias) == 1:
+                    alvo = lote_guias[0]
+                if not alvo or alvo.pdf_b64:
+                    continue
+                pdf_b64 = (
+                    ret_g.get("pdf_b64")
+                    or pdf_map.get(alvo.chave_nfe or "")
+                    or pdf_map.get(f"DOC:{_normalizar_num_nf(ret_g.get('documento_origem'))}")
+                    or pdf_map.get(f"DOC:{_normalizar_num_nf(alvo.numero_nf)}")
+                    or (next(iter(pdf_map.values()), "") if len(lote_guias) == 1 and len(pdf_map) == 1 else "")
+                )
+                if pdf_b64:
+                    alvo.pdf_b64 = pdf_b64
+                    alterou = True
+
+            for g in lote_guias:
+                if g.pdf_b64:
+                    continue
+                pdf_b64 = pdf_map.get(g.chave_nfe or "") or pdf_map.get(f"DOC:{_normalizar_num_nf(g.numero_nf)}")
+                if pdf_b64:
+                    g.pdf_b64 = pdf_b64
+                    alterou = True
+        except Exception:
+            continue
+
+    if alterou:
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+
+
 @router.post("/pacote-guias")
 def exportar_pacote_guias_e_nfs(
     req: PacoteGuiasRequest,
@@ -823,6 +902,8 @@ def exportar_pacote_guias_e_nfs(
             detail="Nenhuma guia emitida/vinculada encontrada para gerar o pacote Guias + NFs.",
         )
 
+    _tentar_baixar_pdfs_oficiais_gnre(db, ctx.tenant_id, guias)
+
     dados_emp = _obter_dados_empresa(db, ctx.tenant_id, guias[0].emit_cnpj)
     lista_dicts: list[dict[str, Any]] = []
     for g in guias:
@@ -830,7 +911,7 @@ def exportar_pacote_guias_e_nfs(
         d["status"] = g.status
         d["titulo_id"] = g.titulo_id or ""
         d["pdf_b64"] = g.pdf_b64 or ""
-        d["html_espelho"] = g.html_espelho or ""
+        d["html_espelho"] = ""
         lista_dicts.append(d)
 
     titulo = (req.titulo_lote or "").strip() or "Relação de Guias Interestaduais & NFs Relacionadas"
@@ -916,6 +997,9 @@ def obter_documento_guia(
     if not guia:
         raise HTTPException(status_code=404, detail="Guia não encontrada.")
 
+    if not guia.pdf_b64 and guia.tipo_guia == "GNRE" and guia.recibo_lote:
+        _tentar_baixar_pdfs_oficiais_gnre(db, ctx.tenant_id, [guia])
+
     if guia.pdf_b64:
         pdf_bytes = base64.b64decode(guia.pdf_b64)
         return Response(
@@ -927,7 +1011,7 @@ def obter_documento_guia(
         )
 
     if guia.html_espelho or guia.codigo_barras:
-        html_doc = guia.html_espelho or gnre_engine.gerar_espelho_html_gnre(_guia_para_engine_dict(guia))
+        html_doc = gnre_engine.gerar_espelho_html_gnre(_guia_para_engine_dict(guia))
         return Response(content=html_doc.encode("utf-8"), media_type="text/html; charset=utf-8")
 
     raise HTTPException(status_code=404, detail="Esta guia ainda não possui PDF ou espelho emitido.")

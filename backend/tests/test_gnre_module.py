@@ -718,3 +718,178 @@ def test_pacote_guias_e_nfs_gnre_e_retorno_sp_e_classificacao_cp(client, monkeyp
     wb_dir = load_workbook(io.BytesIO(r_xlsx.content))
     assert wb_dir["Resumo por UF"].cell(row=2, column=1).value == "SP"
 
+
+def test_gnre_pdf_oficial_sefaz_incluirPDFGuias_e_espelho_oficial(client, monkeypatch):
+    """Garante <incluirPDFGuias>S</incluirPDFGuias> no SOAP, divisão de <pdfGuias>,
+    busca sob demanda por recibo_lote e layout oficial 2 vias no espelho HTML."""
+    import base64
+    import uuid
+    from pypdf import PdfReader
+    from reportlab.pdfgen import canvas as rl_canvas
+    from app.api.v2 import gnre as gnre_router
+    from app.db.models import GnreGuia
+    from app.db.session import get_sessionmaker, set_rls_context
+
+    reg = client.post(
+        "/api/v2/auth/register-tenant",
+        json={
+            "nome_empresa": "LALUA PDF OFICIAL TEST",
+            "cnpj": "10436619000105",
+            "is_bpo_partner": False,
+            "admin_nome": "Roberto GNRE PDF",
+            "admin_email": "roberto.pdf.oficial@boah.com.br",
+            "admin_senha": "SenhaEnterprise@2026",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    reg_json = reg.json()
+    tenant_id = reg_json["tenant"]["id"]
+    headers = {"Authorization": f"Bearer {reg_json['access_token']}"}
+
+    # 1) Verifica se consultar_lote_gnre envia <incluirPDFGuias>S</incluirPDFGuias> no SOAP XML
+    captured_xmls: list[str] = []
+
+    def fake_soap_post(endpoint, soap_action, soap_envelope, pfx_bytes, senha, timeout=35):
+        captured_xmls.append(soap_envelope)
+        return 200, """<?xml version="1.0" encoding="utf-8"?>
+        <soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope">
+          <soap:Body>
+            <gnreRespostaMsg xmlns="http://www.gnre.pe.gov.br/webservice/GnreResultadoLote">
+              <TResultLote_GNRE xmlns="http://www.gnre.pe.gov.br/wsdl/consultar">
+                <ambiente>1</ambiente>
+                <numeroRecibo>26000612299938</numeroRecibo>
+                <situacaoProcess><codigo>402</codigo><descricao>Lote processado com sucesso</descricao></situacaoProcess>
+              </TResultLote_GNRE>
+            </gnreRespostaMsg>
+          </soap:Body>
+        </soap:Envelope>"""
+
+    monkeypatch.setattr(gnre_engine, "_post_soap_mtls", fake_soap_post)
+    gnre_engine.consultar_lote_gnre("26000612299938", b"pfx", "123", ambiente="PRODUCAO")
+    assert captured_xmls
+    assert "<incluirPDFGuias>S</incluirPDFGuias>" in captured_xmls[0]
+
+    # 2) Gera PDF oficial sintético com 2 páginas (ordem invertida propositalmente p/ testar match por texto)
+    buf_pdf = io.BytesIO()
+    c = rl_canvas.Canvas(buf_pdf)
+    c.drawString(72, 720, "GNRE OFICIAL SEFAZ - Controle: 0000000203739999 - Doc 55218")
+    c.showPage()
+    c.drawString(72, 720, "GNRE OFICIAL SEFAZ - Controle: 0000000203732129 - Doc 55217")
+    c.showPage()
+    c.save()
+    pdf_lote_b64 = base64.b64encode(buf_pdf.getvalue()).decode("ascii")
+
+    xml_com_pdf = f"""<?xml version="1.0" encoding="utf-8"?>
+    <TResultLote_GNRE xmlns="http://www.gnre.pe.gov.br">
+      <situacaoProcess><codigo>402</codigo><descricao>Lote Processado com Sucesso</descricao></situacaoProcess>
+      <resultado>
+        <guia>
+          <situacaoGuia>0</situacaoGuia>
+          <documentoOrigem>55217</documentoOrigem>
+          <chaveNFe>29261210436619000105550020000552171063404967</chaveNFe>
+          <nossoNumero>0000000203732129</nossoNumero>
+          <codigoBarras>85800000000551602912632450100000004203732129009</codigoBarras>
+          <linhaDigitavel>858000000003551602912632450100000004203732129009</linhaDigitavel>
+          <dataVencimento>2026-12-11</dataVencimento>
+        </guia>
+        <guia>
+          <situacaoGuia>0</situacaoGuia>
+          <documentoOrigem>55218</documentoOrigem>
+          <chaveNFe>29261210436619000105550020000552181063404968</chaveNFe>
+          <nossoNumero>0000000203739999</nossoNumero>
+          <codigoBarras>85800000000880002912632450100000004203739999009</codigoBarras>
+          <linhaDigitavel>85800000000880002912632450100000004203739999009</linhaDigitavel>
+          <dataVencimento>2026-12-11</dataVencimento>
+        </guia>
+      </resultado>
+      <pdfGuias>{pdf_lote_b64}</pdfGuias>
+    </TResultLote_GNRE>"""
+
+    res_ext = gnre_engine.extrair_resultado_lote_gnre(xml_com_pdf)
+    assert res_ext["pdf_guias_b64"] == pdf_lote_b64
+    mapa = gnre_engine.separar_pdf_lote_gnre(res_ext["pdf_guias_b64"], res_ext["guias"])
+    rd1 = PdfReader(io.BytesIO(base64.b64decode(mapa["29261210436619000105550020000552171063404967"])))
+    rd2 = PdfReader(io.BytesIO(base64.b64decode(mapa["29261210436619000105550020000552181063404968"])))
+    assert "55217" in rd1.pages[0].extract_text()
+    assert "55218" in rd2.pages[0].extract_text()
+
+    # 3) Cria guias no banco sem pdf_b64 para testar busca sob demanda + espelho oficial 2 vias
+    db = get_sessionmaker()()
+    g1_id = str(uuid.uuid4())
+    g2_id = str(uuid.uuid4())
+    try:
+        set_rls_context(db, tenant_id)
+        db.add_all([
+            GnreGuia(
+                id=g1_id,
+                tenant_id=tenant_id,
+                tipo_guia="GNRE",
+                uf_favorecida="AL",
+                codigo_receita="100102",
+                emit_cnpj="10436619000105",
+                emit_razao="LALUA COMERCIO DE MODAS EIRELI",
+                emit_uf="BA",
+                dest_nome="CONSUMIDOR TESTE",
+                numero_nf="55217",
+                chave_nfe="29261210436619000105550020000552171063404967",
+                data_emissao_nf="2026-12-11",
+                valor_total=55.16,
+                dt_vencimento="2026-12-11",
+                recibo_lote="26000612299938",
+                numero_controle="0000000203732129",
+                codigo_barras="85800000000551602912632450100000004203732129009",
+                linha_digitavel="858000000003551602912632450100000004203732129009",
+                status="EMITIDA",
+                pdf_b64=None,
+                html_espelho="<html>simples antigo</html>",
+            ),
+            GnreGuia(
+                id=g2_id,
+                tenant_id=tenant_id,
+                tipo_guia="GNRE",
+                uf_favorecida="AL",
+                codigo_receita="100102",
+                emit_cnpj="10436619000105",
+                emit_razao="LALUA COMERCIO DE MODAS EIRELI",
+                emit_uf="BA",
+                numero_nf="55299",
+                chave_nfe="29261210436619000105550020000552991063404999",
+                data_emissao_nf="2026-12-11",
+                valor_total=99.00,
+                dt_vencimento="2026-12-11",
+                recibo_lote="",
+                numero_controle="0000000203738888",
+                codigo_barras="85800000000990002912632450100000004203738888009",
+                linha_digitavel="85800000000990002912632450100000004203738888009",
+                status="EMITIDA",
+                pdf_b64=None,
+                html_espelho="<html>simples antigo</html>",
+            ),
+        ])
+        db.commit()
+    finally:
+        db.close()
+
+    monkeypatch.setattr(gnre_router, "_obter_certificado_a1", lambda db_, tid_: (b"pfx", "123", "A1"))
+    monkeypatch.setattr(gnre_engine, "consultar_lote_gnre", lambda recibo, pfx, senha, ambiente="PRODUCAO": xml_com_pdf)
+
+    # 3a) Guia com recibo_lote baixa o PDF oficial da SEFAZ sob demanda
+    r_doc_pdf = client.get(f"/api/v2/gnre/guias/{g1_id}/documento", headers=headers)
+    assert r_doc_pdf.status_code == 200
+    assert r_doc_pdf.headers["content-type"].startswith("application/pdf")
+    rd_doc = PdfReader(io.BytesIO(r_doc_pdf.content))
+    assert "55217" in rd_doc.pages[0].extract_text()
+
+    # 3b) Guia sem PDF gera o novo espelho oficial 2 vias (nunca o HTML simples antigo)
+    r_doc_html = client.get(f"/api/v2/gnre/guias/{g2_id}/documento", headers=headers)
+    assert r_doc_html.status_code == 200
+    assert "text/html" in r_doc_html.headers["content-type"]
+    html = r_doc_html.text
+    assert "01 - UF Favorecida" in html
+    assert "10 - Total a Recolher" in html
+    assert "1ª VIA — BANCO / PAGAMENTO" in html
+    assert "2ª VIA — CONTRIBUINTE / TRANSPORTE" in html
+    assert "11/12/2026" in html
+    assert "simples antigo" not in html
+
+

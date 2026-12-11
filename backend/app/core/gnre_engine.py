@@ -502,11 +502,15 @@ def consultar_lote_gnre(
     pfx_bytes: bytes,
     senha: str,
     ambiente: str = "PRODUCAO",
+    incluir_pdf: bool = True,
 ) -> str:
     amb_key = "PRODUCAO" if str(ambiente).upper() == "PRODUCAO" else "HOMOLOGACAO"
     url = URLS_GNRE[amb_key]["consulta"]
     tp_amb = "1" if amb_key == "PRODUCAO" else "2"
-    soap_xml = f"""<?xml version="1.0" encoding="utf-8"?>
+
+    def _montar_soap(com_pdf: bool) -> str:
+        tag_pdf = "\n        <incluirPDFGuias>S</incluirPDFGuias>" if com_pdf else ""
+        return f"""<?xml version="1.0" encoding="utf-8"?>
 <soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:soap12="http://www.w3.org/2003/05/soap-envelope">
   <soap12:Header>
     <gnreCabecMsg xmlns="http://www.gnre.pe.gov.br/webservice/GnreResultadoLote">
@@ -517,19 +521,31 @@ def consultar_lote_gnre(
     <gnreDadosMsg xmlns="http://www.gnre.pe.gov.br/webservice/GnreResultadoLote">
       <TConsLote_GNRE xmlns="http://www.gnre.pe.gov.br">
         <ambiente>{tp_amb}</ambiente>
-        <numeroRecibo>{_escape_xml(numero_recibo)}</numeroRecibo>
+        <numeroRecibo>{_escape_xml(numero_recibo)}</numeroRecibo>{tag_pdf}
       </TConsLote_GNRE>
     </gnreDadosMsg>
   </soap12:Body>
 </soap12:Envelope>""".strip()
 
-    status_code, body = 0, ""
-    for tentativa in range(1, 4):
-        status_code, body = _post_soap_mtls(url, "consultar", soap_xml, pfx_bytes, senha, timeout=30)
-        if status_code in (429, 502, 503, 504) and tentativa < 3:
-            time.sleep(2.0)
-            continue
-        break
+    def _enviar(com_pdf: bool) -> tuple[int, str]:
+        soap_xml = _montar_soap(com_pdf)
+        sc, bd = 0, ""
+        for tentativa in range(1, 4):
+            sc, bd = _post_soap_mtls(url, "consultar", soap_xml, pfx_bytes, senha, timeout=35)
+            if sc in (429, 502, 503, 504) and tentativa < 3:
+                time.sleep(2.0)
+                continue
+            break
+        return sc, bd
+
+    status_code, body = _enviar(incluir_pdf)
+    if incluir_pdf and (
+        status_code >= 500
+        or (body and "incluirPDFGuias" in body and ("Fault" in body or "rejeit" in body.lower() or "schema" in body.lower()))
+    ):
+        _, body_fb = _enviar(False)
+        if body_fb:
+            return body_fb
     return body
 
 
@@ -551,10 +567,13 @@ def extrair_resultado_lote_gnre(xml_retorno: str) -> dict[str, Any]:
     desc_sit = _extrair_tag(sit_proc, "descricao") if sit_proc else None
 
     if cod_sit in ("400", "401"):
-        return {"em_processamento": True, "guias": [], "rejeicoes": []}
+        return {"em_processamento": True, "guias": [], "rejeicoes": [], "pdf_guias_b64": ""}
 
     if cod_sit and cod_sit not in ("402", "403"):
         raise ValueError(f"Lote rejeitado pela SEFAZ GNRE: {desc_sit or 'Erro'} (Código {cod_sit})")
+
+    pdf_lote_raw = _extrair_tag(xml_retorno, "pdfGuias") or ""
+    pdf_lote_b64 = re.sub(r"\s+", "", pdf_lote_raw)
 
     guias: list[dict[str, Any]] = []
     rejeicoes: list[dict[str, Any]] = []
@@ -590,6 +609,7 @@ def extrair_resultado_lote_gnre(xml_retorno: str) -> dict[str, Any]:
         num_ctrl = _extrair_tag(xg, "nossoNumero") or _extrair_tag(xg, "c16_numeroControle") or _extrair_tag(xg, "numeroControle")
         val_str = _extrair_tag(xg, "valorGNRE") or _extrair_tag(xg, "c10_valorTotal") or _extrair_tag(xg, "valor") or "0"
         venc_str = _extrair_tag(xg, "dataVencimento") or _extrair_tag(xg, "c14_dataVencimento")
+        pdf_item_b64 = re.sub(r"\s+", "", _extrair_tag(xg, "pdf") or _extrair_tag(xg, "pdfGuia") or "")
 
         if len(cod_barras) < 44:
             rejeicoes.append({
@@ -610,9 +630,76 @@ def extrair_resultado_lote_gnre(xml_retorno: str) -> dict[str, Any]:
             "numero_controle": num_ctrl,
             "valor": float(val_str or 0),
             "dt_vencimento": venc_str,
+            "pdf_b64": pdf_item_b64,
         })
 
-    return {"em_processamento": False, "guias": guias, "rejeicoes": rejeicoes}
+    return {"em_processamento": False, "guias": guias, "rejeicoes": rejeicoes, "pdf_guias_b64": pdf_lote_b64}
+
+
+def separar_pdf_lote_gnre(pdf_lote_b64: str, guias_ret: list[dict[str, Any]]) -> dict[str, str]:
+    """
+    Divide o PDF consolidado <pdfGuias> retornado pela SEFAZ-PE em PDFs individuais por guia,
+    indexando por chave_nfe (se existir) e documento_origem.
+    """
+    b64_limpo = re.sub(r"\s+", "", str(pdf_lote_b64 or ""))
+    if not b64_limpo or not guias_ret:
+        return {}
+    try:
+        raw_pdf = base64.b64decode(b64_limpo)
+        reader = PdfReader(io.BytesIO(raw_pdf))
+    except Exception:
+        return {}
+
+    n_pages = len(reader.pages)
+    if n_pages == 0:
+        return {}
+
+    mapa_out: dict[str, str] = {}
+
+    def _set_keys(g: dict[str, Any], val_b64: str) -> None:
+        if g.get("chave_nfe"):
+            mapa_out[str(g["chave_nfe"])] = val_b64
+        doc = _normalizar_doc_origem(g.get("documento_origem") or g.get("numero_nf"))
+        if doc and doc != "SEM_NUMERO":
+            mapa_out[f"DOC:{doc}"] = val_b64
+
+    if len(guias_ret) == 1:
+        _set_keys(guias_ret[0], b64_limpo)
+        return mapa_out
+
+    textos_dig = [re.sub(r"\D", "", pg.extract_text() or "") for pg in reader.pages]
+    paginas_por_idx: dict[int, list[int]] = {i: [] for i in range(len(guias_ret))}
+
+    for pg_idx, txt_dig in enumerate(textos_dig):
+        for g_idx, g in enumerate(guias_ret):
+            ctrl = re.sub(r"\D", "", str(g.get("numero_controle") or "")).lstrip("0")
+            bar44 = re.sub(r"\D", "", str(g.get("codigo_barras") or ""))
+            chave = re.sub(r"\D", "", str(g.get("chave_nfe") or ""))
+            doc = re.sub(r"\D", "", str(g.get("documento_origem") or g.get("numero_nf") or "")).lstrip("0")
+            bateu = (
+                (ctrl and len(ctrl) >= 6 and ctrl in txt_dig)
+                or (bar44 and len(bar44) == 44 and bar44[:20] in txt_dig)
+                or (chave and len(chave) == 44 and chave in txt_dig)
+                or (doc and len(doc) >= 4 and doc in txt_dig)
+            )
+            if bateu:
+                paginas_por_idx[g_idx].append(pg_idx)
+                break
+
+    for g_idx, g in enumerate(guias_ret):
+        idxs = paginas_por_idx[g_idx]
+        if not idxs and n_pages == len(guias_ret):
+            idxs = [g_idx]
+        if not idxs:
+            continue
+        w = PdfWriter()
+        for p_i in idxs:
+            w.add_page(reader.pages[p_i])
+        out_buf = io.BytesIO()
+        w.write(out_buf)
+        _set_keys(g, base64.b64encode(out_buf.getvalue()).decode("ascii"))
+
+    return mapa_out
 
 
 def gerar_svg_i25(codigo: str) -> str:
@@ -650,37 +737,270 @@ def gerar_svg_i25(codigo: str) -> str:
     return f'<svg width="{x}" height="56" viewBox="0 0 {x} 56" xmlns="http://www.w3.org/2000/svg">{"".join(rects)}</svg>'
 
 
-def gerar_espelho_html_gnre(guia: dict[str, Any]) -> str:
-    ld_raw = re.sub(r"\D", "", str(guia.get("linha_digitavel") or guia.get("codigo_barras") or ""))
-    if len(ld_raw) == 48:
-        ld_fmt = f"{ld_raw[0:12]} {ld_raw[12:24]} {ld_raw[24:36]} {ld_raw[36:48]}"
-    elif len(ld_raw) == 44:
-        ld_fmt = f"{ld_raw[0:11]} {ld_raw[11:22]} {ld_raw[22:33]} {ld_raw[33:44]}"
-    else:
-        ld_fmt = ld_raw
+CSS_ESPELHO_GNRE_OFICIAL = """
+.gnre-doc { border: 1.8px solid #000; background: #fff; color: #000; font-family: Arial, Helvetica, sans-serif; font-size: 9.5px; break-inside: avoid; }
+.gnre-doc-hdr { display: grid; grid-template-columns: 118px 1fr 112px; border-bottom: 1.5px solid #000; }
+.gnre-logo-cell { background: #111827; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 6px 8px; border-right: 1.5px solid #000; }
+.gnre-logo-sigla { font-size: 20px; font-weight: 900; letter-spacing: 2px; line-height: 1; }
+.gnre-logo-sub { font-size: 7.2px; letter-spacing: 0.6px; margin-top: 2px; opacity: 0.9; text-transform: uppercase; }
+.gnre-title-cell { padding: 6px 10px; display: flex; flex-direction: column; justify-content: center; text-align: center; border-right: 1.5px solid #000; }
+.gnre-title-main { font-size: 11px; font-weight: 800; letter-spacing: 0.2px; text-transform: uppercase; }
+.gnre-title-sec { font-size: 8px; color: #334155; margin-top: 2px; }
+.gnre-uf-cell { padding: 4px 8px; display: flex; flex-direction: column; justify-content: center; text-align: center; background: #f8fafc; }
+.gnre-uf-val { font-size: 18px; font-weight: 900; line-height: 1.1; }
+.gnre-body-grid { display: grid; grid-template-columns: 1.68fr 1fr; }
+.gnre-col-esq { border-right: 1.5px solid #000; display: flex; flex-direction: column; }
+.gnre-col-dir { display: flex; flex-direction: column; }
+.gnre-row { display: grid; border-bottom: 1px solid #000; }
+.gnre-row-2 { grid-template-columns: 1fr 1fr; }
+.gnre-row-3 { grid-template-columns: 1.1fr 1fr 0.9fr; }
+.gnre-cell { padding: 3.5px 6px; border-right: 1px solid #000; min-height: 27px; }
+.gnre-cell:last-child { border-right: none; }
+.gnre-c-full { padding: 3.5px 6px; border-bottom: 1px solid #000; min-height: 27px; }
+.gnre-c-full:last-child { border-bottom: none; }
+.gnre-lbl { display: block; font-size: 7.2px; font-weight: 700; color: #334155; text-transform: uppercase; margin-bottom: 1.5px; }
+.gnre-val { font-size: 9.5px; font-weight: 700; color: #000; line-height: 1.25; }
+.gnre-val-norm { font-size: 9px; font-weight: 400; color: #111827; line-height: 1.25; }
+.gnre-val-dir { display: flex; justify-content: space-between; align-items: baseline; padding: 4px 7px; border-bottom: 1px solid #000; min-height: 27px; }
+.gnre-val-dir .num { font-family: monospace; font-size: 10.5px; font-weight: 700; }
+.gnre-total-box { background: #f1f5f9; border-bottom: 1.5px solid #000; padding: 5px 7px; display: flex; justify-content: space-between; align-items: center; }
+.gnre-total-box .num { font-family: monospace; font-size: 13px; font-weight: 900; }
+.gnre-aut-mec { flex: 1; padding: 4px 7px; min-height: 52px; display: flex; flex-direction: column; justify-content: space-between; }
+.gnre-bar-area { border-top: 1.5px solid #000; padding: 6px 10px 7px 10px; background: #fff; }
+.gnre-ld { font-family: 'Courier New', monospace; font-size: 11.5px; font-weight: 700; letter-spacing: 0.4px; text-align: center; margin-bottom: 5px; }
+.gnre-svg-wrap { display: inline-block; padding: 3px 14px; background: #fff; }
+.gnre-via-foot { display: flex; justify-content: space-between; font-size: 7.8px; font-weight: 700; color: #334155; margin-top: 4px; text-transform: uppercase; }
+"""
 
+
+def _fmt_cnpj_cpf(doc: Any) -> str:
+    d = re.sub(r"\D", "", str(doc or ""))
+    if len(d) == 14:
+        return f"{d[0:2]}.{d[2:5]}.{d[5:8]}/{d[8:12]}-{d[12:14]}"
+    if len(d) == 11:
+        return f"{d[0:3]}.{d[3:6]}.{d[6:9]}-{d[9:11]}"
+    return str(doc or "-")
+
+
+def _fmt_cep(cep: Any) -> str:
+    c = re.sub(r"\D", "", str(cep or ""))
+    if len(c) == 8:
+        return f"{c[0:5]}-{c[5:8]}"
+    return c or "-"
+
+
+def _fmt_ld_48(cod_barras: Any, lin_dig: Any) -> str:
+    ld_raw = re.sub(r"\D", "", str(lin_dig or ""))
+    bar44 = re.sub(r"\D", "", str(cod_barras or ""))
+    if len(ld_raw) != 48 and len(bar44) == 44:
+        montada = montar_linha_digitavel_48_de_44(bar44)
+        if montada:
+            return montada
+    if len(ld_raw) == 48:
+        return f"{ld_raw[0:11]}-{ld_raw[11]}  {ld_raw[12:23]}-{ld_raw[23]}  {ld_raw[24:35]}-{ld_raw[35]}  {ld_raw[36:47]}-{ld_raw[47]}"
+    if len(ld_raw) == 44:
+        return f"{ld_raw[0:11]} {ld_raw[11:22]} {ld_raw[22:33]} {ld_raw[33:44]}"
+    return str(lin_dig or cod_barras or "")
+
+
+def _descricao_receita_gnre(codigo: str) -> str:
+    mapa = {
+        "100102": "100102 - ICMS Consumidor Final Não Contribuinte Outra UF por Operação",
+        "100110": "100110 - ICMS Consumidor Final Não Contribuinte Outra UF por Apuração",
+        "100129": "100129 - ICMS Fundo Estadual de Combate à Pobreza por Operação",
+        "100099": "100099 - ICMS Substituição Tributária por Operação",
+    }
+    cod = str(codigo or "100102").strip()
+    return mapa.get(cod, cod)
+
+
+def _bloco_espelho_gnre_interno(guia: dict[str, Any], via_label: str = "1ª VIA — BANCO / PAGAMENTO") -> str:
+    ld_fmt = _fmt_ld_48(guia.get("codigo_barras"), guia.get("linha_digitavel"))
     svg_bc = gerar_svg_i25(str(guia.get("codigo_barras") or ""))
-    val_fmt = f"{float(guia.get('valor_total') or 0):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+    val_tot = float(guia.get("valor_total") or 0)
+    val_fcp = float(guia.get("valor_fcp") or 0)
+    val_difal = float(guia.get("valor_difal") or 0)
+    if val_difal <= 0 and val_tot > 0:
+        val_difal = max(0.0, val_tot - val_fcp)
+
+    def _fval(v: float) -> str:
+        return f"{v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+    dt_emi_nf = str(guia.get("data_emissao_nf") or "")[:10]
+    ref_mm_aaaa = f"{dt_emi_nf[5:7]}/{dt_emi_nf[0:4]}" if re.match(r"^\d{4}-\d{2}-\d{2}$", dt_emi_nf) else "-"
+    uf_fav = str(guia.get("uf_favorecida") or "-").upper()
+    receita_cod = str(guia.get("codigo_receita") or "100102")
+    receita_desc = _descricao_receita_gnre(receita_cod)
+    conv_txt = "EC 87/2015 / Convênio ICMS 93/2015"
+    emit_end_parts = [
+        str(guia.get("emit_endereco") or "").strip(),
+        str(guia.get("emit_municipio") or "").strip(),
+        str(guia.get("emit_uf") or "").strip(),
+        f"CEP {_fmt_cep(guia.get('emit_cep'))}" if guia.get("emit_cep") else "",
+    ]
+    emit_end_txt = " • ".join(p for p in emit_end_parts if p)
+    dest_nome = str(guia.get("dest_nome") or "").strip()
+    dest_doc_fmt = _fmt_cnpj_cpf(guia.get("dest_doc")) if guia.get("dest_doc") else "-"
+    dest_mun = " • ".join(p for p in [str(guia.get("dest_municipio") or "").strip(), str(guia.get("dest_ibge") or "").strip()] if p)
+    fcp_row = (
+        f'<div class="gnre-val-dir"><div><span class="lbl">FCP / FECP</span></div><div class="num">R$ {_fval(val_fcp)}</div></div>'
+        if val_fcp > 0
+        else ""
+    )
+
+    return f"""<div class="gnre-doc">
+  <div class="gnre-doc-hdr">
+    <div class="gnre-logo-cell">
+      <div class="gnre-logo-sigla">GNRE</div>
+      <div class="gnre-logo-sub">Portal Nacional SEFAZ</div>
+    </div>
+    <div class="gnre-title-cell">
+      <div class="gnre-title-main">Guia Nacional de Recolhimento de Tributos Estaduais</div>
+      <div class="gnre-title-sec">GNRE ON-LINE — Documento Auxiliar para Pagamento em Rede Bancária / PIX</div>
+    </div>
+    <div class="gnre-uf-cell">
+      <span class="lbl" style="margin-bottom:0;">01 - UF Favorecida</span>
+      <div class="gnre-uf-val">{html.escape(uf_fav)}</div>
+    </div>
+  </div>
+  <div class="gnre-body-grid">
+    <div class="gnre-col-esq">
+      <div class="gnre-row gnre-row-3">
+        <div class="gnre-cell">
+          <span class="lbl">02 - Código da Receita</span>
+          <div class="gnre-val">{html.escape(receita_cod)}</div>
+        </div>
+        <div class="gnre-cell">
+          <span class="lbl">03 - CNPJ/CPF Emitente</span>
+          <div class="gnre-val">{html.escape(_fmt_cnpj_cpf(guia.get('emit_cnpj')))}</div>
+        </div>
+        <div class="gnre-cell">
+          <span class="lbl">04 - Nº Doc. Origem</span>
+          <div class="gnre-val">NF-e {html.escape(str(guia.get('numero_nf') or '-'))}</div>
+        </div>
+      </div>
+      <div class="gnre-row gnre-row-3">
+        <div class="gnre-cell">
+          <span class="lbl">05 - Referência</span>
+          <div class="gnre-val">{html.escape(ref_mm_aaaa)}</div>
+        </div>
+        <div class="gnre-cell">
+          <span class="lbl">15 - Convênio / Protocolo</span>
+          <div class="gnre-val-norm">{html.escape(conv_txt)}</div>
+        </div>
+        <div class="gnre-cell">
+          <span class="lbl">16 - Nº de Controle</span>
+          <div class="gnre-val" style="font-family:monospace;">{html.escape(str(guia.get('numero_controle') or '-'))}</div>
+        </div>
+      </div>
+      <div class="gnre-c-full">
+        <span class="lbl">Contribuinte Emitente (Razão Social / Endereço / Município / UF / CEP)</span>
+        <div class="gnre-val">{html.escape(str(guia.get('emit_razao') or '-'))}</div>
+        {f'<div class="gnre-val-norm">{html.escape(emit_end_txt)}</div>' if emit_end_txt else ''}
+      </div>
+      <div class="gnre-c-full">
+        <span class="lbl">Contribuinte Destinatário (Nome / CPF-CNPJ / Município)</span>
+        <div class="gnre-val">{html.escape(dest_nome or '-')} <span class="gnre-val-norm">• Doc: {html.escape(dest_doc_fmt)}</span></div>
+        {f'<div class="gnre-val-norm">{html.escape(dest_mun)}</div>' if dest_mun else ''}
+      </div>
+      <div class="gnre-c-full" style="flex:1;">
+        <span class="lbl">18 - Informações Complementares / Detalhamento da Receita</span>
+        <div class="gnre-val-norm"><strong>Receita:</strong> {html.escape(receita_desc)}</div>
+        <div class="gnre-val-norm" style="font-family:monospace;"><strong>Chave NF-e:</strong> {html.escape(str(guia.get('chave_nfe') or '-'))}</div>
+        <div class="gnre-val-norm"><strong>Emissão NF-e:</strong> {_fmt_data_br_gnre(dt_emi_nf)}{f" • Recibo Lote SEFAZ: {html.escape(str(guia.get('recibo_lote')))}" if guia.get('recibo_lote') else ''}</div>
+      </div>
+    </div>
+    <div class="gnre-col-dir">
+      <div class="gnre-row gnre-row-2">
+        <div class="gnre-cell">
+          <span class="lbl">14 - Data de Vencimento</span>
+          <div class="gnre-val">{_fmt_data_br_gnre(guia.get('dt_vencimento'))}</div>
+        </div>
+        <div class="gnre-cell">
+          <span class="lbl">Data Limite Pagamento</span>
+          <div class="gnre-val">{_fmt_data_br_gnre(guia.get('dt_pagamento') or guia.get('dt_vencimento'))}</div>
+        </div>
+      </div>
+      <div class="gnre-val-dir">
+        <div><span class="lbl" style="margin-bottom:0;">06 - Valor Principal</span></div>
+        <div class="num">R$ {_fval(val_difal)}</div>
+      </div>
+      {fcp_row}
+      <div class="gnre-val-dir">
+        <div><span class="lbl" style="margin-bottom:0;">07 - Atualização Monetária</span></div>
+        <div class="num">R$ 0,00</div>
+      </div>
+      <div class="gnre-val-dir">
+        <div><span class="lbl" style="margin-bottom:0;">08 - Juros</span></div>
+        <div class="num">R$ 0,00</div>
+      </div>
+      <div class="gnre-val-dir">
+        <div><span class="lbl" style="margin-bottom:0;">09 - Multa</span></div>
+        <div class="num">R$ 0,00</div>
+      </div>
+      <div class="gnre-total-box">
+        <div><span class="lbl" style="margin-bottom:0;color:#000;">10 - Total a Recolher</span></div>
+        <div class="num">R$ {_fval(val_tot)}</div>
+      </div>
+      <div class="gnre-aut-mec">
+        <span class="lbl">Autenticação Mecânica / Controle Bancário</span>
+        <div style="font-size:7.5px;color:#64748b;text-align:right;">Documento auxiliar gerado pelo JR FinCloud</div>
+      </div>
+    </div>
+  </div>
+  <div class="gnre-bar-area">
+    <div class="gnre-ld">{html.escape(ld_fmt or 'Sem código de barras')}</div>
+    <div style="text-align:center;"><div class="gnre-svg-wrap">{svg_bc}</div></div>
+    <div class="gnre-via-foot">
+      <span>{html.escape(via_label)}</span>
+      <span>NF-e {html.escape(str(guia.get('numero_nf') or '-'))} • UF {html.escape(uf_fav)} • R$ {_fval(val_tot)}</span>
+    </div>
+  </div>
+</div>"""
+
+
+def gerar_espelho_html_gnre(guia: dict[str, Any]) -> str:
+    via1 = _bloco_espelho_gnre_interno(guia, via_label="1ª VIA — BANCO / PAGAMENTO")
+    via2 = _bloco_espelho_gnre_interno(guia, via_label="2ª VIA — CONTRIBUINTE / TRANSPORTE (ACOMPANHA NF-e)")
     return f"""<!DOCTYPE html>
 <html lang="pt-BR">
-<head><meta charset="utf-8"><title>GNRE NF {html.escape(str(guia.get('numero_nf')))} - {html.escape(str(guia.get('uf_favorecida')))}</title>
-<style>body{{font-family:Arial,sans-serif;font-size:12px;margin:24px;color:#111}}.box{{max-width:720px;border:2px solid #000;padding:14px}}table{{width:100%;border-collapse:collapse;margin:10px 0}}td{{border:1px solid #000;padding:6px}}.lbl{{font-size:9px;font-weight:700;color:#444;display:block}}.ld{{font-family:monospace;font-size:14px;font-weight:700;text-align:center;margin:14px 0}}</style>
-</head><body>
-<div class="box">
-  <div style="text-align:center;font-weight:700;font-size:14px;border-bottom:2px solid #000;padding-bottom:8px;">
-    GUIA NACIONAL DE RECOLHIMENTO DE TRIBUTOS ESTADUAIS — GNRE ({html.escape(str(guia.get('uf_favorecida')))})
+<head>
+  <meta charset="utf-8">
+  <title>GNRE NF {html.escape(str(guia.get('numero_nf') or '-'))} - {html.escape(str(guia.get('uf_favorecida') or '-'))}</title>
+  <style>@page {{ size: A4 portrait; margin: 9mm; }}</style>
+  <style>
+    * {{ box-sizing: border-box; }}
+    body {{ font-family: Arial, Helvetica, sans-serif; margin: 0; padding: 0; background: #e2e8f0; color: #000; }}
+    .topbar {{ position: sticky; top: 0; z-index: 40; background: #0f172a; color: #fff; padding: 8px 16px; display: flex; justify-content: space-between; align-items: center; }}
+    .topbar .btn {{ border: 1px solid #475569; background: #1e293b; color: #fff; padding: 5px 11px; border-radius: 4px; font-size: 11px; font-weight: 700; cursor: pointer; }}
+    .topbar .btn-p {{ background: #0f766e; border-color: #14b8a6; }}
+    .sheet {{ width: 210mm; max-width: 100%; margin: 12px auto; background: #fff; padding: 8mm 10mm; box-shadow: 0 10px 28px rgba(15,23,42,.22); }}
+    .cut-line {{ border-top: 1.5px dashed #64748b; margin: 12px 0; text-align: center; position: relative; height: 1px; }}
+    .cut-line span {{ position: relative; top: -8px; background: #fff; padding: 0 8px; font-size: 8px; color: #64748b; font-weight: 700; text-transform: uppercase; }}
+    {CSS_ESPELHO_GNRE_OFICIAL}
+    @media print {{
+      body {{ background: #fff; }}
+      .topbar {{ display: none !important; }}
+      .sheet {{ width: 100%; margin: 0; padding: 0; box-shadow: none; }}
+    }}
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div style="font-size:12px;font-weight:700;">GNRE ({html.escape(str(guia.get('uf_favorecida') or '-'))}) • NF-e {html.escape(str(guia.get('numero_nf') or '-'))}</div>
+    <div style="display:flex;gap:8px;">
+      <button class="btn btn-p" onclick="window.print()">Imprimir / Salvar PDF</button>
+      <button class="btn" onclick="window.close()">Fechar</button>
+    </div>
   </div>
-  <table>
-    <tr><td><span class="lbl">CONTRIBUINTE EMITENTE</span>{html.escape(str(guia.get('emit_razao') or '-'))}</td><td><span class="lbl">CNPJ</span>{html.escape(str(guia.get('emit_cnpj') or '-'))}</td></tr>
-    <tr><td><span class="lbl">RECEITA</span>{html.escape(str(guia.get('codigo_receita') or '100102'))}</td><td><span class="lbl">DOCUMENTO ORIGEM (NF-e)</span>NF {html.escape(str(guia.get('numero_nf')))}</td></tr>
-    <tr><td><span class="lbl">CHAVE NF-e</span>{html.escape(str(guia.get('chave_nfe') or '-'))}</td><td><span class="lbl">Nº CONTROLE / RECIBO</span>{html.escape(str(guia.get('numero_controle') or '-'))} / {html.escape(str(guia.get('recibo_lote') or '-'))}</td></tr>
-    <tr><td><span class="lbl">VENCIMENTO</span>{html.escape(str(guia.get('dt_vencimento') or '-'))}</td><td><span class="lbl">VALOR TOTAL</span><b>R$ {val_fmt}</b></td></tr>
-  </table>
-  <div class="ld">{html.escape(ld_fmt)}</div>
-  <div style="text-align:center;">{svg_bc}</div>
-</div>
-<script>window.print && setTimeout(()=>window.print(), 350);</script>
-</body></html>"""
+  <div class="sheet">
+    {via1}
+    <div class="cut-line"><span>Corte Aqui — Destacar 1ª Via (Banco) / 2ª Via (Transporte)</span></div>
+    {via2}
+  </div>
+</body>
+</html>"""
 
 
 # ---------------------------------------------------------------------------
@@ -1495,32 +1815,6 @@ def _ordenar_guias_uf_nf(guias: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(guias, key=_key)
 
 
-def _bloco_espelho_gnre_interno(guia: dict[str, Any]) -> str:
-    ld_raw = re.sub(r"\D", "", str(guia.get("linha_digitavel") or guia.get("codigo_barras") or ""))
-    if len(ld_raw) == 48:
-        ld_fmt = f"{ld_raw[0:12]} {ld_raw[12:24]} {ld_raw[24:36]} {ld_raw[36:48]}"
-    elif len(ld_raw) == 44:
-        ld_fmt = f"{ld_raw[0:11]} {ld_raw[11:22]} {ld_raw[22:33]} {ld_raw[33:44]}"
-    else:
-        ld_fmt = ld_raw
-
-    svg_bc = gerar_svg_i25(str(guia.get("codigo_barras") or ""))
-    val_fmt = f"{float(guia.get('valor_total') or 0):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-    return f"""<div class="box">
-  <div style="text-align:center;font-weight:700;font-size:13px;border-bottom:2px solid #000;padding-bottom:6px;">
-    GUIA DE RECOLHIMENTO — {html.escape(str(guia.get('tipo_guia') or 'GNRE'))} ({html.escape(str(guia.get('uf_favorecida') or '-'))}) • NF-e {html.escape(str(guia.get('numero_nf') or '-'))}
-  </div>
-  <table>
-    <tr><td><span class="lbl">CONTRIBUINTE EMITENTE</span>{html.escape(str(guia.get('emit_razao') or '-'))}</td><td><span class="lbl">CNPJ</span>{html.escape(str(guia.get('emit_cnpj') or '-'))}</td></tr>
-    <tr><td><span class="lbl">DESTINATÁRIO</span>{html.escape(str(guia.get('dest_nome') or '-'))} ({html.escape(str(guia.get('dest_doc') or '-'))})</td><td><span class="lbl">DOCUMENTO ORIGEM (NF-e)</span>NF {html.escape(str(guia.get('numero_nf') or '-'))} • Receita {html.escape(str(guia.get('codigo_receita') or '100102'))}</td></tr>
-    <tr><td><span class="lbl">CHAVE NF-e</span><span style="font-family:monospace;font-size:10px;">{html.escape(str(guia.get('chave_nfe') or '-'))}</span></td><td><span class="lbl">Nº CONTROLE / RECIBO</span>{html.escape(str(guia.get('numero_controle') or '-'))} / {html.escape(str(guia.get('recibo_lote') or '-'))}</td></tr>
-    <tr><td><span class="lbl">VENCIMENTO</span>{_fmt_data_br_gnre(guia.get('dt_vencimento'))}</td><td><span class="lbl">VALOR TOTAL</span><b>R$ {val_fmt}</b></td></tr>
-  </table>
-  <div class="ld">{html.escape(ld_fmt or 'Sem código de barras')}</div>
-  <div style="text-align:center;">{svg_bc}</div>
-</div>"""
-
-
 def gerar_relatorio_html_lote_gnre(
     guias: list[dict[str, Any]],
     dados_empresa: dict[str, Any],
@@ -1614,11 +1908,7 @@ def gerar_relatorio_html_lote_gnre(
     table {{ width: 100%; border-collapse: collapse; font-size: 8.8px; }}
     th {{ background: #0f766e; color: #fff; padding: 5px 6px; text-align: left; font-size: 8.4px; text-transform: uppercase; }}
     td {{ padding: 4.5px 6px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }}
-    .box {{ border: 2px solid #000; padding: 10px; background: #fff; break-inside: avoid; }}
-    .box table {{ font-size: 10.5px; margin: 6px 0; }}
-    .box td {{ border: 1px solid #000; padding: 5px; }}
-    .box .lbl {{ font-size: 8px; font-weight: 700; color: #475569; display: block; }}
-    .box .ld {{ font-family: monospace; font-size: 12.5px; font-weight: 700; text-align: center; margin: 8px 0; }}
+    {CSS_ESPELHO_GNRE_OFICIAL}
     .signs {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 24px; }}
     .sign-line {{ border-top: 1px solid #334155; padding-top: 4px; text-align: center; font-size: 9px; font-weight: 700; color: #334155; }}
     @media print {{
