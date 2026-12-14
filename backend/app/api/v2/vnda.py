@@ -229,9 +229,10 @@ def salvar_config_vnda(
         },
         ip=extrair_ip(request),
     )
+    db.flush()
+    resp_data = _config_para_dict(cfg)
     db.commit()
-    db.refresh(cfg)
-    return _config_para_dict(cfg)
+    return resp_data
 
 
 @router.post("/config/testar")
@@ -409,9 +410,10 @@ async def auditar_nfse_vnda_endpoint(
         },
         ip=extrair_ip(request),
     )
+    db.flush()
+    resp_data = _auditoria_para_dict(row)
     db.commit()
-    db.refresh(row)
-    return {"auditoria": _auditoria_para_dict(row)}
+    return {"auditoria": resp_data}
 
 
 @router.post("/auditorias/{auditoria_id}/reconsultar-api")
@@ -508,9 +510,10 @@ def reconsultar_api_auditoria(
         dados_depois={"status_auditoria": row.status_auditoria, "diferenca_nf_api": float(row.diferenca_nf_api or 0)},
         ip=extrair_ip(request),
     )
+    db.flush()
+    resp_data = _auditoria_para_dict(row)
     db.commit()
-    db.refresh(row)
-    return {"auditoria": _auditoria_para_dict(row)}
+    return {"auditoria": resp_data}
 
 
 @router.get("/auditorias")
@@ -664,9 +667,11 @@ def lancar_auditoria_vnda_no_cp(
         },
         ip=extrair_ip(request),
     )
+    db.flush()
+    titulo_id_str = titulo.id
+    resp_data = _auditoria_para_dict(row)
     db.commit()
-    db.refresh(row)
-    return {"titulo_id": titulo.id, "ja_existia": False, "auditoria": _auditoria_para_dict(row)}
+    return {"titulo_id": titulo_id_str, "ja_existia": False, "auditoria": resp_data}
 
 
 @router.delete("/auditorias/{auditoria_id}")
