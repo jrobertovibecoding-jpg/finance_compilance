@@ -698,7 +698,7 @@ def consultar_pedidos_vnda_api(
         resp = requests.get(
             endpoint,
             headers=headers,
-            params={"start": query_start, "finish": query_finish, "page": page},
+            params={"start": query_start, "finish": query_finish, "per_page": 50, "page": page},
             timeout=timeout,
         )
         if resp.status_code != 200:

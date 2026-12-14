@@ -1013,14 +1013,16 @@
           <button type="button" class="tool-btn" onclick="abrirModalSefazA1()" style="background: #0f766e; color: #ffffff; border-color: #115e59; font-weight: 700; padding: 4px 11px; font-size: 11px;" title="Configurar Certificado Digital A1 e buscar NF-e / CT-e direto da SEFAZ">
             🔐 SEFAZ Direto (A1)
           </button>
-          <button type="button" class="tool-btn" onclick="abrirModalDespesasPessoal()" style="background: #7c3aed; color: #ffffff; border-color: #6d28d9; font-weight: 700; padding: 4px 11px; font-size: 11px;" title="Lançar Folha, Ticket, Salvadorcard, FGTS/INSS ou Domingos com Rateio">
-            👥 Despesas com Pessoal
-          </button>
-          <button type="button" class="tool-btn" onclick="abrirModalDespesasPessoal('domingos')" style="background: #4f46e5; color: #ffffff; border-color: #4338ca; font-weight: 700; padding: 4px 11px; font-size: 11px;" title="Importar PDF Registros de Ponto / E-mail, gerar Capa de Pagamento e lançar Domingos e Feriados">
-            📅 Domingos / Feriados
-          </button>
-          <button type="button" id="btn-abrir-marketing-inbox" class="tool-btn" onclick="abrirModalMarketingInbox()" style="background: #be185d; color: #ffffff; border-color: #9d174d; font-weight: 700; padding: 4px 11px; font-size: 11px;" title="Controlar solicitações, aprovações por e-mail (Outlook) e orçamento do Marketing">
-            📣 Marketing
+        </div>
+        <div id="badge-xml-importado" style="display: none; width: 100%; background: #ecfdf5; border: 1px solid #86efac; color: #065f46; border-radius: 4px; padding: 5px 9px; font-size: 11px; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;"></div>
+      </div>
+
+      <!-- MÓDULOS ESPECIALIZADOS (SEM REDUNDÂNCIAS) -->
+      <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 5px 12px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+        <span style="font-size: 10.5px; font-weight: 800; color: #475569; text-transform: uppercase; letter-spacing: 0.4px;">Módulos Especializados</span>
+        <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+          <button type="button" class="tool-btn" onclick="abrirModalDespesasPessoal()" style="background: #7c3aed; color: #ffffff; border-color: #6d28d9; font-weight: 700; padding: 4px 11px; font-size: 11px;" title="Lançar Folha, Benefícios (Ticket/VT), FGTS/INSS, Sindicato e Domingos/Feriados com Rateio">
+            👥 Pessoal &amp; Domingos
           </button>
           <button type="button" id="btn-abrir-gnre-emissao" class="tool-btn" onclick="abrirModalGnreEmissao()" style="background: #0f766e; color: #ffffff; border-color: #115e59; font-weight: 700; padding: 4px 11px; font-size: 11px;" title="Emitir GNRE, DUA-ES, Lote SP e lançar no Contas a Pagar">
             🧾 GNRE / DUA-ES / SP
@@ -1028,8 +1030,10 @@
           <button type="button" id="btn-abrir-vnda-auditoria" class="tool-btn" onclick="abrirModalVndaAuditoria()" style="background: #4338ca; color: #ffffff; border-color: #3730a3; font-weight: 700; padding: 4px 11px; font-size: 11px;" title="Auditar NFS-e Olist Vnda x Boleto x Pedidos API antes de lançar">
             🛒 Auditoria Olist Vnda
           </button>
+          <button type="button" id="btn-abrir-marketing-inbox" class="tool-btn" onclick="abrirModalMarketingInbox()" style="background: #be185d; color: #ffffff; border-color: #9d174d; font-weight: 700; padding: 4px 11px; font-size: 11px;" title="Controlar solicitações, aprovações por e-mail (Outlook) e orçamento do Marketing">
+            📣 Marketing
+          </button>
         </div>
-        <div id="badge-xml-importado" style="display: none; width: 100%; background: #ecfdf5; border: 1px solid #86efac; color: #065f46; border-radius: 4px; padding: 5px 9px; font-size: 11px; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;"></div>
       </div>
 
       <fieldset>
@@ -27217,7 +27221,7 @@
   </div>
 </div>
 
-<script src="/gnre_module.js?v=20261214"></script>
-<script src="/vnda_auditoria_module.js?v=20261214"></script>
+<script src="/gnre_module.js?v=20261214b"></script>
+<script src="/vnda_auditoria_module.js?v=20261214b"></script>
 </body>
 </html>

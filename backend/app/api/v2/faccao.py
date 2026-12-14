@@ -1042,9 +1042,10 @@ def _persistir_remessa_faccao_db(
         if rem.preco_venda_peca is not None:
             cat.preco_venda = rem.preco_venda_peca
 
+    db.flush()
+    rem_dict = _serializar_remessa_db(rem)
     db.commit()
-    db.refresh(rem)
-    return rem
+    return rem_dict
 
 
 def _serializar_remessa_db(rem: FaccaoRemessa) -> dict[str, Any]:
@@ -1116,8 +1117,8 @@ def auditar_remessa_endpoint(
     )
     remessa_id = None
     if req.persistir and normalizar_numero_nf(req.numero_nf):
-        rem = _persistir_remessa_faccao_db(db, ctx.tenant_id, req, auditoria)
-        remessa_id = rem.id
+        rem_dict = _persistir_remessa_faccao_db(db, ctx.tenant_id, req, auditoria)
+        remessa_id = rem_dict["id"]
     return {
         "ok": True,
         "auditoria": auditoria,
@@ -1136,10 +1137,10 @@ def salvar_remessa_faccao_endpoint(
 ):
     """Persiste a NF-e 5901, todos os seus itens e o resultado da auditoria no banco do tenant (Camada 1)."""
     auditoria, _, _, _ = _executar_auditoria_com_contexto(db, ctx.tenant_id, req)
-    rem = _persistir_remessa_faccao_db(db, ctx.tenant_id, req, auditoria)
+    rem_dict = _persistir_remessa_faccao_db(db, ctx.tenant_id, req, auditoria)
     return {
         "ok": True,
-        "remessa": _serializar_remessa_db(rem),
+        "remessa": rem_dict,
         "auditoria": auditoria,
     }
 
@@ -1235,9 +1236,8 @@ def upsert_modelo_catalogo(
         else None
     )
     row.meta_markup = Decimal(str(round(float(req.meta_markup or 3.5), 2)))
-    db.commit()
-    db.refresh(row)
-    return {
+    db.flush()
+    payload = {
         "ok": True,
         "modelo": {
             "id": row.id,
@@ -1251,6 +1251,8 @@ def upsert_modelo_catalogo(
             "meta_markup": float(row.meta_markup or 3.5),
         },
     }
+    db.commit()
+    return payload
 
 
 @router.get("/depara")
@@ -1306,9 +1308,8 @@ def upsert_depara_insumo(
     row.termo_busca_compra = (req.termo_busca_compra or "").strip()[:160] or None
     row.fator_conversao = Decimal(str(round(float(req.fator_conversao or 1.0), 4)))
     row.observacao = (req.observacao or "").strip()[:240] or None
-    db.commit()
-    db.refresh(row)
-    return {
+    db.flush()
+    payload = {
         "ok": True,
         "depara": {
             "id": row.id,
@@ -1320,6 +1321,8 @@ def upsert_depara_insumo(
             "observacao": row.observacao or "",
         },
     }
+    db.commit()
+    return payload
 
 
 @router.delete("/depara/{depara_id}")

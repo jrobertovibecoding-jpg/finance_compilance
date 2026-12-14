@@ -211,6 +211,17 @@ def vnda_auditoria_module_js():
 
 @app.get("/grupos_categorias.json")
 def pwa_grupos_categorias():
+    fonte_oficial = BASE_DIR / "app" / "core" / "grupos_categorias.json"
+    if fonte_oficial.exists():
+        return FileResponse(
+            fonte_oficial,
+            media_type="application/json",
+            headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                "Pragma": "no-cache",
+                "Expires": "0",
+            },
+        )
     return _servir_asset_pwa("grupos_categorias.json", "application/json")
 
 
