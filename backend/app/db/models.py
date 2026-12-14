@@ -793,6 +793,61 @@ class FaccaoInsumoDePara(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base)
     )
 
 
+class VndaConfig(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
+    __tablename__ = "vnda_configs"
+
+    api_url: Mapped[str] = mapped_column(String(240), default="https://api.vnda.com.br", nullable=False)
+    shop_host: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    api_token_enc: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    mensalidade_contratada: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("299.00"), nullable=False)
+    aliquota_comissao_pct: Mapped[Decimal] = mapped_column(Numeric(6, 4), default=Decimal("1.0000"), nullable=False)
+    base_calculo_frete: Mapped[str] = mapped_column(String(30), default="AUTO", nullable=False)
+    tolerancia_reais: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("1.00"), nullable=False)
+    ultima_sync: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    ultimo_status: Mapped[Optional[str]] = mapped_column(String(240), nullable=True)
+    ativo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", name="uq_vnda_config_tenant"),
+    )
+
+
+class VndaAuditoria(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
+    __tablename__ = "vnda_auditorias"
+
+    numero_nfse: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    chave_nfse: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    competencia: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    dt_emissao: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    periodo_inicio: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    periodo_fim: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    prestador_cnpj: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    prestador_nome: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    tomador_cnpj: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    mensalidade_nf: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0.00"), nullable=False)
+    aliquota_nf_pct: Mapped[Decimal] = mapped_column(Numeric(6, 4), default=Decimal("1.0000"), nullable=False)
+    comissao_nf: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0.00"), nullable=False)
+    valor_nfse: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0.00"), nullable=False)
+    valor_liquido_nfse: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0.00"), nullable=False)
+    valor_boleto: Mapped[Optional[Decimal]] = mapped_column(Numeric(14, 2), nullable=True)
+    dt_vencimento_boleto: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    linha_digitavel: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    valor_esperado_api: Mapped[Optional[Decimal]] = mapped_column(Numeric(14, 2), nullable=True)
+    diferenca_nf_boleto: Mapped[Optional[Decimal]] = mapped_column(Numeric(14, 2), nullable=True)
+    diferenca_nf_api: Mapped[Optional[Decimal]] = mapped_column(Numeric(14, 2), nullable=True)
+    status_auditoria: Mapped[str] = mapped_column(String(30), default="PENDENTE", nullable=False, index=True)
+    consultou_api: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    descricao_servico: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    detalhes_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    titulo_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("titulos.id", ondelete="SET NULL"), nullable=True
+    )
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "numero_nfse", name="uq_vnda_auditoria_tenant_nf"),
+    )
+
+
 TENANT_SCOPED_TABLES = [
     "empresas",
     "centros_custo",
@@ -826,4 +881,6 @@ TENANT_SCOPED_TABLES = [
     "faccao_remessa_itens",
     "faccao_modelos_catalogo",
     "faccao_insumo_depara",
+    "vnda_configs",
+    "vnda_auditorias",
 ]
