@@ -1955,10 +1955,13 @@
 
             <div>
               <label style="font-size: 10px; font-weight: 700; color: #1e293b; display: block; margin-bottom: 2px;">Período do Extrato:</label>
-              <div style="display: flex; align-items: center; gap: 4px;">
-                <input type="date" id="conc-data-ini" value="2026-09-01" style="padding: 4px 6px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 3px;">
+              <div style="display: flex; align-items: center; gap: 4px; flex-wrap: wrap;">
+                <input type="date" id="conc-data-ini" value="" onchange="renderizarTelasConciliacao()" style="padding: 4px 6px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 3px;">
                 <span style="font-size: 10px; color: #334155;">até</span>
-                <input type="date" id="conc-data-fim" value="2026-09-30" style="padding: 4px 6px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 3px;">
+                <input type="date" id="conc-data-fim" value="" onchange="renderizarTelasConciliacao()" style="padding: 4px 6px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 3px;">
+                <button type="button" class="tool-btn" onclick="aplicarPeriodoConciliacao('hoje')" style="padding: 3px 7px; font-size: 10px;">Hoje</button>
+                <button type="button" class="tool-btn" onclick="aplicarPeriodoConciliacao('mes')" style="padding: 3px 7px; font-size: 10px;">Mês</button>
+                <button type="button" class="tool-btn" onclick="aplicarPeriodoConciliacao('todos')" style="padding: 3px 7px; font-size: 10px;">Todos</button>
               </div>
             </div>
           </div>
@@ -1975,6 +1978,9 @@
             <button class="tool-btn primary" onclick="conciliarAutomaticamente()" style="background: #059669; color: white; font-weight: 700; border-color: #047857;" title="Cruzar valores e datas com o Contas a Pagar">
               <svg class="bimer-svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="12" r="6"></circle><circle cx="12" cy="12" r="2"></circle></svg> Conciliar Automaticamente
             </button>
+            <button type="button" class="tool-btn" onclick="deduplicarExtratoConciliacao()" style="border-color: #f59e0b; color: #92400e; background: #fffbeb; font-weight: 700;" title="Remover lançamentos duplicados do extrato bancário">
+              Deduplicar
+            </button>
             <button class="tool-btn" onclick="limparExtratoConciliacao()" title="Limpar extrato atual">
               <svg class="bimer-svg" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><polyline points="3 3 3 8 8 8"></polyline></svg> Limpar
             </button>
@@ -1985,10 +1991,10 @@
 
       <!-- DASHBOARD STATUS DA CONCILIAÇÃO (CARDS) -->
       <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 12px;">
-        <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-left: 4px solid #64748b; padding: 10px 14px; border-radius: 4px;">
-          <div style="font-size: 9.5px; text-transform: uppercase; font-weight: 800; color: #334155;">1. Saldo Inicial no Banco</div>
-          <div style="font-size: 16px; font-weight: 800; color: #0f172a;" id="conc-card-saldo-inicial">R$ 3.425,97</div>
-          <div style="font-size: 9.5px; color: #334155; margin-top: 2px;">Posição extrato 01/09</div>
+        <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-left: 4px solid #f59e0b; padding: 10px 14px; border-radius: 4px;">
+          <div style="font-size: 9.5px; text-transform: uppercase; font-weight: 800; color: #92400e;">1. Pendentes no Extrato</div>
+          <div style="font-size: 16px; font-weight: 800; color: #b45309;" id="conc-card-pendentes">R$ 0,00</div>
+          <div style="font-size: 9.5px; color: #78350f; margin-top: 2px;" id="conc-card-qtd-pendentes">0 pendentes de vínculo</div>
         </div>
         <div style="background: #fef2f2; border: 1px solid #fecaca; border-left: 4px solid #ef4444; padding: 10px 14px; border-radius: 4px;">
           <div style="font-size: 9.5px; text-transform: uppercase; font-weight: 800; color: #991b1b;">2. Total Débitos Extrato</div>
@@ -2017,10 +2023,21 @@
               <span><svg class="bimer-svg" viewBox="0 0 24 24"><line x1="3" y1="21" x2="21" y2="21"></line><line x1="3" y1="10" x2="21" y2="10"></line><polyline points="5 10 5 21"></polyline><polyline points="19 10 19 21"></polyline><polygon points="12 2 2 7 22 7 12 2"></polygon></svg></span>
               <span>Extrato Bancário Real (Banco Itaú / OFX)</span>
             </div>
-            <span style="font-size: 10px; color: #475569;" id="conc-extrato-contador">0 lançamentos</span>
+            <span style="font-size: 10px; color: #cbd5e1;" id="conc-extrato-contador">0 lançamentos</span>
           </div>
 
-          <div style="max-height: 480px; overflow-y: auto;">
+          <div style="background: #f8fafc; border-bottom: 1px solid #cbd5e1; padding: 6px 10px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+            <select id="conc-filtro-status-extrato" onchange="renderizarTelasConciliacao()" style="padding: 3px 5px; font-size: 10.5px; border: 1px solid #94a3b8; border-radius: 3px; background: #ffffff; font-weight: 600; color: #0f172a;">
+              <option value="TODOS">Todos</option>
+              <option value="PENDENTE">Pendentes</option>
+              <option value="CONCILIADO">Conciliados</option>
+              <option value="TARIFA">Tarifas</option>
+            </select>
+            <input type="text" id="conc-filtro-busca-extrato" oninput="renderizarTelasConciliacao()" placeholder="Buscar histórico, valor ou FITID..." style="flex: 1; min-width: 140px; padding: 3px 6px; font-size: 10.5px; border: 1px solid #94a3b8; border-radius: 3px; background: #ffffff;">
+            <button type="button" class="tool-btn" onclick="limparFiltroExtratoConciliacao()" style="padding: 2px 7px; font-size: 10px;" title="Limpar filtros do extrato">Limpar</button>
+          </div>
+
+          <div style="max-height: 440px; overflow-y: auto;">
             <table class="alterdata-grid" style="width: 100%; border-collapse: collapse; font-size: 11px;">
               <thead>
                 <tr>
@@ -2059,8 +2076,8 @@
               <label style="font-size: 10px; font-weight: 700; color: #1e3a8a; white-space: nowrap;">Data:</label>
               <input type="date" id="conc-filtro-data-sistema" onchange="renderizarTelasConciliacao()" style="padding: 3px 5px; font-size: 10.5px; border: 1px solid #94a3b8; border-radius: 3px; background: #ffffff;">
             </div>
-            <select id="conc-filtro-tipo-data" onchange="renderizarTelasConciliacao()" style="padding: 3px 5px; font-size: 10.5px; border: 1px solid #94a3b8; border-radius: 3px; background: #ffffff; font-weight: 600; color: #0f172a;" title="Escolha se a data filtra Vencimento, Lançamento ou ambos">
-              <option value="VENC_OU_LANC">Vencimento ou Lançado no Dia</option>
+            <select id="conc-filtro-tipo-data" onchange="renderizarTelasConciliacao()" style="padding: 3px 5px; font-size: 10.5px; border: 1px solid #94a3b8; border-radius: 3px; background: #ffffff; font-weight: 600; color: #0f172a;" title="Escolha se a data filtra Vencimento, Pagamento, Lançamento ou todos">
+              <option value="VENC_OU_LANC">Venc., Pgto ou Lançado no Dia</option>
               <option value="VENCIMENTO">Somente Vencimento</option>
               <option value="LANCAMENTO">Somente Lançado no Dia</option>
             </select>
@@ -2069,7 +2086,7 @@
               <option value="ABERTO">Em Aberto</option>
               <option value="CONCILIADO">Conciliados</option>
             </select>
-            <input type="text" id="conc-filtro-busca-sistema" oninput="renderizarTelasConciliacao()" placeholder="Buscar favorecido / doc..." style="flex: 1; min-width: 120px; padding: 3px 6px; font-size: 10.5px; border: 1px solid #94a3b8; border-radius: 3px; background: #ffffff;">
+            <input type="text" id="conc-filtro-busca-sistema" oninput="renderizarTelasConciliacao()" placeholder="Buscar favorecido, doc ou valor..." style="flex: 1; min-width: 120px; padding: 3px 6px; font-size: 10.5px; border: 1px solid #94a3b8; border-radius: 3px; background: #ffffff;">
             <button type="button" class="tool-btn" onclick="limparFiltroSistemaConciliacao()" style="padding: 2px 7px; font-size: 10px;" title="Limpar filtros da grade direita">Limpar</button>
           </div>
 
@@ -17245,31 +17262,50 @@
     alert('[SUCESSO] Extrato Real de Setembro/2026 carregado com sucesso!\n10 lançamentos disponíveis para conciliação.');
   }
 
-  function processarArquivoExtrato(event) {
+  async function processarArquivoExtrato(event) {
     const file = event.target.files[0];
     if (!file) return;
 
-    // Sincroniza diretamente com o backend Cloud para baixa automatica no banco de dados
-    if (file.name.toLowerCase().endsWith('.ofx')) {
-      const formData = new FormData();
-      formData.append('arquivo', file);
-      apiFetch(API_BASE + '/conciliar-ofx', { method: 'POST', body: formData })
-        .then(r => r.json())
-        .then(res => {
-          if (res && res.total_conciliados > 0) {
-            console.log('[OFX Cloud] ' + res.total_conciliados + ' titulos baixados no banco de dados.');
-          }
-          carregarExtratoSalvo();
-          if (typeof carregarDadosIniciais === 'function') carregarDadosIniciais();
-        })
-        .catch(err => console.warn('Erro ao sincronizar conciliacao OFX com a nuvem:', err));
+    const nome = file.name.toLowerCase();
+    // Sincroniza diretamente com o backend Cloud para baixa automatica no banco de dados (evita sobrescrita local)
+    if (nome.endsWith('.ofx') && typeof isBackendOnline !== 'undefined' && isBackendOnline && obterToken()) {
+      try {
+        const formData = new FormData();
+        formData.append('arquivo', file);
+        const resp = await apiFetch(API_BASE + '/conciliar-ofx', { method: 'POST', body: formData });
+        const res = resp ? await resp.json().catch(() => ({})) : {};
+        if (!resp || !resp.ok) {
+          throw new Error(res.detail || `Erro HTTP ${resp ? resp.status : 'desconhecido'}`);
+        }
+        const elIni = document.getElementById('conc-data-ini');
+        const elFim = document.getElementById('conc-data-fim');
+        if (elIni) elIni.value = '';
+        if (elFim) elFim.value = '';
+
+        await carregarExtratoSalvo();
+        if (typeof carregarDadosIniciais === 'function') await carregarDadosIniciais();
+
+        const novas = Number(res.novas_transacoes ?? res.total_debitos_ofx ?? 0);
+        const dup = Number(res.duplicadas_ignoradas ?? res.total_ja_conciliados ?? 0);
+        const conc = Number(res.total_conciliados ?? 0);
+        const msgResumo = `[EXTRATO OFX SINCRONIZADO]\n• ${novas} novo(s) lançamento(s) importado(s)\n• ${dup} já existente(s) ignorado(s)\n• ${conc} título(s) conciliado(s) automaticamente`;
+        if (typeof mostrarToastSucesso === 'function') {
+          mostrarToastSucesso(`OFX: ${novas} novo(s), ${dup} duplicado(s) ignorado(s), ${conc} conciliado(s).`);
+        } else {
+          alert(msgResumo);
+        }
+      } catch (err) {
+        console.warn('Erro ao sincronizar conciliacao OFX com a nuvem:', err);
+        alert(`Erro ao importar arquivo OFX: ${err.message}`);
+      } finally {
+        event.target.value = '';
+      }
+      return;
     }
 
     const reader = new FileReader();
     reader.onload = function(e) {
       const conteudo = e.target.result;
-      const nome = file.name.toLowerCase();
-
       if (nome.endsWith('.ofx') || conteudo.includes('<OFX>')) {
         fazerParseOFX(conteudo);
       } else {
@@ -17281,13 +17317,30 @@
     reader.readAsText(file, 'ISO-8859-1');
   }
 
+  function _assinaturaOfxLocal(data, valor, memo) {
+    const dt = String(data || '').slice(0, 10);
+    const val = Number(valor || 0).toFixed(2);
+    const mm = String(memo || '').trim().toUpperCase().replace(/\s+/g, ' ');
+    return `${dt}|${val}|${mm}`;
+  }
+
   function fazerParseOFX(texto) {
-    const transacoes = [];
+    const existentes = Array.isArray(extratoBancario) ? extratoBancario : [];
+    const fitidsExistentes = new Set(existentes.map(e => String(e.fitid || '').trim()).filter(Boolean));
+    const sigCountExistentes = {};
+    existentes.forEach(e => {
+      const sig = _assinaturaOfxLocal(e.data, e.valor, e.memo);
+      sigCountExistentes[sig] = (sigCountExistentes[sig] || 0) + 1;
+    });
+
+    const sigCountNovo = {};
+    const novasTransacoes = [];
+    let ignoradas = 0;
     const blocos = texto.split(/<STMTTRN>/i);
 
     for (let i = 1; i < blocos.length; i++) {
       const bloco = blocos[i].split(/<\/STMTTRN>/i)[0];
-      
+
       const tipoMatch = bloco.match(/<TRNTYPE>([^<\r\n]+)/i);
       const dataMatch = bloco.match(/<DTPOSTED>(\d{4})(\d{2})(\d{2})/i);
       const valorMatch = bloco.match(/<TRNAMT>([^<\r\n]+)/i);
@@ -17300,10 +17353,20 @@
           val = Math.abs(val);
           const dataFmt = dataMatch ? `${dataMatch[1]}-${dataMatch[2]}-${dataMatch[3]}` : new Date().toISOString().split('T')[0];
           const memo = memoMatch ? memoMatch[1].trim() : 'Lançamento Bancário';
-          const fitid = fitidMatch ? fitidMatch[1].trim() : 'OFX_' + Date.now() + '_' + i;
+          const sig = _assinaturaOfxLocal(dataFmt, val, memo);
+          const occ = (sigCountNovo[sig] || 0) + 1;
+          sigCountNovo[sig] = occ;
+          const fitid = fitidMatch ? fitidMatch[1].trim() : `OFX_${dataFmt}_${val.toFixed(2)}_${occ}`;
+
+          if (fitidsExistentes.has(fitid) || occ <= (sigCountExistentes[sig] || 0)) {
+            ignoradas++;
+            continue;
+          }
+          fitidsExistentes.add(fitid);
+
           const isTarifa = /\b(tar|tarifa|tarifas|iof|cesta|pacote)\b/i.test(memo) && !/boleto\s+pago|pix\s+enviado/i.test(memo);
 
-          transacoes.push({
+          novasTransacoes.push({
             id: 'EXT_OFX_' + Date.now() + '_' + i,
             data: dataFmt,
             fitid: fitid,
@@ -17317,9 +17380,9 @@
       }
     }
 
-    if (transacoes.length > 0) {
-      extratoBancario = transacoes;
-      alert(`[SUCESSO]\nForam importados ${transacoes.length} lançamentos de débito do arquivo OFX.`);
+    if (novasTransacoes.length > 0 || ignoradas > 0) {
+      extratoBancario = [...existentes, ...novasTransacoes];
+      alert(`[SUCESSO]\n${novasTransacoes.length} lançamento(s) novo(s) importado(s) (${ignoradas} duplicado(s) ignorado(s)).`);
     } else {
       alert('[AVISO] Nenhum lançamento de débito encontrado no arquivo OFX informado.');
     }
@@ -17452,13 +17515,40 @@
     return melhor;
   }
 
-  function aceitarSugestaoConciliacao(extId, tituloId) {
+  async function _persistirConciliacaoGrupoBackend(ext, titulosLista, tipoDiferenca = null) {
+    if (typeof isBackendOnline === 'undefined' || !isBackendOnline || !obterToken() || !ext) return false;
+    const dbIds = (titulosLista || []).map(t => t.db_id || t.id).filter(Boolean);
+    if (dbIds.length === 0) return false;
+    const resp = await apiFetch(`${API_BASE}/conciliar-grupo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        titulo_ids: dbIds,
+        extrato_tx_id: ext.id || null,
+        extrato_fitid: ext.fitid || ext.id || '',
+        extrato_valor: Number(ext.valor || 0),
+        extrato_data: ext.data || '',
+        extrato_memo: ext.memo || '',
+        tipo_diferenca: tipoDiferenca || null,
+      })
+    });
+    return Boolean(resp && resp.ok);
+  }
+
+  async function aceitarSugestaoConciliacao(extId, tituloId) {
     const ext = (extratoBancario || []).find(e => String(e.id) === String(extId));
     const tit = (titulos || []).find(t => String(t.id) === String(tituloId));
     if (!ext || !tit) return;
 
-    efetivarBaixaTitulo(tit, ext);
     const diff = Number(ext.valor) - Number(tit.valor);
+    const tipoDif = Math.abs(diff) > 0.05 ? (diff > 0 ? 'JUROS' : 'DESCONTO') : null;
+    try {
+      await _persistirConciliacaoGrupoBackend(ext, [tit], tipoDif);
+    } catch (e) {
+      console.warn('Aviso ao persistir sugestão na nuvem:', e);
+    }
+
+    efetivarBaixaTitulo(tit, ext, true);
     if (Math.abs(diff) > 0.05) {
       tit.valor_pago = ext.valor;
       if (diff > 0) {
@@ -17481,6 +17571,98 @@
     mostrarToastSucesso(`Conciliado com ${escapeHtml(tit.favorecido)} (Doc ${escapeHtml(tit.numero_doc)})!`);
   }
 
+  function aplicarPeriodoConciliacao(modo) {
+    const elIni = document.getElementById('conc-data-ini');
+    const elFim = document.getElementById('conc-data-fim');
+    if (!elIni || !elFim) return;
+    const hoje = new Date();
+    const y = hoje.getFullYear();
+    const m = String(hoje.getMonth() + 1).padStart(2, '0');
+    const d = String(hoje.getDate()).padStart(2, '0');
+    const hojeIso = `${y}-${m}-${d}`;
+    if (modo === 'hoje') {
+      elIni.value = hojeIso;
+      elFim.value = hojeIso;
+    } else if (modo === 'mes') {
+      elIni.value = `${y}-${m}-01`;
+      const ultDia = new Date(y, hoje.getMonth() + 1, 0).getDate();
+      elFim.value = `${y}-${m}-${String(ultDia).padStart(2, '0')}`;
+    } else {
+      elIni.value = '';
+      elFim.value = '';
+    }
+    renderizarTelasConciliacao();
+  }
+
+  function limparFiltroExtratoConciliacao() {
+    const stEl = document.getElementById('conc-filtro-status-extrato');
+    const qEl = document.getElementById('conc-filtro-busca-extrato');
+    if (stEl) stEl.value = 'TODOS';
+    if (qEl) qEl.value = '';
+    renderizarTelasConciliacao();
+  }
+
+  function _obterExtratoFiltradoConciliacao() {
+    const dtIni = document.getElementById('conc-data-ini')?.value || '';
+    const dtFim = document.getElementById('conc-data-fim')?.value || '';
+    const stExt = document.getElementById('conc-filtro-status-extrato')?.value || 'TODOS';
+    const buscaExt = normalizarTextoBusca(document.getElementById('conc-filtro-busca-extrato')?.value || '');
+
+    return (extratoBancario || []).filter(item => {
+      const dtMov = String(item.data || '').slice(0, 10);
+      if (dtIni && dtMov && dtMov < dtIni) return false;
+      if (dtFim && dtMov && dtMov > dtFim) return false;
+
+      if (stExt === 'PENDENTE' && item.conciliado) return false;
+      if (stExt === 'CONCILIADO' && !item.conciliado) return false;
+      if (stExt === 'TARIFA' && (item.conciliado || item.tipo !== 'TARIFA')) return false;
+
+      if (buscaExt) {
+        const valNum = Number(item.valor || 0);
+        const valFmt = formatarMoeda(valNum);
+        const valPt = valNum.toFixed(2).replace('.', ',');
+        const valEn = valNum.toFixed(2);
+        const txt = normalizarTextoBusca(`${item.memo || ''} ${item.fitid || ''} ${item.titulo_numero_id || ''} ${valFmt} ${valPt} ${valEn}`);
+        if (!txt.includes(buscaExt)) return false;
+      }
+      return true;
+    });
+  }
+
+  async function deduplicarExtratoConciliacao() {
+    if (typeof isBackendOnline !== 'undefined' && isBackendOnline && obterToken()) {
+      try {
+        const resp = await apiFetch(`${API_BASE}/extrato-transacoes/deduplicar`, { method: 'POST' });
+        const data = resp ? await resp.json().catch(() => ({})) : {};
+        if (!resp || !resp.ok) {
+          throw new Error(data.detail || 'Falha ao deduplicar extrato no servidor.');
+        }
+        await carregarExtratoSalvo();
+        const rem = Number(data.removidas || 0);
+        if (typeof mostrarToastSucesso === 'function') {
+          mostrarToastSucesso(rem > 0 ? `${rem} lançamento(s) duplicado(s) removido(s) do extrato!` : 'Nenhuma duplicata encontrada no extrato.');
+        } else {
+          alert(rem > 0 ? `[SUCESSO] ${rem} lançamento(s) duplicado(s) removido(s)!` : '[INFO] Nenhuma duplicata encontrada no extrato.');
+        }
+      } catch (e) {
+        alert(`Erro ao deduplicar extrato: ${e.message}`);
+      }
+      return;
+    }
+
+    const antes = (extratoBancario || []).length;
+    const vistos = new Set();
+    extratoBancario = (extratoBancario || []).filter(e => {
+      const k = _assinaturaOfxLocal(e.data, e.valor, e.memo);
+      if (vistos.has(k) && !e.conciliado) return false;
+      vistos.add(k);
+      return true;
+    });
+    const remLocal = antes - extratoBancario.length;
+    salvarExtratoConciliacao();
+    alert(remLocal > 0 ? `[SUCESSO] ${remLocal} duplicado(s) removido(s)!` : '[INFO] Nenhuma duplicata encontrada.');
+  }
+
   function limparFiltroSistemaConciliacao() {
     const dtEl = document.getElementById('conc-filtro-data-sistema');
     const tpEl = document.getElementById('conc-filtro-tipo-data');
@@ -17494,8 +17676,9 @@
   }
 
   async function conciliarAutomaticamente() {
-    if (!extratoBancario || extratoBancario.length === 0) {
-      alert('Nenhum extrato carregado. Carregue um extrato primeiro!');
+    const extratoAlvo = _obterExtratoFiltradoConciliacao();
+    if (!extratoAlvo || extratoAlvo.length === 0) {
+      alert('Nenhum lançamento do extrato visível no período/filtro atual para conciliar.');
       return;
     }
 
@@ -17503,7 +17686,7 @@
     let titulosAlterados = false;
     const TOLERANCIA_JUROS_PCT = 5; // 5%
 
-    for (const ext of extratoBancario) {
+    for (const ext of extratoAlvo) {
       if (ext.conciliado) continue;
 
       // === ESTRATÉGIA 1: Match inteligente por Valor + Nome + Data + Documento ===
@@ -17515,7 +17698,8 @@
       });
 
       if (matchExato) {
-        efetivarBaixaTitulo(matchExato, ext);
+        try { await _persistirConciliacaoGrupoBackend(ext, [matchExato], null); } catch (e) {}
+        efetivarBaixaTitulo(matchExato, ext, true);
         concExato++;
         titulosAlterados = true;
         continue;
@@ -17541,9 +17725,10 @@
                 const combo3 = [...combo, pendentes[k]];
                 const soma3 = combo3.reduce((acc, t) => acc + Number(t.valor), 0);
                 if (Math.abs(soma3 - Number(ext.valor)) < 0.11) {
+                  try { await _persistirConciliacaoGrupoBackend(ext, combo3, null); } catch (e) {}
                   const grupoId = 'GRP_' + Date.now() + '_' + ext.fitid;
                   combo3.forEach(t => {
-                    efetivarBaixaTitulo(t, ext);
+                    efetivarBaixaTitulo(t, ext, true);
                     t.grupo_conciliacao = grupoId;
                   });
                   ext.grupo_ids = combo3.map(t => t.id);
@@ -17555,9 +17740,10 @@
             } else {
               const soma2 = combo.reduce((acc, t) => acc + Number(t.valor), 0);
               if (Math.abs(soma2 - Number(ext.valor)) < 0.11) {
+                try { await _persistirConciliacaoGrupoBackend(ext, combo, null); } catch (e) {}
                 const grupoId = 'GRP_' + Date.now() + '_' + ext.fitid;
                 combo.forEach(t => {
-                  efetivarBaixaTitulo(t, ext);
+                  efetivarBaixaTitulo(t, ext, true);
                   t.grupo_conciliacao = grupoId;
                 });
                 ext.grupo_ids = combo.map(t => t.id);
@@ -17584,7 +17770,9 @@
 
       if (matchJuros) {
         const diff = Number(ext.valor) - Number(matchJuros.valor);
-        efetivarBaixaTitulo(matchJuros, ext);
+        const tipoDif = diff > 0 ? 'JUROS' : 'DESCONTO';
+        try { await _persistirConciliacaoGrupoBackend(ext, [matchJuros], tipoDif); } catch (e) {}
+        efetivarBaixaTitulo(matchJuros, ext, true);
         matchJuros.valor_pago = ext.valor;
         if (diff > 0) {
           matchJuros.juros_multa = Math.round(diff * 100) / 100;
@@ -17593,14 +17781,12 @@
           matchJuros.desconto = Math.round(Math.abs(diff) * 100) / 100;
           ext.desconto_valor = matchJuros.desconto;
         }
-        ext.tipo_diferenca = diff > 0 ? 'JUROS' : 'DESCONTO';
+        ext.tipo_diferenca = tipoDif;
         concJuros++;
         titulosAlterados = true;
       }
     }
 
-    if (titulosAlterados) {
-    }
     salvarExtratoConciliacao();
 
     renderizarGridTitulos();
@@ -17623,7 +17809,7 @@
   }
 
   // Função auxiliar para efetivar a baixa de um título na conciliação
-  function efetivarBaixaTitulo(titulo, extrato) {
+  function efetivarBaixaTitulo(titulo, extrato, skipBaixaApi = false) {
     extrato.conciliado = true;
     extrato.titulo_id = titulo.id;
     extrato.titulo_numero_id = titulo.numero_id || titulo.numero_doc;
@@ -17636,17 +17822,29 @@
     titulo.banco_baixa = 'Banco Itaú (341)';
 
     const idParaBaixa = titulo.db_id ? `NOTA_${titulo.db_id}` : (titulo.id || titulo.numero_doc);
-    if (typeof isBackendOnline !== 'undefined' && isBackendOnline && idParaBaixa) {
+    if (!skipBaixaApi && typeof isBackendOnline !== 'undefined' && isBackendOnline && idParaBaixa) {
       apiFetch(`${API_BASE}/titulos/${idParaBaixa}/baixa?forcar_baixa=true`, { method: 'POST' }).catch(() => {});
     }
   }
 
-  function desvincularConciliacao(extId) {
-    const ext = extratoBancario.find(e => e.id === extId);
+  async function desvincularConciliacao(extId) {
+    const ext = extratoBancario.find(e => String(e.id) === String(extId));
     if (!ext) return;
 
-    if (ext.titulo_id) {
-      const tit = titulos.find(t => String(t.id) === String(ext.titulo_id));
+    if (typeof isBackendOnline !== 'undefined' && isBackendOnline && obterToken() && ext.id) {
+      try {
+        await apiFetch(`${API_BASE}/extrato-transacoes/${encodeURIComponent(ext.id)}/desvincular`, { method: 'POST' });
+      } catch (e) {
+        console.warn('Aviso ao desvincular no servidor:', e);
+      }
+    }
+
+    const idsLinked = new Set([
+      ...(Array.isArray(ext.grupo_ids) ? ext.grupo_ids.map(String) : []),
+      ...(ext.titulo_id ? [String(ext.titulo_id)] : []),
+    ]);
+    idsLinked.forEach(tid => {
+      const tit = titulos.find(t => String(t.id) === tid || String(t.db_id || '') === tid);
       if (tit) {
         tit.situacao = 'ABERTO';
         tit.status = 'PENDENTE';
@@ -17655,18 +17853,13 @@
         delete tit.conciliado_com_extrato;
         delete tit.data_baixa;
         delete tit.banco_baixa;
-
-        if (isBackendOnline && tit.id) {
-          try {
-            apiFetch(`${API_BASE}/titulos/${tit.id}/baixa`, { method: 'POST' }).catch(() => {});
-          } catch (e) {}
-        }
       }
-    }
+    });
 
     ext.conciliado = false;
     ext.titulo_id = null;
     ext.titulo_numero_id = null;
+    ext.grupo_ids = [];
     salvarExtratoConciliacao();
     renderizarGridTitulos();
     renderizarTelasConciliacao();
@@ -17865,6 +18058,7 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             titulo_ids: [resDoc.nota_id],
+            extrato_tx_id: ext.id || null,
             extrato_fitid: ext.fitid || ext.id,
             extrato_valor: valorExt,
             extrato_data: ext.data,
@@ -18103,6 +18297,7 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               titulo_ids: dbIds,
+              extrato_tx_id: ext.id || null,
               extrato_fitid: ext.fitid || ext.id,
               extrato_valor: ext.valor,
               extrato_data: ext.data,
@@ -18176,6 +18371,8 @@
     const tbodySis = document.getElementById('conc-sistema-body');
     if (!tbodyExt || !tbodySis) return;
 
+    const extratoFiltrado = _obterExtratoFiltradoConciliacao();
+
     // 1. RENDERIZA EXTRATO BANCÁRIO (LADO ESQUERDO)
     if (extratoBancario.length === 0) {
       tbodyExt.innerHTML = `
@@ -18185,9 +18382,17 @@
           </td>
         </tr>
       `;
+    } else if (extratoFiltrado.length === 0) {
+      tbodyExt.innerHTML = `
+        <tr>
+          <td colspan="6" style="text-align: center; padding: 30px; color: #334155;">
+            Nenhum lançamento do extrato encontrado para o período/filtro selecionado (${extratoBancario.length} no total). Clique em <strong>"Todos"</strong> ou <strong>"Limpar"</strong> acima.
+          </td>
+        </tr>
+      `;
     } else {
       let htmlExt = '';
-      extratoBancario.forEach(item => {
+      extratoFiltrado.forEach(item => {
         if (item.tipo === 'TARIFA' && /boleto\s+pago|pix\s+enviado/i.test(item.memo || '')) {
           item.tipo = 'DEBITO';
         }
@@ -18199,7 +18404,7 @@
             item.titulo_numero_id = titOrfao.numero_id || titOrfao.numero_doc;
           }
         }
-        const grupoInfo = item.grupo_ids ? ` (${item.grupo_ids.length} títulos)` : '';
+        const grupoInfo = item.grupo_ids && item.grupo_ids.length > 1 ? ` (${item.grupo_ids.length} títulos)` : '';
         const jurosInfo = item.juros_valor && item.juros_valor > 0 ? `<div style="font-size: 9px; color: #dc2626; font-weight: 700; margin-top: 1px;">Juros: +${formatarMoeda(item.juros_valor)}</div>` : '';
         const descontoInfo = item.desconto_valor && item.desconto_valor > 0 ? `<div style="font-size: 9px; color: #059669; font-weight: 700; margin-top: 1px;">Desc: -${formatarMoeda(item.desconto_valor)}</div>` : '';
         const statusBadge = item.conciliado 
@@ -18243,7 +18448,9 @@
       tbodyExt.innerHTML = htmlExt;
     }
 
-    // 2. RENDERIZA CONTAS A PAGAR DO SISTEMA (LADO DIREITO COM FILTRO POR DATA / BUSCA)
+    // 2. RENDERIZA CONTAS A PAGAR DO SISTEMA (LADO DIREITO COM FILTRO POR DATA / PERÍODO / BUSCA)
+    const dtIniPer = document.getElementById('conc-data-ini')?.value || '';
+    const dtFimPer = document.getElementById('conc-data-fim')?.value || '';
     const dtFiltroSis = document.getElementById('conc-filtro-data-sistema')?.value || '';
     const tipoDataSis = document.getElementById('conc-filtro-tipo-data')?.value || 'VENC_OU_LANC';
     const statusFiltroSis = document.getElementById('conc-filtro-status-sistema')?.value || 'TODOS';
@@ -18254,16 +18461,27 @@
       if (statusFiltroSis === 'ABERTO' && isConc) return false;
       if (statusFiltroSis === 'CONCILIADO' && !isConc) return false;
 
+      const dtVenc = (item.vencimento || '').slice(0, 10);
+      const dtLanc = (item.dataCriacao || item.data_emissao || '').slice(0, 10);
+      const dtBaixa = (item.data_baixa || item.dt_pagamento || '').slice(0, 10);
+
       if (dtFiltroSis) {
-        const dtVenc = (item.vencimento || '').slice(0, 10);
-        const dtLanc = (item.dataCriacao || item.data_emissao || '').slice(0, 10);
         if (tipoDataSis === 'VENCIMENTO' && dtVenc !== dtFiltroSis) return false;
         if (tipoDataSis === 'LANCAMENTO' && dtLanc !== dtFiltroSis) return false;
-        if (tipoDataSis === 'VENC_OU_LANC' && dtVenc !== dtFiltroSis && dtLanc !== dtFiltroSis) return false;
+        if (tipoDataSis === 'VENC_OU_LANC' && dtVenc !== dtFiltroSis && dtLanc !== dtFiltroSis && dtBaixa !== dtFiltroSis) return false;
+      } else if ((dtIniPer || dtFimPer) && !buscaSis) {
+        const datasItem = [dtVenc, dtBaixa, dtLanc].filter(Boolean);
+        if (datasItem.length === 0) return false;
+        const batePeriodo = datasItem.some(d => (!dtIniPer || d >= dtIniPer) && (!dtFimPer || d <= dtFimPer));
+        if (!batePeriodo) return false;
       }
 
       if (buscaSis) {
-        const txt = normalizarTextoBusca(`${item.favorecido || ''} ${item.numero_doc || ''} ${item.numero_id || ''} ${item.descricao || ''} ${item.historico || ''}`);
+        const valNum = Number(item.valor || 0);
+        const valFmt = formatarMoeda(valNum);
+        const valPt = valNum.toFixed(2).replace('.', ',');
+        const valEn = valNum.toFixed(2);
+        const txt = normalizarTextoBusca(`${item.favorecido || ''} ${item.fornecedor || ''} ${item.numero_doc || ''} ${item.numero_id || ''} ${item.descricao || ''} ${item.historico || ''} ${item.categoria || ''} ${item.ccusto || ''} ${valFmt} ${valPt} ${valEn}`);
         if (!txt.includes(buscaSis)) return false;
       }
 
@@ -18305,13 +18523,17 @@
       tbodySis.innerHTML = htmlSis;
     }
 
-    // 3. ATUALIZA CONTADORES E CARDS
-    const totDebitos = extratoBancario.reduce((acc, cur) => acc + (cur.valor || 0), 0);
-    const itensConciliados = extratoBancario.filter(e => e.conciliado);
+    // 3. ATUALIZA CONTADORES E CARDS (BASEADO NO PERÍODO/FILTRO ATIVO)
+    const totDebitos = extratoFiltrado.reduce((acc, cur) => acc + (cur.valor || 0), 0);
+    const itensConciliados = extratoFiltrado.filter(e => e.conciliado);
+    const itensPendentes = extratoFiltrado.filter(e => !e.conciliado);
     const totConciliado = itensConciliados.reduce((acc, cur) => acc + (cur.valor || 0), 0);
+    const totPendente = itensPendentes.reduce((acc, cur) => acc + (cur.valor || 0), 0);
     const diferenca = Math.abs(totDebitos - totConciliado);
     const zerado = diferenca < 0.05 && totDebitos > 0;
 
+    const elPend = document.getElementById('conc-card-pendentes');
+    const elQtdPend = document.getElementById('conc-card-qtd-pendentes');
     const elDeb = document.getElementById('conc-card-debitos');
     const elQtdDeb = document.getElementById('conc-card-qtd-debitos');
     const elConc = document.getElementById('conc-card-conciliado');
@@ -18322,12 +18544,16 @@
     const contExt = document.getElementById('conc-extrato-contador');
     const contSis = document.getElementById('conc-sistema-contador');
 
+    if (elPend) elPend.innerText = formatarMoeda(totPendente);
+    if (elQtdPend) elQtdPend.innerText = `${itensPendentes.length} pendentes de vínculo`;
     if (elDeb) elDeb.innerText = '- ' + formatarMoeda(totDebitos);
-    if (elQtdDeb) elQtdDeb.innerText = `${extratoBancario.length} lançamentos bancários`;
+    if (elQtdDeb) elQtdDeb.innerText = `${extratoFiltrado.length} lançamentos bancários`;
     if (elConc) elConc.innerText = formatarMoeda(totConciliado);
     if (elQtdConc) elQtdConc.innerText = `${itensConciliados.length} títulos validados`;
     if (elDif) elDif.innerText = formatarMoeda(diferenca);
-    if (contExt) contExt.innerText = `${extratoBancario.length} lançamentos`;
+    if (contExt) contExt.innerText = extratoFiltrado.length !== extratoBancario.length
+      ? `${extratoFiltrado.length} de ${extratoBancario.length} lançamentos`
+      : `${extratoBancario.length} lançamentos`;
     if (contSis) contSis.innerText = `${titulosSistema.length} títulos`;
 
     if (boxDif && elStat) {
@@ -26988,6 +27214,6 @@
   </div>
 </div>
 
-<script src="/gnre_module.js"></script>
+<script src="/gnre_module.js?v=20261214"></script>
 </body>
 </html>
