@@ -18,6 +18,7 @@ from ...core.marketing_inbox import (
     criptografar_segredo_imap,
     descriptografar_segredo_imap,
     detectar_decisao_coordenador,
+    extrair_dados_anexo_marketing,
     extrair_dados_pdf_marketing,
     extrair_dados_texto_marketing,
     normalizar_assunto,
@@ -293,9 +294,9 @@ def _processar_mensagem_marketing(
             )
             anexos_existentes.add(chave_anx)
 
-        if nome_anx.lower().endswith(".pdf") or anx["content_type"] == "application/pdf":
-            dados_pdf = extrair_dados_pdf_marketing(raw_anx, nome_anx)
-            _aplicar_extracao_solicitacao(sol, dados_pdf, sobrescrever_invalido=True)
+        dados_anx = extrair_dados_anexo_marketing(raw_anx, nome_anx, anx.get("content_type") or "")
+        if dados_anx:
+            _aplicar_extracao_solicitacao(sol, dados_anx, sobrescrever_invalido=True)
 
     dados_corpo = extrair_dados_texto_marketing(msg.get("corpo_resumo") or "")
     _aplicar_extracao_solicitacao(sol, dados_corpo, sobrescrever_invalido=True)
@@ -441,14 +442,13 @@ def reanalisar_anexos_marketing(
                 continue
             vistos.add(chave)
 
-            if anx.nome_arquivo.lower().endswith(".pdf") or anx.content_type == "application/pdf":
-                try:
-                    raw = base64.b64decode(anx.conteudo_b64.encode("ascii"))
-                    dados_pdf = extrair_dados_pdf_marketing(raw, anx.nome_arquivo)
-                    if _aplicar_extracao_solicitacao(sol, dados_pdf, sobrescrever_invalido=True):
-                        mudou = True
-                except Exception:
-                    pass
+            try:
+                raw = base64.b64decode(anx.conteudo_b64.encode("ascii"))
+                dados_anx = extrair_dados_anexo_marketing(raw, anx.nome_arquivo, anx.content_type or "")
+                if dados_anx and _aplicar_extracao_solicitacao(sol, dados_anx, sobrescrever_invalido=True):
+                    mudou = True
+            except Exception:
+                pass
 
         dados_corpo = extrair_dados_texto_marketing(sol.corpo_resumo or "")
         if _aplicar_extracao_solicitacao(sol, dados_corpo, sobrescrever_invalido=True):
@@ -497,8 +497,9 @@ async def importar_eml_ou_pdf_marketing(
                 novos += 1
             if a:
                 aprovacoes += 1
-        elif lower.endswith(".pdf"):
+        elif lower.endswith(".pdf") or lower.endswith(".xml"):
             assunto = normalizar_assunto(fname.rsplit(".", 1)[0])
+            ct_file = "application/xml" if lower.endswith(".xml") else "application/pdf"
             msg = {
                 "message_id": "",
                 "assunto": assunto,
@@ -506,12 +507,12 @@ async def importar_eml_ou_pdf_marketing(
                 "remetente_nome": ctx.usuario.nome or "Importação Manual",
                 "remetente_email": ctx.usuario.email,
                 "data_email": datetime.now(timezone.utc),
-                "corpo_novo": f"PDF importado manualmente: {fname}",
-                "corpo_resumo": f"PDF importado manualmente: {fname}",
+                "corpo_novo": f"Arquivo importado manualmente: {fname}",
+                "corpo_resumo": f"Arquivo importado manualmente: {fname}",
                 "anexos": [
                     {
                         "nome_arquivo": fname[:240],
-                        "content_type": "application/pdf",
+                        "content_type": ct_file,
                         "conteudo": raw,
                         "tamanho_bytes": len(raw),
                     }
@@ -523,6 +524,54 @@ async def importar_eml_ou_pdf_marketing(
 
     db.commit()
     return {"ok": True, "novos": novos, "aprovacoes_detectadas": aprovacoes}
+
+
+@router.post("/solicitacoes/{sol_id}/extrair-anexos")
+def extrair_anexos_solicitacao_marketing(
+    sol_id: str,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    """Lê todos os anexos (PDF/boleto/XML) e corpo de uma solicitação específica e atualiza os valores sugeridos."""
+    sol = (
+        db.query(MarketingSolicitacao)
+        .filter(MarketingSolicitacao.id == sol_id, MarketingSolicitacao.tenant_id == ctx.tenant_id)
+        .first()
+    )
+    if not sol:
+        raise HTTPException(status_code=404, detail="Solicitação não encontrada.")
+
+    anexos = (
+        db.query(MarketingAnexo)
+        .filter(MarketingAnexo.tenant_id == ctx.tenant_id, MarketingAnexo.solicitacao_id == sol.id)
+        .all()
+    )
+    anexos_escaneados: list[str] = []
+    for anx in anexos:
+        try:
+            raw = base64.b64decode(anx.conteudo_b64.encode("ascii"))
+            dados_anx = extrair_dados_anexo_marketing(raw, anx.nome_arquivo, anx.content_type or "")
+            if dados_anx.get("_texto_vazio"):
+                anexos_escaneados.append(anx.nome_arquivo)
+            if dados_anx:
+                _aplicar_extracao_solicitacao(sol, dados_anx, sobrescrever_invalido=True)
+        except Exception:
+            pass
+
+    dados_corpo = extrair_dados_texto_marketing(sol.corpo_resumo or "")
+    _aplicar_extracao_solicitacao(sol, dados_corpo, sobrescrever_invalido=True)
+    db.flush()
+    out = {
+        "ok": True,
+        "valor_sugerido": float(to_dec(sol.valor_sugerido)),
+        "dt_vencimento_sugerida": sol.dt_vencimento_sugerida,
+        "codigo_barras_sugerido": sol.codigo_barras_sugerido,
+        "pix_sugerido": sol.pix_sugerido,
+        "fornecedor_sugerido": sol.fornecedor_sugerido,
+        "anexos_escaneados": anexos_escaneados,
+    }
+    db.commit()
+    return out
 
 
 @router.get("/solicitacoes")
@@ -668,7 +717,26 @@ def lancar_solicitacao_no_contas_a_pagar(
 
     valor_dec = to_dec(req.valor if req.valor is not None else sol.valor_sugerido)
     if valor_dec <= 0:
-        raise HTTPException(status_code=400, detail="Informe um valor maior que zero para lançar o título.")
+        # Tenta extração automática de emergência nos anexos salvos antes de pedir valor manual
+        anexos_em = (
+            db.query(MarketingAnexo)
+            .filter(MarketingAnexo.tenant_id == ctx.tenant_id, MarketingAnexo.solicitacao_id == sol.id)
+            .all()
+        )
+        for anx in anexos_em:
+            try:
+                raw = base64.b64decode(anx.conteudo_b64.encode("ascii"))
+                dados_anx = extrair_dados_anexo_marketing(raw, anx.nome_arquivo, anx.content_type or "")
+                if dados_anx:
+                    _aplicar_extracao_solicitacao(sol, dados_anx, sobrescrever_invalido=True)
+            except Exception:
+                pass
+        valor_dec = to_dec(sol.valor_sugerido)
+    if valor_dec <= 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Não foi possível ler o valor automaticamente (anexo pode ser imagem escaneada). Informe o valor no card antes de lançar.",
+        )
 
     venc_raw = (req.dt_vencimento or sol.dt_vencimento_sugerida or date.today().isoformat())[:10]
     try:

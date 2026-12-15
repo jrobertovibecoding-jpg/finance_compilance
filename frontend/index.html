@@ -22,18 +22,18 @@
       --alterdata-blue: #004b87;
       --alterdata-dark: #002d54;
       --alterdata-light: #e6f0fa;
-      --alterdata-border: #cbd5e1;
-      --bg-window: #e2e8f0;
+      --alterdata-border: #e2e8f0;
+      --bg-window: #f1f5f9;
       --panel-bg: #ffffff;
-      --text-main: #090d16;
-      --text-muted: #334155;
-      --grid-header: #f1f5f9;
+      --text-main: #0f172a;
+      --text-muted: #475569;
+      --grid-header: #f8fafc;
       --grid-row-alt: #f8fafc;
-      --btn-bg: #f8fafc;
-      --btn-border: #94a3b8;
-      --highlight: #0284c7;
+      --btn-bg: #ffffff;
+      --btn-border: #cbd5e1;
+      --highlight: #2563eb;
       --danger: #dc2626;
-      --success: #16a34a;
+      --success: #059669;
       --tax-purple: #6b21a8;
       --fixed-orange: #ea580c;
     }
@@ -42,8 +42,12 @@
       box-sizing: border-box;
       margin: 0;
       padding: 0;
-      font-family: "Segoe UI", Tahoma, Arial, sans-serif;
-      font-size: 11px;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 11.5px;
+    }
+
+    table td, table th {
+      font-variant-numeric: tabular-nums;
     }
 
     html, body {
@@ -74,17 +78,16 @@
       position: relative;
     }
 
-    /* BARRA SUPERIOR ALTERDATA */
+    /* BARRA SUPERIOR EXECUTIVA */
     .top-toolbar {
-      background: linear-gradient(to bottom, #ffffff, #f1f5f9);
+      background: #ffffff;
       border-bottom: 1px solid var(--alterdata-border);
-      padding: 6px 14px;
-      min-height: 44px;
+      padding: 7px 16px;
+      min-height: 48px;
       display: flex;
       justify-content: space-between;
       align-items: center;
       gap: 12px;
-      background: #ffffff;
       overflow-x: auto;
       scrollbar-width: none;
     }
@@ -172,85 +175,109 @@
       background: #003866;
     }
 
-    /* ABAS */
+    /* ABAS — NAVEGAÇÃO CLEAN ESTILO SAAS EXECUTIVO */
     .tabs-bar {
       display: flex;
-      background: #e2e8f0;
-      border-bottom: 1px solid #cbd5e1;
-      padding-left: 8px;
-      padding-top: 4px;
+      align-items: center;
+      gap: 4px;
+      background: #ffffff;
+      border-bottom: 1px solid #e2e8f0;
+      padding: 0 14px;
       overflow-x: auto;
       scrollbar-width: thin;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
     }
 
     .tab-btn {
-      padding: 5px 11px;
-      background: #cbd5e1;
-      border: 1px solid #94a3b8;
-      border-bottom: none;
-      border-radius: 3px 3px 0 0;
-      margin-right: 3px;
+      padding: 9px 13px;
+      background: transparent;
+      border: none;
+      border-bottom: 2.5px solid transparent;
+      border-radius: 0;
+      margin-right: 2px;
       cursor: pointer;
       font-weight: 600;
-      color: #0f172a;
-      display: flex;
+      color: #475569;
+      display: inline-flex;
       align-items: center;
-      gap: 5px;
+      gap: 6px;
       white-space: nowrap;
-      font-size: 11px;
+      font-size: 12px;
+      transition: color 0.15s, border-color 0.15s, background 0.15s;
+    }
+
+    .tab-btn:hover {
+      color: #0f172a;
+      background: #f8fafc;
     }
 
     .tab-btn.active {
-      background: var(--panel-bg);
-      border-color: #94a3b8;
-      border-bottom: 1px solid var(--panel-bg);
-      color: var(--alterdata-blue);
-      margin-bottom: -1px;
+      background: transparent;
+      border-bottom-color: #2563eb;
+      color: #1d4ed8;
+      font-weight: 700;
       z-index: 2;
     }
 
-    .tab-btn.tab-fixas {
-      background: #fed7aa;
-      border-color: #f97316;
-      color: #9a3412;
-    }
     .tab-btn.tab-fixas.active {
-      background: var(--panel-bg);
-      border-color: #f97316;
+      border-bottom-color: #ea580c;
       color: #c2410c;
     }
 
-    .tab-btn.tab-adiantamentos {
-      background: #e0e7ff;
-      border-color: #6366f1;
-      color: #3730a3;
-    }
     .tab-btn.tab-adiantamentos.active {
-      background: var(--panel-bg);
-      border-color: #6366f1;
+      border-bottom-color: #4f46e5;
       color: #4338ca;
     }
 
-    .tab-btn.tab-conciliacao {
-      background: #d1fae5;
-      border-color: #10b981;
-      color: #065f46;
-    }
     .tab-btn.tab-conciliacao.active {
-      background: var(--panel-bg);
-      border-color: #10b981;
+      border-bottom-color: #059669;
       color: #047857;
     }
 
-    .tab-btn.tab-relatorios {
-      background: #ede9fe;
-      border-color: #8b5cf6;
-      color: #5b21b6;
-    }
     .tab-btn.tab-relatorios.active {
-      background: var(--panel-bg);
-      border-color: #8b5cf6;
+      border-bottom-color: #7c3aed;
       color: #6d28d9;
+    }
+
+    .tabs-exec-shortcuts {
+      margin-left: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 0 5px 12px;
+      flex-shrink: 0;
+    }
+
+    .exec-pill-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 11px;
+      border-radius: 7px;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s;
+      white-space: nowrap;
+    }
+
+    .exec-pill-dre {
+      background: #0f172a;
+      color: #ffffff;
+      border: 1px solid #0f172a;
+    }
+    .exec-pill-dre:hover {
+      background: #1e293b;
+    }
+
+    .exec-pill-orc {
+      background: #eff6ff;
+      color: #1d4ed8;
+      border: 1px solid #bfdbfe;
+    }
+    .exec-pill-orc:hover {
+      background: #dbeafe;
+      border-color: #93c5fd;
     }
 
     .btn-filtro-rapido {
@@ -909,12 +936,13 @@
 
     <div class="toolbar-actions">
       <button class="tool-btn primary" onclick="gravarDocumento()" title="Gravar lançamento atual (F10)"><svg class="bimer-svg" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg> Gravar (F10)</button>
-      <button type="button" class="tool-btn" onclick="gravarDocumento(true)" style="background: #0284c7; border-color: #0369a1; color: #ffffff; font-weight: 700;" title="Grava este lançamento, mantém Favorecido/Categoria/Forma/Vencimento e limpa só Nº Documento e Valor para lançar o próximo em sequência">🔁 Gravar e Repetir</button>
-      <button type="button" class="tool-btn" onclick="abrirModalLoteFiliais()" style="background: #0f766e; border-color: #115e59; color: #ffffff; font-weight: 700;" title="Lançar vários documentos iguais mudando apenas Filial, Código de Barras e Valor (IPTU, ISS, Energia, Aluguel, Boletos...)">📑 Lote por Filiais</button>
+      <button type="button" class="tool-btn" onclick="gravarDocumento(true)" style="background: #ffffff; border-color: #cbd5e1; color: #0369a1; font-weight: 700;" title="Grava este lançamento, mantém Favorecido/Categoria/Forma/Vencimento e limpa só Nº Documento e Valor para lançar o próximo em sequência">🔁 Gravar e Repetir</button>
+      <button type="button" class="tool-btn" onclick="abrirModalLoteFiliais()" style="background: #ffffff; border-color: #cbd5e1; color: #0f766e; font-weight: 700;" title="Lançar vários documentos iguais mudando apenas Filial, Código de Barras e Valor (IPTU, ISS, Energia, Aluguel, Boletos...)">📑 Lote por Filiais</button>
       <button class="tool-btn" onclick="novoDocumento()" title="Iniciar novo lançamento em branco"><svg class="bimer-svg" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg> Novo</button>
       <button class="tool-btn" onclick="limparCamposFormulario()" title="Limpar campos do formulário atual sem apagar dados gravados"><svg class="bimer-svg" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><polyline points="3 3 3 8 8 8"></polyline></svg> Limpar</button>
       <button class="tool-btn" onclick="abrirModalFolhaRostoDiaria()" title="Visualizar / Imprimir Folha de Rosto Resumida do Movimento do Dia (Borderô)"><svg class="bimer-svg" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg> Folha do Dia</button>
-      <button type="button" class="tool-btn" style="background: #ecfdf5; border-color: #10b981; color: #065f46; font-weight: 700;" onclick="abrirCentralSaasV2()" title="Rateio Shopping 100%, Alçadas RBAC, Motor Fiscal 2026, DRE &amp; Auditoria LGPD">Central SaaS v2</button>
+      <button type="button" class="tool-btn" style="background: #ffffff; border-color: #cbd5e1; color: #065f46; font-weight: 700;" onclick="abrirCentralSaasV2()" title="Rateio Shopping 100%, Alçadas RBAC, Motor Fiscal 2026, DRE &amp; Auditoria LGPD">Central SaaS v2</button>
+      <span style="width: 1px; height: 20px; background: #e2e8f0; margin: 0 2px; flex-shrink: 0;"></span>
 
       <!-- Seletor Compacto de Escala (Zoom) -->
       <div style="display: inline-flex; align-items: center; gap: 3px; height: 28px; background: #f1f5f9; padding: 0 7px; border-radius: 4px; border: 1px solid #cbd5e1; flex-shrink: 0;">
@@ -938,12 +966,16 @@
     </div>
   </div>
 
-  <!-- NAVEGAÇÃO POR ABAS PRINCIPAIS (4 MÓDULOS) -->
+  <!-- NAVEGAÇÃO POR ABAS PRINCIPAIS (4 MÓDULOS) + ATALHOS EXECUTIVOS FIXOS -->
   <div class="tabs-bar">
     <button id="tab-main-lancamentos" class="tab-btn active" onclick="trocarAba('aba-geral', this)"><svg class="bimer-svg" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg> 1. Lançar Despesa / NF</button>
     <button class="tab-btn" onclick="trocarAba('aba-financeiro', this)"><svg class="bimer-svg" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"></rect><line x1="2" y1="10" x2="22" y2="10"></line></svg> 2. Títulos a Pagar</button>
     <button class="tab-btn tab-conciliacao" onclick="trocarAba('aba-conciliacao', this)"><svg class="bimer-svg" viewBox="0 0 24 24"><line x1="3" y1="21" x2="21" y2="21"></line><line x1="3" y1="10" x2="21" y2="10"></line><polyline points="5 10 5 21"></polyline><polyline points="19 10 19 21"></polyline><polygon points="12 2 2 7 22 7 12 2"></polygon></svg> 3. Conciliação Bancária</button>
-    <button class="tab-btn tab-relatorios" onclick="trocarAba('aba-relatorios', this)"><svg class="bimer-svg" viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg> 4. Relatórios & BI</button>
+    <button class="tab-btn tab-relatorios" onclick="trocarAba('aba-relatorios', this)"><svg class="bimer-svg" viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg> 4. Relatórios &amp; BI</button>
+    <div class="tabs-exec-shortcuts">
+      <button type="button" class="exec-pill-btn exec-pill-orc" onclick="abrirModalOrcamentoExecutivo()" title="Abrir Orçamento Executivo por Gestor (10 abas, Fixas × Variáveis, Fluxo Jan–Dez e Drill-Down)">💼 Orçamento</button>
+      <button type="button" class="exec-pill-btn exec-pill-dre" onclick="abrirModalDreGerencial()" title="Abrir DRE Gerencial (Padrão CFO) com Cascata, EBITDA, Receitas e Centros de Custo">📊 DRE Gerencial</button>
+    </div>
   </div>
 
   <!-- CONTEÚDO PRINCIPAL -->
@@ -1017,23 +1049,23 @@
         <div id="badge-xml-importado" style="display: none; width: 100%; background: #ecfdf5; border: 1px solid #86efac; color: #065f46; border-radius: 4px; padding: 5px 9px; font-size: 11px; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;"></div>
       </div>
 
-      <!-- MÓDULOS ESPECIALIZADOS (SEM REDUNDÂNCIAS) -->
-      <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 5px 12px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
-        <span style="font-size: 10.5px; font-weight: 800; color: #475569; text-transform: uppercase; letter-spacing: 0.4px;">Módulos Especializados</span>
+      <!-- MÓDULOS ESPECIALIZADOS (VISUAL CLEAN EXECUTIVO) -->
+      <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 6px 12px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; box-shadow: 0 1px 2px rgba(15,23,42,0.03);">
+        <span style="font-size: 10px; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.6px;">Módulos Especializados</span>
         <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-          <button type="button" class="tool-btn" onclick="abrirModalDespesasPessoal()" style="background: #7c3aed; color: #ffffff; border-color: #6d28d9; font-weight: 700; padding: 4px 11px; font-size: 11px;" title="Lançar Folha, Benefícios (Ticket/VT), FGTS/INSS, Sindicato e Domingos/Feriados com Rateio">
+          <button type="button" class="tool-btn" onclick="abrirModalDespesasPessoal()" style="background: #ffffff; color: #1e293b; border: 1px solid #e2e8f0; border-left: 3px solid #7c3aed; border-radius: 6px; font-weight: 700; padding: 5px 11px; font-size: 11px;" title="Lançar Folha, Benefícios (Ticket/VT), FGTS/INSS, Sindicato e Domingos/Feriados com Rateio">
             👥 Pessoal &amp; Domingos
           </button>
-          <button type="button" id="btn-abrir-gnre-emissao" class="tool-btn" onclick="abrirModalGnreEmissao()" style="background: #0f766e; color: #ffffff; border-color: #115e59; font-weight: 700; padding: 4px 11px; font-size: 11px;" title="Emitir GNRE, DUA-ES, Lote SP e lançar no Contas a Pagar">
+          <button type="button" id="btn-abrir-gnre-emissao" class="tool-btn" onclick="abrirModalGnreEmissao()" style="background: #ffffff; color: #1e293b; border: 1px solid #e2e8f0; border-left: 3px solid #0f766e; border-radius: 6px; font-weight: 700; padding: 5px 11px; font-size: 11px;" title="Emitir GNRE, DUA-ES, Lote SP e lançar no Contas a Pagar">
             🧾 GNRE / DUA-ES / SP
           </button>
-          <button type="button" id="btn-abrir-vnda-auditoria" class="tool-btn" onclick="abrirModalVndaAuditoria()" style="background: #4338ca; color: #ffffff; border-color: #3730a3; font-weight: 700; padding: 4px 11px; font-size: 11px;" title="Auditar NFS-e Olist Vnda x Boleto x Pedidos API antes de lançar">
+          <button type="button" id="btn-abrir-vnda-auditoria" class="tool-btn" onclick="abrirModalVndaAuditoria()" style="background: #ffffff; color: #1e293b; border: 1px solid #e2e8f0; border-left: 3px solid #4338ca; border-radius: 6px; font-weight: 700; padding: 5px 11px; font-size: 11px;" title="Auditar NFS-e Olist Vnda x Boleto x Pedidos API antes de lançar">
             🛒 Auditoria Olist Vnda
           </button>
-          <button type="button" id="btn-abrir-marketing-inbox" class="tool-btn" onclick="abrirModalMarketingInbox()" style="background: #be185d; color: #ffffff; border-color: #9d174d; font-weight: 700; padding: 4px 11px; font-size: 11px;" title="Controlar solicitações, aprovações por e-mail (Outlook) e orçamento do Marketing">
-            📣 Marketing
+          <button type="button" id="btn-abrir-marketing-inbox" class="tool-btn" onclick="abrirModalMarketingInbox()" style="background: #ffffff; color: #1e293b; border: 1px solid #e2e8f0; border-left: 3px solid #be185d; border-radius: 6px; font-weight: 700; padding: 5px 11px; font-size: 11px;" title="Controlar solicitações, aprovações por e-mail (Outlook) e orçamento do Marketing">
+            📣 Marketing &amp; E-mails
           </button>
-          <button type="button" id="btn-abrir-orcamento-executivo" class="tool-btn" onclick="abrirModalOrcamentoExecutivo()" style="background: #2563eb; color: #ffffff; border-color: #1d4ed8; font-weight: 700; padding: 4px 11px; font-size: 11px;" title="Orçamento Executivo por Gestor (Fixas x Variáveis, Previsto x Realizado, Fluxo Anual Jan-Dez e Drill-Down)">
+          <button type="button" id="btn-abrir-orcamento-executivo" class="tool-btn" onclick="abrirModalOrcamentoExecutivo()" style="background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; border-left: 3px solid #2563eb; border-radius: 6px; font-weight: 700; padding: 5px 11px; font-size: 11px;" title="Orçamento Executivo por Gestor (Fixas x Variáveis, Previsto x Realizado, Fluxo Anual Jan-Dez e Drill-Down)">
             💼 Orçamento
           </button>
         </div>
@@ -1982,11 +2014,14 @@
             <button class="tool-btn" onclick="document.getElementById('conc-file-input').click()" title="Importar arquivo OFX baixado do Internet Banking">
               <svg class="bimer-svg" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg> Importar Extrato (.OFX)
             </button>
-            <button class="tool-btn primary" onclick="carregarExtratoExemploReal()" style="background: #0284c7; color: white; font-weight: 700; border-color: #0369a1;" title="Carregar extrato bancário do Itaú (08/09/2026)">
-              <svg class="bimer-svg" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg> Carregar Extrato Itaú (Set/26)
+            <button class="tool-btn" onclick="carregarExtratoExemploReal()" style="background: #ffffff; color: #475569; border-color: #cbd5e1;" title="Carregar extrato de demonstração Itaú (08/09/2026)">
+              <svg class="bimer-svg" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg> Exemplo Itaú
             </button>
             <button class="tool-btn primary" onclick="conciliarAutomaticamente()" style="background: #059669; color: white; font-weight: 700; border-color: #047857;" title="Cruzar valores e datas com o Contas a Pagar">
               <svg class="bimer-svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="12" r="6"></circle><circle cx="12" cy="12" r="2"></circle></svg> Conciliar Automaticamente
+            </button>
+            <button type="button" class="tool-btn" onclick="imprimirResumoConferenciaOFX()" style="background: #0f172a; color: #ffffff; border-color: #0f172a; font-weight: 700;" title="Imprimir folha A4 de conferência diária (Extrato × Conciliados × Pendências)">
+              🖨️ Resumo Conferência
             </button>
             <button type="button" class="tool-btn" onclick="deduplicarExtratoConciliacao()" style="border-color: #f59e0b; color: #92400e; background: #fffbeb; font-weight: 700;" title="Remover lançamentos duplicados do extrato bancário">
               Deduplicar
@@ -18540,10 +18575,18 @@
       tbodySis.innerHTML = htmlSis;
     }
 
-    // 3. ATUALIZA CONTADORES E CARDS (BASEADO NO PERÍODO/FILTRO ATIVO)
-    const totDebitos = extratoFiltrado.reduce((acc, cur) => acc + (cur.valor || 0), 0);
-    const itensConciliados = extratoFiltrado.filter(e => e.conciliado);
-    const itensPendentes = extratoFiltrado.filter(e => !e.conciliado);
+    // 3. ATUALIZA CONTADORES E CARDS (SEMPRE BASEADO NO PERÍODO ATIVO, SEM DISTORÇÃO DO FILTRO DE STATUS)
+    const iniPeriodo = (document.getElementById('conc-data-ini')?.value || '').trim();
+    const fimPeriodo = (document.getElementById('conc-data-fim')?.value || '').trim();
+    const extratoPeriodo = (extratoBancario || []).filter(item => {
+      const dt = (item.data || '').slice(0, 10);
+      if (iniPeriodo && dt && dt < iniPeriodo) return false;
+      if (fimPeriodo && dt && dt > fimPeriodo) return false;
+      return true;
+    });
+    const totDebitos = extratoPeriodo.reduce((acc, cur) => acc + (cur.valor || 0), 0);
+    const itensConciliados = extratoPeriodo.filter(e => e.conciliado);
+    const itensPendentes = extratoPeriodo.filter(e => !e.conciliado);
     const totConciliado = itensConciliados.reduce((acc, cur) => acc + (cur.valor || 0), 0);
     const totPendente = itensPendentes.reduce((acc, cur) => acc + (cur.valor || 0), 0);
     const diferenca = Math.abs(totDebitos - totConciliado);
@@ -18564,7 +18607,7 @@
     if (elPend) elPend.innerText = formatarMoeda(totPendente);
     if (elQtdPend) elQtdPend.innerText = `${itensPendentes.length} pendentes de vínculo`;
     if (elDeb) elDeb.innerText = '- ' + formatarMoeda(totDebitos);
-    if (elQtdDeb) elQtdDeb.innerText = `${extratoFiltrado.length} lançamentos bancários`;
+    if (elQtdDeb) elQtdDeb.innerText = `${extratoPeriodo.length} lançamentos no período`;
     if (elConc) elConc.innerText = formatarMoeda(totConciliado);
     if (elQtdConc) elQtdConc.innerText = `${itensConciliados.length} títulos validados`;
     if (elDif) elDif.innerText = formatarMoeda(diferenca);
@@ -18587,10 +18630,75 @@
       } else {
         boxDif.style.background = '#fef2f2';
         boxDif.style.borderLeft = '4px solid #ef4444';
-        elStat.innerText = `Pendência de R$ ${formatarMoeda(diferenca)}`;
+        elStat.innerText = `Pendência de ${formatarMoeda(diferenca)}`;
         elStat.style.color = '#dc2626';
       }
     }
+  }
+
+  function imprimirResumoConferenciaOFX() {
+    const iniPeriodo = (document.getElementById('conc-data-ini')?.value || '').trim();
+    const fimPeriodo = (document.getElementById('conc-data-fim')?.value || '').trim();
+    const lista = (extratoBancario || []).filter(item => {
+      const dt = (item.data || '').slice(0, 10);
+      if (iniPeriodo && dt && dt < iniPeriodo) return false;
+      if (fimPeriodo && dt && dt > fimPeriodo) return false;
+      return true;
+    });
+    if (!lista.length) {
+      alert('Nenhum lançamento no extrato para o período selecionado.');
+      return;
+    }
+    const conc = lista.filter(e => e.conciliado);
+    const pend = lista.filter(e => !e.conciliado);
+    const totDeb = lista.reduce((a, c) => a + (c.valor || 0), 0);
+    const totConc = conc.reduce((a, c) => a + (c.valor || 0), 0);
+    const totPend = pend.reduce((a, c) => a + (c.valor || 0), 0);
+    const periodoTxt = (iniPeriodo || fimPeriodo) ? `${iniPeriodo || '...'} até ${fimPeriodo || '...'}` : 'Todo o extrato carregado';
+    const escH = s => String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    const linhas = (arr) => arr.map(it => `
+      <tr>
+        <td>${escH(it.data || '-')}</td>
+        <td>${escH(it.memo || '-')}</td>
+        <td>${escH(it.titulo_numero_id || '-')}</td>
+        <td style="text-align:right;font-weight:700;">${formatarMoeda(it.valor || 0)}</td>
+        <td style="text-align:center;">${it.conciliado ? '✅ Conciliado' : '⚠️ Pendente'}</td>
+      </tr>`).join('');
+
+    const w = window.open('', '_blank', 'width=960,height=740');
+    if (!w) { alert('Libere pop-ups para imprimir o Resumo de Conferência.'); return; }
+    w.document.write(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Resumo de Conferência Bancária</title>
+      <style>
+        @page { size: A4 portrait; margin: 12mm; }
+        body { font-family: Inter, Segoe UI, Arial, sans-serif; color: #0f172a; font-size: 11px; margin: 0; }
+        h1 { font-size: 16px; margin: 0 0 4px 0; }
+        .sub { color: #475569; margin-bottom: 12px; }
+        .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
+        .kpi { border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 10px; }
+        .kpi .l { font-size: 9.5px; text-transform: uppercase; color: #64748b; font-weight: 700; }
+        .kpi .v { font-size: 14px; font-weight: 800; margin-top: 2px; }
+        h2 { font-size: 12px; text-transform: uppercase; margin: 14px 0 6px; color: #1e293b; border-bottom: 1.5px solid #cbd5e1; padding-bottom: 3px; }
+        table { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
+        th, td { border-bottom: 1px solid #e2e8f0; padding: 5px 6px; text-align: left; }
+        th { background: #f8fafc; font-size: 10px; text-transform: uppercase; color: #475569; }
+        .assinatura { margin-top: 28px; display: flex; justify-content: space-between; gap: 30px; }
+        .assinatura div { flex: 1; border-top: 1px solid #334155; padding-top: 4px; text-align: center; font-size: 10px; color: #475569; }
+      </style></head><body>
+      <h1>JR FinCloud — Folha de Conferência Bancária (Extrato × Sistema)</h1>
+      <div class="sub">Período: <strong>${escH(periodoTxt)}</strong> • Gerado em: ${new Date().toLocaleString('pt-BR')}</div>
+      <div class="kpis">
+        <div class="kpi"><div class="l">Total Débitos OFX</div><div class="v">${formatarMoeda(totDeb)}</div></div>
+        <div class="kpi"><div class="l">Conciliado (${conc.length})</div><div class="v" style="color:#047857;">${formatarMoeda(totConc)}</div></div>
+        <div class="kpi"><div class="l">Pendente (${pend.length})</div><div class="v" style="color:#b45309;">${formatarMoeda(totPend)}</div></div>
+        <div class="kpi"><div class="l">Status</div><div class="v" style="color:${totPend < 0.05 ? '#047857' : '#dc2626'};">${totPend < 0.05 ? 'FECHADA' : 'COM PENDÊNCIAS'}</div></div>
+      </div>
+      ${pend.length ? `<h2>Pendências em Aberto (${pend.length})</h2><table><thead><tr><th>Data</th><th>Histórico OFX</th><th>Doc</th><th style="text-align:right;">Valor</th><th style="text-align:center;">Status</th></tr></thead><tbody>${linhas(pend)}</tbody></table>` : ''}
+      <h2>Lançamentos Conciliados (${conc.length})</h2>
+      <table><thead><tr><th>Data</th><th>Histórico OFX</th><th>Doc Vinculado</th><th style="text-align:right;">Valor</th><th style="text-align:center;">Status</th></tr></thead><tbody>${linhas(conc)}</tbody></table>
+      <div class="assinatura"><div>Conferido por (Financeiro / Tesouraria)</div><div>Visto / Auditoria Diretoria</div></div>
+      <script>window.onload = () => setTimeout(() => window.print(), 250);<\/script>
+    </body></html>`);
+    w.document.close();
   }
 
   /* ==========================================================================
@@ -26862,8 +26970,14 @@
         ? `<div style="margin-top:6px;padding:6px 9px;background:#f0fdf4;border-left:3px solid #16a34a;font-size:11px;color:#14532d;"><b>${_escMkt(item.aprovador_nome || item.aprovador_email)}</b> (${_escMkt(item.aprovador_email)}): "${_escMkt(item.texto_aprovacao || 'Aprovado')}"</div>`
         : '';
 
+      const precisaLeituraAnexo = (item.anexos && item.anexos.length > 0 && Number(item.valor_sugerido || 0) <= 0);
+      const avisoAnexoHtml = precisaLeituraAnexo
+        ? `<div style="margin-top:6px;padding:5px 9px;background:#fffbeb;border:1px solid #fde68a;border-radius:5px;font-size:11px;color:#92400e;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;"><span>⚠️ Anexo presente, mas o valor ainda não foi extraído. Clique em <b>🔍 Ler Anexos</b> para extrair automaticamente (PDF/boleto/XML).</span></div>`
+        : '';
+
       const podeEditarLancar = (item.status !== 'LANCADO');
       const camposLancamento = podeEditarLancar ? `
+        ${avisoAnexoHtml}
         <div style="display:grid;grid-template-columns:2fr 1fr 1fr 1fr 2fr;gap:6px;margin-top:8px;background:#f8fafc;padding:8px;border-radius:5px;border:1px solid #e2e8f0;">
           <div><label style="font-size:10px;color:#475569;display:block;">Fornecedor / Favorecido</label><input type="text" id="mkt-forn-${item.id}" value="${_escMkt(item.fornecedor_sugerido)}" style="width:100%;padding:4px 6px;font-size:11px;border:1px solid #cbd5e1;border-radius:3px;"></div>
           <div><label style="font-size:10px;color:#475569;display:block;">Valor (R$)</label><input type="number" step="0.01" id="mkt-val-${item.id}" value="${Number(item.valor_sugerido || 0).toFixed(2)}" style="width:100%;padding:4px 6px;font-size:11px;border:1px solid #cbd5e1;border-radius:3px;"></div>
@@ -26872,6 +26986,7 @@
           <div><label style="font-size:10px;color:#475569;display:block;">Chave PIX ou Cód. Barras</label><input type="text" id="mkt-pgto-${item.id}" value="${_escMkt(item.codigo_barras_sugerido || item.pix_sugerido)}" placeholder="PIX ou 47/48 dígitos" style="width:100%;padding:4px 6px;font-size:11px;border:1px solid #cbd5e1;border-radius:3px;"></div>
         </div>
         <div style="display:flex;gap:6px;justify-content:flex-end;margin-top:8px;flex-wrap:wrap;">
+          ${(item.anexos && item.anexos.length) ? `<button type="button" class="tool-btn" onclick="extrairAnexosSolicitacaoMarketing('${item.id}')" style="background:#eef2ff;color:#3730a3;border-color:#c7d2fe;font-size:11px;font-weight:700;padding:4px 10px;">🔍 Ler Anexos</button>` : ''}
           ${item.status !== 'APROVADO_COORDENADOR' ? `<button type="button" class="tool-btn" onclick="decidirSolicitacaoMarketing('${item.id}','APROVAR')" style="background:#16a34a;color:#fff;border-color:#15803d;font-size:11px;padding:4px 10px;">✅ Marcar Aprovado</button>` : ''}
           ${item.status !== 'REPROVADO_COORDENADOR' ? `<button type="button" class="tool-btn" onclick="decidirSolicitacaoMarketing('${item.id}','REPROVAR')" style="background:#dc2626;color:#fff;border-color:#b91c1c;font-size:11px;padding:4px 10px;">❌ Reprovar</button>` : ''}
           <button type="button" class="tool-btn" onclick="lancarMarketingNoContasAPagar('${item.id}')" style="background:#1d4ed8;color:#fff;border-color:#1e40af;font-size:11px;font-weight:700;padding:4px 12px;">🚀 Lançar no Contas a Pagar</button>
@@ -27017,14 +27132,59 @@
     await carregarMarketingInbox();
   }
 
+  async function extrairAnexosSolicitacaoMarketing(solId, silencioso) {
+    try {
+      const resp = await apiFetch(`/api/v2/marketing/solicitacoes/${solId}/extrair-anexos`, { method: 'POST' });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        if (!silencioso) alert(data.detail || 'Erro ao ler anexos.');
+        return null;
+      }
+      const elVal = document.getElementById(`mkt-val-${solId}`);
+      const elVenc = document.getElementById(`mkt-venc-${solId}`);
+      const elForn = document.getElementById(`mkt-forn-${solId}`);
+      const elForma = document.getElementById(`mkt-forma-${solId}`);
+      const elPgto = document.getElementById(`mkt-pgto-${solId}`);
+      if (elVal && Number(data.valor_sugerido || 0) > 0) elVal.value = Number(data.valor_sugerido).toFixed(2);
+      if (elVenc && data.dt_vencimento_sugerida) elVenc.value = data.dt_vencimento_sugerida;
+      if (elForn && data.fornecedor_sugerido) elForn.value = data.fornecedor_sugerido;
+      if (data.codigo_barras_sugerido) {
+        if (elForma) elForma.value = 'BOLETO';
+        if (elPgto) elPgto.value = data.codigo_barras_sugerido;
+      } else if (data.pix_sugerido) {
+        if (elForma) elForma.value = 'PIX';
+        if (elPgto) elPgto.value = data.pix_sugerido;
+      }
+      if (!silencioso) {
+        if (Number(data.valor_sugerido || 0) > 0) {
+          if (typeof mostrarToast === 'function') mostrarToast(`Anexo lido: R$ ${Number(data.valor_sugerido).toFixed(2)}`, 'sucesso');
+        } else if (data.anexos_escaneados && data.anexos_escaneados.length) {
+          alert(`O anexo (${data.anexos_escaneados.join(', ')}) é uma imagem/PDF escaneado sem texto selecionável. Informe o valor manualmente no card.`);
+        } else {
+          alert('Nenhum valor monetário foi detectado automaticamente nos anexos. Informe o valor no card.');
+        }
+      }
+      return data;
+    } catch (e) {
+      if (!silencioso) alert('Erro ao ler anexos: ' + e.message);
+      return null;
+    }
+  }
+
   async function lancarMarketingNoContasAPagar(solId) {
+    let valor = parseFloat(document.getElementById(`mkt-val-${solId}`)?.value || '0');
+    if (!valor || valor <= 0) {
+      const ext = await extrairAnexosSolicitacaoMarketing(solId, true);
+      if (ext && Number(ext.valor_sugerido || 0) > 0) {
+        valor = Number(ext.valor_sugerido);
+      }
+    }
     const fornecedor = (document.getElementById(`mkt-forn-${solId}`)?.value || '').trim();
-    const valor = parseFloat(document.getElementById(`mkt-val-${solId}`)?.value || '0');
     const dt_vencimento = (document.getElementById(`mkt-venc-${solId}`)?.value || '').trim();
     const forma_pgto = (document.getElementById(`mkt-forma-${solId}`)?.value || 'PIX').trim();
     const pgtoStr = (document.getElementById(`mkt-pgto-${solId}`)?.value || '').trim();
     if (!valor || valor <= 0) {
-      alert('Informe um valor maior que zero antes de lançar.');
+      alert('Não foi possível extrair o valor automaticamente dos anexos (pode ser imagem/PDF escaneado). Informe o valor no card antes de lançar.');
       return;
     }
     const payload = {
@@ -27075,8 +27235,8 @@
         <button type="button" id="mkt-tab-btn-config" onclick="trocarSubabaMarketing('config')" style="padding: 5px 12px; font-size: 11.5px; font-weight: 700; border: 1px solid #cbd5e1; border-radius: 5px; cursor: pointer;">⚙️ Configurar Outlook (IMAP) &amp; Orçamento</button>
       </div>
       <div style="display: flex; gap: 6px; align-items: center;">
-        <input type="file" id="mkt-input-eml-pdf" accept=".eml,.pdf" multiple style="display:none;" onchange="importarArquivosMarketing(event)">
-        <button type="button" class="tool-btn" onclick="document.getElementById('mkt-input-eml-pdf').click()" style="background:#ffffff;color:#0f172a;font-size:11px;padding:5px 10px;">📎 Importar .eml / .pdf</button>
+        <input type="file" id="mkt-input-eml-pdf" accept=".eml,.pdf,.xml" multiple style="display:none;" onchange="importarArquivosMarketing(event)">
+        <button type="button" class="tool-btn" onclick="document.getElementById('mkt-input-eml-pdf').click()" style="background:#ffffff;color:#0f172a;font-size:11px;padding:5px 10px;">📎 Importar .eml / .pdf / .xml</button>
         <button type="button" id="mkt-btn-reanalisar" class="tool-btn" onclick="reanalisarAnexosMarketing()" style="background:#4338ca;color:#ffffff;border-color:#3730a3;font-size:11px;font-weight:700;padding:5px 10px;" title="Reanalisar PDFs e corpo dos e-mails para extrair valores, vencimentos e fornecedores">🔍 Reanalisar PDFs</button>
         <button type="button" id="mkt-btn-sync" class="tool-btn" onclick="sincronizarOutlookMarketing()" style="background:#0f766e;color:#ffffff;border-color:#115e59;font-size:11px;font-weight:700;padding:5px 12px;">🔄 Sincronizar Outlook</button>
       </div>
@@ -27234,6 +27394,6 @@
 <script src="/gnre_module.js?v=20261214b"></script>
 <script src="/vnda_auditoria_module.js?v=20261214b"></script>
 <script src="/dre_module.js?v=20261215b"></script>
-<script src="/orcamento_module.js?v=20261215"></script>
+<script src="/orcamento_module.js?v=20261215b"></script>
 </body>
 </html>

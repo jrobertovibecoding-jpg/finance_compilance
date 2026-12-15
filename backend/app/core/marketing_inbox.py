@@ -227,6 +227,43 @@ def _fornecedor_eh_invalido(nome: Optional[str]) -> bool:
     return any(t in norm for t in termos_invalidos)
 
 
+def _valor_guia_arrecadacao_48(digs48: str) -> Optional[Decimal]:
+    """Extrai o valor monetário de uma linha digitável de arrecadação de 48 dígitos iniciada por '8'."""
+    if len(digs48) != 48 or not digs48.startswith("8"):
+        return None
+    # Remove os 4 DVs de bloco (posições 11, 23, 35, 47) -> 44 dígitos do código de barras
+    cod44 = digs48[0:11] + digs48[12:23] + digs48[24:35] + digs48[36:47]
+    if len(cod44) != 44 or cod44[2] not in ("6", "7", "8", "9"):
+        return None
+    try:
+        centavos = int(cod44[4:15])
+        if centavos <= 0:
+            return None
+        return (Decimal(centavos) / Decimal("100")).quantize(Decimal("0.01"))
+    except Exception:
+        return None
+
+
+def _chave_pix_valida(cand: str) -> bool:
+    c = (cand or "").strip().strip(".,;:")
+    if len(c) < 6:
+        return False
+    low = c.lower()
+    if low in ("pagamento", "pagamentos", "transferencia", "transferência", "boleto", "copia", "cola", "chave", "dados", "banco", "conta", "enviar", "seguir", "segue"):
+        return False
+    # Aceita e-mail, UUID (EVP), telefone (+55...), CPF/CNPJ (11 ou 14 dígitos) ou EMV
+    if "@" in c and "." in c:
+        return True
+    if re.fullmatch(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", c):
+        return True
+    so_digs = re.sub(r"\D", "", c)
+    if len(so_digs) in (11, 13, 14) and len(so_digs) >= len(c) - 6:
+        return True
+    if c.startswith("000201"):
+        return True
+    return False
+
+
 def extrair_dados_texto_marketing(texto: str) -> dict[str, Any]:
     """Extrai valor, vencimento, código de barras (47/48d), chave PIX e fornecedor de texto de PDF ou e-mail."""
     if not (texto or "").strip():
@@ -234,38 +271,60 @@ def extrair_dados_texto_marketing(texto: str) -> dict[str, Any]:
 
     res: dict[str, Any] = {}
 
-    # Código de barras: aceita SOMENTE boleto (47 dígitos) ou guia arrecadação iniciada por 8 (48 dígitos).
+    # 1) Código de barras: aceita SOMENTE boleto (47 dígitos) ou guia arrecadação iniciada por 8 (48 dígitos).
     # Nunca aceita chave de acesso NF-e/NFC-e/CT-e (44 dígitos).
-    digs_linhas = re.findall(r"(?:\d[\d\.\-\s]{44,62}\d)", texto)
+    digs_linhas = re.findall(r"(?:\d[\d\.\-\s]{44,64}\d)", texto)
     for cand in digs_linhas:
         so_digs = re.sub(r"\D", "", cand)
-        if len(so_digs) == 47 or (len(so_digs) == 48 and so_digs.startswith("8")):
+        if len(so_digs) == 47:
             res["codigo_barras"] = so_digs
+            try:
+                from .vnda_auditoria import decodificar_linha_digitavel_boleto
+                dec_bol = decodificar_linha_digitavel_boleto(so_digs)
+                if dec_bol.get("valido"):
+                    if dec_bol.get("valor") and dec_bol["valor"] > 0:
+                        res["valor"] = Decimal(str(dec_bol["valor"])).quantize(Decimal("0.01"))
+                    venc_b = dec_bol.get("dt_vencimento") or dec_bol.get("vencimento")
+                    if venc_b:
+                        res["dt_vencimento"] = str(venc_b)[:10]
+            except Exception:
+                pass
+            break
+        if len(so_digs) == 48 and so_digs.startswith("8"):
+            res["codigo_barras"] = so_digs
+            v_guia = _valor_guia_arrecadacao_48(so_digs)
+            if v_guia and v_guia > 0:
+                res["valor"] = v_guia
             break
 
-    # Chave PIX Copia e Cola
+    # 2) Chave PIX Copia e Cola ou Chave validada
     m_emv = re.search(r"(000201[0-9A-Za-z\.\-\s]{30,}6304[0-9A-Fa-f]{4})", texto)
     if m_emv:
         res["pix"] = re.sub(r"\s+", "", m_emv.group(1))
     else:
-        m_pix = re.search(r"(?:chave\s*pix|pix)\s*[:\-]?\s*([A-Za-z0-9@\.\-\+\_]{5,80})", texto, re.IGNORECASE)
-        if m_pix:
-            res["pix"] = m_pix.group(1).strip()
+        for m_pix in re.finditer(r"(?:chave\s*pix|pix)\s*[:\-]?\s*([A-Za-z0-9@\.\-\+\_\/]{6,90})", texto, re.IGNORECASE):
+            cand_pix = m_pix.group(1).strip().strip(".,;:")
+            if _chave_pix_valida(cand_pix):
+                res["pix"] = cand_pix
+                break
 
-    # Valor monetário (multi-linha)
-    melhor_valor: Optional[Decimal] = None
-    valores_rotulados = re.findall(
-        r"(?:valor\s+(?:l[ií]quido(?:\s+da\s+nfs-?e)?|total\s+(?:da\s+nota|dos\s+servi[çc]os|dos\s+produtos|do\s+documento|geral)|do\s+servi[çc]o|do\s+documento|a\s+pagar|cobrado|reembolso)|total\s+(?:geral|a\s+pagar|da\s+nota|do\s+servi[çc]o))[^\d]{0,45}(\d{1,3}(?:\.\d{3})*,\d{2})",
-        texto,
-        re.IGNORECASE,
-    )
-    for vr in valores_rotulados:
-        d = _parse_brl_decimal(vr)
-        if d and (melhor_valor is None or d > melhor_valor):
-            melhor_valor = d
+    # 3) Valor monetário (com OU sem separador de milhar: 1500,00 ou 1.500,00)
+    num_pat = r"((?:\d{1,3}(?:\.\d{3})+|\d+),\d{2})"
+    melhor_valor: Optional[Decimal] = res.get("valor")
+    if melhor_valor is None:
+        valores_rotulados = re.findall(
+            r"(?:\(=\)\s*)?(?:valor\s+(?:l[ií]quido(?:\s+da\s+nfs-?e)?|total\s+(?:da\s+nota|dos\s+servi[çc]os|dos\s+produtos|do\s+documento|geral)|do\s+servi[çc]o|do\s+documento|da\s+nota|bruto|a\s+pagar|a\s+receber|cobrado|reembolso)|total\s+(?:l[ií]quido|geral|a\s+pagar|da\s+nota|do\s+servi[çc]o))[^\d]{0,60}"
+            + num_pat,
+            texto,
+            re.IGNORECASE,
+        )
+        for vr in valores_rotulados:
+            d = _parse_brl_decimal(vr)
+            if d and (melhor_valor is None or d > melhor_valor):
+                melhor_valor = d
 
     if melhor_valor is None:
-        todos_rs = re.findall(r"R\$\s*(\d{1,3}(?:\.\d{3})*,\d{2})", texto)
+        todos_rs = re.findall(r"R\$\s*" + num_pat, texto)
         for vr in todos_rs:
             d = _parse_brl_decimal(vr)
             if d and (melhor_valor is None or d > melhor_valor):
@@ -273,7 +332,7 @@ def extrair_dados_texto_marketing(texto: str) -> dict[str, Any]:
 
     if melhor_valor is None:
         todos_sem_rs = re.findall(
-            r"(?:\btotal\b|\bvalor\b)[^\d\n]{0,25}\n?\s*(\d{1,3}(?:\.\d{3})*,\d{2})",
+            r"(?:\btotal\b|\bvalor\b|\bsubtotal\b)[^\d\n]{0,30}\n?\s*" + num_pat,
             texto,
             re.IGNORECASE,
         )
@@ -285,16 +344,25 @@ def extrair_dados_texto_marketing(texto: str) -> dict[str, Any]:
     if melhor_valor is not None:
         res["valor"] = melhor_valor
 
-    # Data de vencimento
-    m_venc = re.search(
-        r"(?:vencimento|data\s*(?:de\s*)?pagamento|pagar\s*at[eé]|vence\s*(?:em|dia)?)[^\d]{0,30}(\d{2})/(\d{2})/(\d{4})",
-        texto,
-        re.IGNORECASE,
-    )
-    if m_venc:
-        res["dt_vencimento"] = f"{m_venc.group(3)}-{m_venc.group(2)}-{m_venc.group(1)}"
+    # 4) Data de vencimento (dd/mm/aaaa, dd-mm-aaaa, dd.mm.aaaa ou aaaa-mm-dd)
+    if "dt_vencimento" not in res:
+        m_venc = re.search(
+            r"(?:vencimento|data\s*(?:de\s*)?pagamento|pagar\s*at[eé]|vence\s*(?:em|dia)?)[^\d]{0,35}(\d{2})[/\.\-](\d{2})[/\.\-](\d{4})",
+            texto,
+            re.IGNORECASE,
+        )
+        if m_venc:
+            res["dt_vencimento"] = f"{m_venc.group(3)}-{m_venc.group(2)}-{m_venc.group(1)}"
+        else:
+            m_iso = re.search(
+                r"(?:vencimento|data\s*(?:de\s*)?pagamento|vence\s*(?:em|dia)?)[^\d]{0,35}(\d{4})-(\d{2})-(\d{2})",
+                texto,
+                re.IGNORECASE,
+            )
+            if m_iso:
+                res["dt_vencimento"] = f"{m_iso.group(1)}-{m_iso.group(2)}-{m_iso.group(3)}"
 
-    # Fornecedor / Favorecido (filtra cabeçalhos DANFE/NFS-e e a própria empresa compradora)
+    # 5) Fornecedor / Favorecido (filtra cabeçalhos DANFE/NFS-e e a própria empresa compradora)
     for m_forn in re.finditer(
         r"(?:emitente|prestador(?:\s+de\s+servi[çc]os)?|favorecido|benefici[aá]rio|fornecedor|raz[aã]o\s*social|nome\s*/\s*raz[aã]o\s*social|nome\s*do\s*solicitante)\s*[:\-]?\s*([^\n]{3,90})",
         texto,
@@ -309,16 +377,106 @@ def extrair_dados_texto_marketing(texto: str) -> dict[str, Any]:
 
 
 def extrair_dados_pdf_marketing(pdf_bytes: bytes, nome_arquivo: str = "") -> dict[str, Any]:
-    """Extrai valor, vencimento, código de barras, chave PIX e possível fornecedor de um PDF de marketing."""
+    """Extrai valor, vencimento, código de barras, chave PIX e possível fornecedor de um PDF (com fallback robusto)."""
     texto = ""
     try:
-        reader = PdfReader(io.BytesIO(pdf_bytes))
+        reader = PdfReader(io.BytesIO(pdf_bytes), strict=False)
         partes = [pg.extract_text() or "" for pg in reader.pages[:6]]
         texto = "\n".join(partes)
     except Exception:
-        return {}
+        texto = ""
 
-    return extrair_dados_texto_marketing(texto)
+    # Fallback 1: extrator bruto de streams PDF (útil para PDFs bancários / boletos malformados)
+    if len(texto.strip()) < 20:
+        try:
+            from .gnre_engine import _extrair_texto_pdf_bruto
+            bruto = _extrair_texto_pdf_bruto(pdf_bytes)
+            if bruto and len(bruto.strip()) > len(texto.strip()):
+                texto = bruto
+        except Exception:
+            pass
+
+    res = extrair_dados_texto_marketing(texto)
+
+    # Fallback 2: parser especializado de boleto PDF (se ainda faltou valor ou código de barras)
+    if not res.get("valor") or not res.get("codigo_barras"):
+        try:
+            from .vnda_auditoria import parse_boleto_pdf
+            bol = parse_boleto_pdf(pdf_bytes, nome_arquivo or "anexo.pdf")
+            if bol.get("linha_digitavel") and not res.get("codigo_barras"):
+                res["codigo_barras"] = re.sub(r"\D", "", str(bol["linha_digitavel"]))
+            if bol.get("valor") and float(bol["valor"]) > 0 and not res.get("valor"):
+                res["valor"] = Decimal(str(bol["valor"])).quantize(Decimal("0.01"))
+            venc_p = bol.get("dt_vencimento") or bol.get("vencimento")
+            if venc_p and not res.get("dt_vencimento"):
+                res["dt_vencimento"] = str(venc_p)[:10]
+        except Exception:
+            pass
+
+    res["_texto_vazio"] = len(texto.strip()) < 15 and not res.get("valor") and not res.get("codigo_barras")
+    return res
+
+
+def extrair_dados_xml_marketing(xml_bytes: bytes, nome_arquivo: str = "") -> dict[str, Any]:
+    """Extrai valor, vencimento e fornecedor de anexos XML (NF-e, CT-e ou NFS-e)."""
+    res: dict[str, Any] = {}
+    try:
+        from .sefaz_dfe import extrair_resumo_xml_dfe, extrair_resumo_xml_nfse_nacional
+        xml_str = xml_bytes.decode("utf-8", errors="ignore")
+        low = xml_str.lower()
+        if "nfse" in low or "compnfse" in low or "infnfse" in low:
+            info = extrair_resumo_xml_nfse_nacional(xml_str)
+        else:
+            tipo_xml = "CTE" if ("cteproc" in low or "<infcte" in low) else "NFE"
+            info = extrair_resumo_xml_dfe(xml_str, tipo_xml, "procNFe", "0")
+        if info:
+            val = info.get("valor_total")
+            if val and Decimal(str(val)) > 0:
+                res["valor"] = Decimal(str(val)).quantize(Decimal("0.01"))
+            emit = (info.get("nome_emitente") or info.get("emitente_nome") or "").strip()
+            if emit and not _fornecedor_eh_invalido(emit):
+                res["fornecedor"] = emit[:150]
+        # Fallback direto nas tags XML padrão (caso XML venha sem chave de 44 dígitos)
+        if "valor" not in res:
+            for tag in ("vNF", "ValorLiquidoNfse", "vLiq", "ValorServicos", "vServ", "vRec", "vProd"):
+                m_v = re.search(rf"<(?:\w+:)?{tag}>\s*([0-9]+(?:\.[0-9]{{1,2}})?)\s*</(?:\w+:)?{tag}>", xml_str, re.IGNORECASE)
+                if m_v:
+                    dv = Decimal(m_v.group(1)).quantize(Decimal("0.01"))
+                    if dv > 0:
+                        res["valor"] = dv
+                        break
+        if "fornecedor" not in res:
+            for tag in ("xNome", "RazaoSocial", "xFant"):
+                m_n = re.search(rf"<(?:\w+:)?{tag}>\s*([^<]{{3,150}})\s*</(?:\w+:)?{tag}>", xml_str, re.IGNORECASE)
+                if m_n:
+                    cand = re.sub(r"\s+", " ", m_n.group(1)).strip()[:150]
+                    if not _fornecedor_eh_invalido(cand):
+                        res["fornecedor"] = cand
+                        break
+        # Tenta capturar vencimento da duplicata (<dVenc>2026-12-20</dVenc>)
+        m_dvenc = re.search(r"<(?:\w+:)?dVenc>\s*(\d{4}-\d{2}-\d{2})\s*</(?:\w+:)?dVenc>", xml_str, re.IGNORECASE)
+        if m_dvenc:
+            res["dt_vencimento"] = m_dvenc.group(1)
+    except Exception:
+        pass
+    return res
+
+
+def extrair_dados_anexo_marketing(raw_bytes: bytes, nome_arquivo: str = "", content_type: str = "") -> dict[str, Any]:
+    """Dispatcher unificado: detecta PDF ou XML por extensão, MIME ou magic bytes e extrai os dados."""
+    if not raw_bytes:
+        return {}
+    nome_low = (nome_arquivo or "").lower()
+    ct_low = (content_type or "").lower()
+    head = raw_bytes[:64].lstrip()
+
+    if nome_low.endswith(".pdf") or "pdf" in ct_low or head.startswith(b"%PDF-"):
+        return extrair_dados_pdf_marketing(raw_bytes, nome_arquivo)
+
+    if nome_low.endswith(".xml") or "xml" in ct_low or head.startswith((b"<?xml", b"<nfeProc", b"<NFe", b"<CompNfse", b"<NFSe", b"<cteProc")):
+        return extrair_dados_xml_marketing(raw_bytes, nome_arquivo)
+
+    return {}
 
 
 def _split_csv_tokens(raw: str) -> list[str]:

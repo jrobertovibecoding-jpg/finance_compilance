@@ -1,4 +1,5 @@
 import calendar
+import hashlib
 import io
 from datetime import date, datetime
 from decimal import Decimal
@@ -532,8 +533,12 @@ async def importar_ofx_v2(
 
     importadas = 0
     duplicadas = 0
-    for idx, m in enumerate(movimentos):
-        fitid = m["fitid"] or f"NOFITID_{extrato.id[:8]}_{idx}"
+    assinaturas_visto: dict[str, int] = {}
+    for m in movimentos:
+        base_sig = f"{m['data'].isoformat()}|{m['tipo']}|{m['valor']}|{(m['memo'] or '').strip().upper()[:80]}"
+        ocorr = assinaturas_visto.get(base_sig, 0) + 1
+        assinaturas_visto[base_sig] = ocorr
+        fitid = m["fitid"] or f"DET_{hashlib.sha256(f'{base_sig}|{ocorr}'.encode('utf-8')).hexdigest()[:20]}"
         if fitid in fitids_existentes:
             duplicadas += 1
             continue

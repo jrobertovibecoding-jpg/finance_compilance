@@ -105,6 +105,7 @@
             </div>
 
             <button type="button" id="orc-btn-seed" title="Aplicar as 18 metas mensais padrão BOAH para este ano" style="background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe;padding:5px 10px;border-radius:6px;font-size:11.5px;font-weight:700;cursor:pointer;">✨ Metas Padrão BOAH</button>
+            <button type="button" id="orc-btn-pdf" title="Imprimir / Salvar PDF Executivo deste Gestor ou Visão Geral" style="background:#0f172a;color:#ffffff;border:none;padding:5px 11px;border-radius:6px;font-size:11.5px;font-weight:700;cursor:pointer;">🖨️ PDF Executivo</button>
             <button type="button" id="orc-btn-excel" title="Exportar painel completo para Excel (.xlsx)" style="background:#059669;color:#ffffff;border:none;padding:5px 11px;border-radius:6px;font-size:11.5px;font-weight:700;cursor:pointer;">📊 Excel</button>
             <button type="button" id="orc-btn-fechar" style="background:#f8fafc;color:#334155;border:1px solid #cbd5e1;padding:5px 10px;border-radius:6px;font-size:12px;font-weight:700;cursor:pointer;">✕</button>
           </div>
@@ -178,6 +179,7 @@
       }
     });
     document.getElementById("orc-btn-seed").addEventListener("click", aplicarMetasPadrao);
+    document.getElementById("orc-btn-pdf").addEventListener("click", imprimirPdfExecutivo);
     document.getElementById("orc-btn-excel").addEventListener("click", exportarExcel);
     document.getElementById("orc-btn-fechar").addEventListener("click", fecharModalOrcamentoExecutivo);
     document.getElementById("orc-dd-fechar").addEventListener("click", () => {
@@ -511,8 +513,27 @@
       `;
     }
 
+    // Alerta executivo automático de estouro (>= 80% / >= 100%)
+    let alertaMetaHtml = "";
+    const pctMesAtivo =
+      _state.modo === "REALIZADO" ? Number(p.mes.total.pct_real || 0) : Number(p.mes.total.pct_prev || 0);
+    if (p.mes.total.orcado > 0 && pctMesAtivo >= 100) {
+      alertaMetaHtml = `
+        <div style="background:#fef2f2;border:1px solid #fecaca;border-left:4px solid #dc2626;border-radius:8px;padding:9px 14px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;color:#991b1b;">
+          <span>🚨 <strong>Alerta de Estouro (${esc(p.gestor)} — ${esc(dados.mes_label)}):</strong> consumo em <strong>${pctMesAtivo.toFixed(1)}%</strong> do orçamento mensal (${fmtBrl(_state.modo === "REALIZADO" ? p.mes.total.realizado : p.mes.total.previsto)} vs meta ${fmtBrl(p.mes.total.orcado)}).</span>
+          <span style="font-weight:800;background:#fee2e2;padding:2px 8px;border-radius:999px;">Acima da Meta</span>
+        </div>`;
+    } else if (p.mes.total.orcado > 0 && pctMesAtivo >= 80) {
+      alertaMetaHtml = `
+        <div style="background:#fffbeb;border:1px solid #fde68a;border-left:4px solid #d97706;border-radius:8px;padding:9px 14px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;color:#92400e;">
+          <span>⚠️ <strong>Atenção Orçamentária (${esc(p.gestor)} — ${esc(dados.mes_label)}):</strong> já consumiu <strong>${pctMesAtivo.toFixed(1)}%</strong> da meta mensal.</span>
+          <span style="font-weight:800;background:#fef3c7;padding:2px 8px;border-radius:999px;">Zona de Atenção (&ge; 80%)</span>
+        </div>`;
+    }
+
     bodyEl.innerHTML = `
       ${bannerSeed}
+      ${alertaMetaHtml}
       <!-- 2-COLUMN EXECUTIVE HEADER -->
       <div style="display:grid;grid-template-columns:1.18fr 1fr;gap:14px;margin-bottom:14px;">
         <!-- LEFT CARD: FIXAS x VARIÁVEIS (MÊS + ACUMULADO) -->
@@ -770,6 +791,68 @@
     } catch (err) {
       toast("Erro ao aplicar metas: " + err.message, "erro");
     }
+  }
+
+  function imprimirPdfExecutivo() {
+    if (!_dadosAtual) {
+      toast("Carregue o orçamento antes de imprimir.", "erro");
+      return;
+    }
+    const d = _dadosAtual;
+    const p = d.painel;
+    const linhas = p.fluxo_anual || [];
+    const rowsHtml = linhas
+      .map(
+        (ln) => `
+      <tr>
+        <td style="font-weight:700;">${esc(ln.grupo_nome)}</td>
+        <td style="text-align:right;color:#581c87;font-weight:700;">${fmtNum(ln.orc_mes)}</td>
+        ${(ln.meses || []).map((v) => `<td style="text-align:right;">${fmtCelula(v)}</td>`).join("")}
+        <td style="text-align:right;font-weight:800;">${fmtNum(ln.total)}</td>
+        <td style="text-align:right;">${fmtNum(ln.media_mes)}</td>
+        <td style="text-align:right;color:#581c87;font-weight:700;">${ln.orc_ano > 0 ? fmtNum(ln.orc_ano) : "-"}</td>
+        <td style="text-align:right;font-weight:700;color:${ln.dif != null && ln.dif < 0 ? "#dc2626" : "#059669"};">${ln.dif == null ? "-" : fmtNum(ln.dif)}</td>
+      </tr>`
+      )
+      .join("");
+
+    const w = window.open("", "_blank", "width=1180,height=800");
+    if (!w) {
+      alert("Libere pop-ups para gerar o PDF Executivo.");
+      return;
+    }
+    w.document.write(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Orçamento Executivo — ${esc(p.gestor)} (${esc(d.mes_label)})</title>
+      <style>
+        @page { size: A4 landscape; margin: 10mm; }
+        body { font-family: Inter, Segoe UI, Arial, sans-serif; color: #0f172a; font-size: 10px; margin: 0; }
+        h1 { font-size: 15px; margin: 0 0 3px 0; }
+        .sub { color: #475569; margin-bottom: 10px; font-size: 10.5px; }
+        .kpis { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-bottom: 12px; }
+        .kpi { border: 1px solid #cbd5e1; border-radius: 6px; padding: 7px 9px; }
+        .kpi .l { font-size: 9px; text-transform: uppercase; color: #64748b; font-weight: 700; }
+        .kpi .v { font-size: 13px; font-weight: 800; margin-top: 2px; }
+        table { width: 100%; border-collapse: collapse; font-size: 9.5px; }
+        th, td { border-bottom: 1px solid #e2e8f0; padding: 4px 5px; }
+        th { background: #f8fafc; font-weight: 700; color: #334155; text-align: right; }
+        th:first-child { text-align: left; }
+      </style></head><body>
+      <h1>JR FinCloud — Orçamento Executivo: ${esc(p.gestor)}</h1>
+      <div class="sub">Competência: <strong>${esc(d.mes_label)}</strong> • Visão: <strong>${esc(d.modo)}</strong> • Gerado em: ${new Date().toLocaleString("pt-BR")}</div>
+      <div class="kpis">
+        <div class="kpi"><div class="l">Orçado (${esc(d.mes_label)})</div><div class="v" style="color:#3730a3;">${fmtBrl(p.mes.total.orcado)}</div></div>
+        <div class="kpi"><div class="l">Previsto (${esc(d.mes_label)})</div><div class="v" style="color:#b45309;">${fmtBrl(p.mes.total.previsto)}</div></div>
+        <div class="kpi"><div class="l">Realizado (${esc(d.mes_label)})</div><div class="v" style="color:#047857;">${fmtBrl(p.mes.total.realizado)}</div></div>
+        <div class="kpi"><div class="l">Orçado ${d.ano}</div><div class="v" style="color:#3730a3;">${fmtBrl(p.acumulado.total.orcado)}</div></div>
+        <div class="kpi"><div class="l">Previsto ${d.ano}</div><div class="v" style="color:#b45309;">${fmtBrl(p.acumulado.total.previsto)}</div></div>
+        <div class="kpi"><div class="l">Realizado ${d.ano}</div><div class="v" style="color:#047857;">${fmtBrl(p.acumulado.total.realizado)}</div></div>
+      </div>
+      <table>
+        <thead><tr><th>Categoria</th><th>Orç/Mês</th>${MESES_NOMES.map((m) => `<th>${m}</th>`).join("")}<th>Total</th><th>Média</th><th>Orç. Ano</th><th>Dif.</th></tr></thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+      <script>window.onload = () => setTimeout(() => window.print(), 250);</script>
+    </body></html>`);
+    w.document.close();
   }
 
   async function exportarExcel() {
