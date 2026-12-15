@@ -284,7 +284,9 @@ def _obter_ou_criar_pc_encargo(db: Session, tenant_id: str, codigo: str) -> str:
             tenant_id=tenant_id,
             codigo=codigo,
             nome=nomes_padrao.get(codigo, f"{codigo} - Encargo Pessoal"),
+            macro_grupo="DESPESA FIXA - PESSOAL",
             tipo="DESPESA",
+            dre_grupo="DESPESAS_OPERACIONAIS",
             ativo=True,
         )
         db.add(pc)

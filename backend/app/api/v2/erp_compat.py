@@ -301,7 +301,9 @@ def _resolver_plano_e_ccusto(
             tenant_id=tenant_id,
             codigo=prefixo[:30],
             nome=raw[:150],
+            macro_grupo="DESPESAS OPERACIONAIS",
             tipo="DESPESA",
+            dre_grupo="DESPESAS_OPERACIONAIS",
             ativo=True,
         )
         db.add(pc)
