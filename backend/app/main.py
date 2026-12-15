@@ -234,6 +234,11 @@ def receber_module_js():
     return _servir_asset_pwa("receber_module.js", "application/javascript")
 
 
+@app.get("/ui_modern_shell.js")
+def ui_modern_shell_js():
+    return _servir_asset_pwa("ui_modern_shell.js", "application/javascript")
+
+
 @app.get("/grupos_categorias.json")
 def pwa_grupos_categorias():
     fonte_oficial = BASE_DIR / "app" / "core" / "grupos_categorias.json"
