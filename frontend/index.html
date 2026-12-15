@@ -1033,6 +1033,9 @@
           <button type="button" id="btn-abrir-marketing-inbox" class="tool-btn" onclick="abrirModalMarketingInbox()" style="background: #be185d; color: #ffffff; border-color: #9d174d; font-weight: 700; padding: 4px 11px; font-size: 11px;" title="Controlar solicitações, aprovações por e-mail (Outlook) e orçamento do Marketing">
             📣 Marketing
           </button>
+          <button type="button" id="btn-abrir-orcamento-executivo" class="tool-btn" onclick="abrirModalOrcamentoExecutivo()" style="background: #2563eb; color: #ffffff; border-color: #1d4ed8; font-weight: 700; padding: 4px 11px; font-size: 11px;" title="Orçamento Executivo por Gestor (Fixas x Variáveis, Previsto x Realizado, Fluxo Anual Jan-Dez e Drill-Down)">
+            💼 Orçamento
+          </button>
         </div>
       </div>
 
@@ -2793,6 +2796,9 @@
             </select>
             <button type="button" class="tool-btn" onclick="abrirModalDreGerencial()" style="background: #0f172a; border-color: #1e293b; color: #ffffff; font-weight: 700; padding: 6px 12px; font-size: 11.5px;" title="Abrir DRE Gerencial Executivo (Padrão CFO) com Cascata, EBITDA, Receitas, 12 Meses, Drill-Down e Excel">
               📊 DRE Gerencial (CFO)
+            </button>
+            <button type="button" class="tool-btn" onclick="abrirModalOrcamentoExecutivo()" style="background: #2563eb; border-color: #1d4ed8; color: #ffffff; font-weight: 700; padding: 6px 12px; font-size: 11.5px;" title="Abrir Orçamento Executivo por Gestor (10 abas, Fixas x Variáveis, Previsto x Realizado, Fluxo Anual Jan-Dez, Drill-Down e Excel)">
+              💼 Orçamento por Gestor
             </button>
             <button type="button" class="tool-btn" onclick="abrirModalAuditoriaNfse()" style="background: #4338ca; border-color: #3730a3; color: #ffffff; font-weight: 700; padding: 6px 12px; font-size: 11.5px;" title="Subir XML de NFS-e Tomadas da Prefeitura (ex: Salvador) para auditar canceladas, ISS Retido, EFD-Reinf e cruzar com o Contas a Pagar">
               🔍 Auditar XML Prefeitura (NFS-e)
@@ -27228,5 +27234,6 @@
 <script src="/gnre_module.js?v=20261214b"></script>
 <script src="/vnda_auditoria_module.js?v=20261214b"></script>
 <script src="/dre_module.js?v=20261215b"></script>
+<script src="/orcamento_module.js?v=20261215"></script>
 </body>
 </html>

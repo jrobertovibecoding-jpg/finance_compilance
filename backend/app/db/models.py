@@ -867,6 +867,26 @@ class DreReceitaMensal(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     )
 
 
+class OrcamentoMeta(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
+    __tablename__ = "orcamento_metas"
+
+    ano: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    gestor_area: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    grupo_codigo: Mapped[str] = mapped_column(String(20), nullable=False)
+    grupo_nome: Mapped[str] = mapped_column(String(160), nullable=False)
+    subcategoria_codigo: Mapped[str] = mapped_column(String(20), default="", nullable=False)
+    tipo_despesa: Mapped[str] = mapped_column(String(20), default="FIXA", nullable=False)  # FIXA | VARIAVEL
+    orcamento_mensal: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    observacao: Mapped[Optional[str]] = mapped_column(String(240), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "ano", "gestor_area", "grupo_codigo", "subcategoria_codigo",
+            name="uq_orcamento_meta_tenant_ano_grp_sub",
+        ),
+    )
+
+
 TENANT_SCOPED_TABLES = [
     "empresas",
     "centros_custo",
@@ -903,4 +923,5 @@ TENANT_SCOPED_TABLES = [
     "vnda_configs",
     "vnda_auditorias",
     "dre_receitas_mensais",
+    "orcamento_metas",
 ]

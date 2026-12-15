@@ -283,6 +283,7 @@ def _carregar_dre_gerencial_db(
         .all()
     )
     ccustos = {c.id: f"{c.codigo} - {c.nome}" for c in cc_rows}
+    # Filtra códigos legados de 5 dígitos (categorias do plano de contas) para manter apenas Centros de Custo reais
     cc_dicts = [
         {
             "id": c.id,
@@ -293,6 +294,7 @@ def _carregar_dre_gerencial_db(
             "responsavel": c.responsavel or "",
         }
         for c in cc_rows
+        if not (c.codigo and c.codigo.isdigit() and len(c.codigo) == 5)
     ]
 
     lanc_saidas_todos: list[dict[str, Any]] = []
