@@ -20202,6 +20202,7 @@
       const data = await resp.json();
       const macro = data.macro || {};
       const modelos = Array.isArray(data.modelos) ? data.modelos : [];
+      const oficinas = Array.isArray(data.oficinas) ? data.oficinas : [];
       const topInsumos = Array.isArray(data.top_insumos) ? data.top_insumos : [];
       window._biModelosCache = modelos;
       window._biTopInsumosCache = topInsumos;
@@ -20303,9 +20304,9 @@
           </table>` : `<div style="font-size:10.5px;color:#64748b;padding:6px 8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:5px;margin-bottom:10px;">Nenhuma remessa 5901 salva na nuvem para este período ainda.</div>`}
 
           <!-- Bloco D (Camada 5): Indicadores por Oficina / Faccionista (121 × 121P) -->
-          ${Array.isArray(bi.oficinas) && bi.oficinas.length ? `
+          ${oficinas.length ? `
           <div style="font-size:11px;font-weight:800;color:#065f46;text-transform:uppercase;margin:12px 0 6px 0;">
-            Camada 5 • Indicadores por Oficina / Faccionista (${bi.oficinas.length})
+            Camada 5 • Indicadores por Oficina / Faccionista (${oficinas.length})
           </div>
           <table class="alterdata-grid" style="font-size:10px;margin-bottom:8px;">
             <thead>
@@ -20322,7 +20323,7 @@
               </tr>
             </thead>
             <tbody>
-              ${bi.oficinas.map(of => {
+              ${oficinas.map(of => {
                 const tx = Number(of.taxa_divergencia_pct || 0);
                 const txCor = tx >= 30 ? '#b91c1c' : (tx > 0 ? '#b45309' : '#047857');
                 return `
