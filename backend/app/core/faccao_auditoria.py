@@ -915,6 +915,13 @@ def auditar_remessa_faccao(
             )
             hipoteses.append(f"Principais componentes da MP nesta NF-e: {resumo_top}.")
 
+    # Alerta automático de etiqueta/tag ausente na NF-e 5901 (custo frequentemente lançado fora da remessa)
+    if qtd > 0 and not tem_etiqueta and len(itens_auditados) > 0:
+        hipoteses.append(
+            "Etiquetas de marca/composição ou TAGs não identificadas na NF-e 5901: "
+            "verifique se esse custo está sendo rateado em Extras CMV (planilha/ficha técnica)."
+        )
+
     tem_critico = any(a["severidade"] == "CRITICO" for a in alertas_gerais)
     tem_atencao = any(a["severidade"] == "ATENCAO" for a in alertas_gerais)
     if tem_critico:

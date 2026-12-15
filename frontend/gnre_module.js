@@ -195,6 +195,7 @@
             <div class="gnre-tabs" id="gnre-tabs">
               <button type="button" class="gnre-tab ativo" data-filtro="TODOS">Todas</button>
               <button type="button" class="gnre-tab" data-filtro="PENDENTES">Pendentes / SP</button>
+              <button type="button" class="gnre-tab" data-filtro="PROCESSANDO">⏳ Processando SEFAZ</button>
               <button type="button" class="gnre-tab" data-filtro="EMITIDA">Emitidas</button>
               <button type="button" class="gnre-tab" data-filtro="LANCADO">Lançadas no CP</button>
               <button type="button" class="gnre-tab" data-filtro="ERRO">Erros</button>
@@ -608,9 +609,13 @@
       if (!resp.ok) throw new Error(data.detail || `Erro HTTP ${resp.status}`);
 
       const vinc = (data.vinculadas || []).length;
-      const nEnc = (data.nao_encontradas || []).length;
+      const nEncLista = data.nao_encontradas || [];
+      const nEnc = nEncLista.length;
+      const detalheNEnc = nEnc
+        ? " (" + nEncLista.slice(0, 5).map((x) => `${x.arquivo || "PDF"}${x.nota_fiscal ? " NF " + x.nota_fiscal : ""}${x.valor ? " R$ " + Number(x.valor).toFixed(2) : ""}`).join("; ") + (nEnc > 5 ? "..." : "") + ")"
+        : "";
       setStatusMsg(
-        `Retorno DARE-SP processado: ${vinc} guia(s) vinculada(s) e pronta(s)${nEnc ? `, ${nEnc} sem NF correspondente no sistema` : ""}.`,
+        `Retorno DARE-SP processado: ${vinc} guia(s) vinculada(s) e pronta(s)${nEnc ? `, ${nEnc} sem NF correspondente${detalheNEnc}` : ""}.`,
         vinc ? "ok" : "erro"
       );
       await carregarGuias();

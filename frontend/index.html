@@ -12852,6 +12852,39 @@
       </div>` : ''}
     </div>
 
+    ${(() => {
+      const itensDiv = (d.itens_auditados || []).filter(it => it.severidade === 'CRITICO' || it.severidade === 'ATENCAO');
+      if (!itensDiv.length) return '';
+      return `
+      <div class="sec">
+        <div class="sec-title" style="color:#991b1b;border-bottom-color:#fecaca;">2B. Quadro Resumo de Divergências Encontradas (${itensDiv.length} item(ns))</div>
+        <table>
+          <thead>
+            <tr>
+              <th style="width:72px;">Status</th>
+              <th style="width:75px;">Código</th>
+              <th>Insumo / Item Divergente</th>
+              <th class="tr" style="width:72px;">Qtd. NF</th>
+              <th class="tr" style="width:85px;">Total NF</th>
+              <th>Motivo / Diagnóstico Técnico</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${itensDiv.map(it => `
+              <tr>
+                <td style="font-weight:800;color:${it.severidade === 'CRITICO' ? '#b91c1c' : '#b45309'};">${escapeHtml(it.severidade)}</td>
+                <td style="font-family:monospace;">${escapeHtml(it.codigo_produto || '-')}</td>
+                <td style="font-weight:700;">${escapeHtml(it.descricao || '-')}</td>
+                <td class="tr">${Number(it.quantidade || 0).toFixed(2)} ${escapeHtml(it.unidade || '')}</td>
+                <td class="tr" style="font-weight:700;">${formatarMoeda(it.valor_total || 0)}</td>
+                <td style="font-size:9px;color:#334155;">${(it.alertas || []).map(a => escapeHtml(a.mensagem || a.codigo)).join(' • ')}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>`;
+    })()}
+
     <div class="sec">
       <div class="sec-title">3. Raio-X Item a Item (NF-e 5901 &times; Romaneio Físico)</div>
       <table>
@@ -20269,6 +20302,46 @@
             </tbody>
           </table>` : `<div style="font-size:10.5px;color:#64748b;padding:6px 8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:5px;margin-bottom:10px;">Nenhuma remessa 5901 salva na nuvem para este período ainda.</div>`}
 
+          <!-- Bloco D (Camada 5): Indicadores por Oficina / Faccionista (121 × 121P) -->
+          ${Array.isArray(bi.oficinas) && bi.oficinas.length ? `
+          <div style="font-size:11px;font-weight:800;color:#065f46;text-transform:uppercase;margin:12px 0 6px 0;">
+            Camada 5 • Indicadores por Oficina / Faccionista (${bi.oficinas.length})
+          </div>
+          <table class="alterdata-grid" style="font-size:10px;margin-bottom:8px;">
+            <thead>
+              <tr>
+                <th>Oficina / Faccionista</th>
+                <th style="width:68px;text-align:right;">Remessas</th>
+                <th style="width:62px;text-align:right;">Peças</th>
+                <th style="width:76px;text-align:right;">MP / Pç</th>
+                <th style="width:76px;text-align:right;">MO / Pç</th>
+                <th style="width:82px;text-align:right;">CMV Real/Pç</th>
+                <th style="width:86px;text-align:right;">Total MP+MO</th>
+                <th style="width:82px;text-align:center;">Taxa Diverg.</th>
+                <th style="width:86px;text-align:right;">Desvio Acum.</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${bi.oficinas.map(of => {
+                const tx = Number(of.taxa_divergencia_pct || 0);
+                const txCor = tx >= 30 ? '#b91c1c' : (tx > 0 ? '#b45309' : '#047857');
+                return `
+                  <tr>
+                    <td style="padding:4px 6px;font-weight:700;color:#0f172a;">${escapeHtml(of.oficina)}</td>
+                    <td style="padding:4px 6px;text-align:right;">${of.remessas} ${of.divergentes ? `<span style="color:#b91c1c;font-weight:700;">(${of.divergentes} div)</span>` : ''}</td>
+                    <td style="padding:4px 6px;text-align:right;">${of.pecas}</td>
+                    <td style="padding:4px 6px;text-align:right;color:#0369a1;">${formatarMoeda(of.mp_peca)}</td>
+                    <td style="padding:4px 6px;text-align:right;color:#065f46;">${formatarMoeda(of.mo_peca)}</td>
+                    <td style="padding:4px 6px;text-align:right;font-weight:800;">${formatarMoeda(of.cmv_peca)}</td>
+                    <td style="padding:4px 6px;text-align:right;font-weight:700;">${formatarMoeda((of.total_mp || 0) + (of.total_mo || 0))}</td>
+                    <td style="padding:4px 6px;text-align:center;font-weight:800;color:${txCor};">${tx.toFixed(1)}%</td>
+                    <td style="padding:4px 6px;text-align:right;font-weight:700;color:${of.desvio_acumulado > 0 ? '#b91c1c' : '#64748b'};">${formatarMoeda(of.desvio_acumulado || 0)}</td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>` : ''}
+
           <!-- Bloco C (Camadas 1 & 4): Top Insumos da Produção & De/Para Curva A -->
           <div style="font-size:11px;font-weight:800;color:#0369a1;text-transform:uppercase;margin:10px 0 6px 0;">
             Camadas 1 &amp; 4 • Top Insumos da Produção (5901) &amp; De/Para Curva A (${topInsumos.length})
@@ -27391,7 +27464,7 @@
   </div>
 </div>
 
-<script src="/gnre_module.js?v=20261214b"></script>
+<script src="/gnre_module.js?v=20261215"></script>
 <script src="/vnda_auditoria_module.js?v=20261214b"></script>
 <script src="/dre_module.js?v=20261215b"></script>
 <script src="/orcamento_module.js?v=20261215c"></script>

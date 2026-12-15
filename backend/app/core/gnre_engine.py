@@ -1960,7 +1960,7 @@ def _ordenar_guias_uf_nf(guias: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 CSS_DANFE_NFE = """
-.danfe-doc { border: 1.5px solid #0f172a; background: #fff; color: #0f172a; font-family: Arial, Helvetica, sans-serif; margin-bottom: 14px; page-break-inside: avoid; }
+.danfe-doc { border: 1.5px solid #0f172a; background: #fff; color: #0f172a; font-family: Arial, Helvetica, sans-serif; margin-bottom: 14px; }
 .danfe-canhoto { display: grid; grid-template-columns: 1fr 140px; border-bottom: 1.5px dashed #334155; font-size: 7.5px; }
 .danfe-canhoto-esq { border-right: 1px solid #0f172a; display: flex; flex-direction: column; }
 .danfe-canhoto-top { padding: 3px 6px; border-bottom: 1px solid #0f172a; }
@@ -2495,7 +2495,7 @@ def gerar_relatorio_html_lote_gnre(
     bloco_pares = ""
     if pares_html:
         bloco_pares = (
-            '<div class="sec pares-section" style="page-break-before:always;break-before:page;">'
+            '<div class="sec pares-section">'
             '<div class="sec-title">3. Guias e Notas Fiscais Eletrônicas Relacionadas (DANFEs) — Sequência Pareada (Guia → DANFE)</div>'
             + "".join(pares_html)
             + "</div>"
@@ -2515,7 +2515,7 @@ def gerar_relatorio_html_lote_gnre(
     .topbar .btn-p {{ background: #0284c7; border-color: #7dd3fc; }}
     .sheet {{ width: 210mm; max-width: 100%; margin: 12px auto; background: #fff; padding: 7mm 8mm; box-shadow: 0 10px 30px rgba(15,23,42,0.2); }}
     .capa-wrap {{ page-break-after: always; break-after: page; margin-bottom: 14px; }}
-    .pares-section {{ page-break-before: always; break-before: page; }}
+    .pares-section {{ margin-top: 0; }}
     .par-guia-danfe {{ margin-bottom: 10px; }}
     .par-hdr {{ background: #f0fdfa; border: 1.5px solid #0f766e; color: #0f172a; padding: 5px 9px; border-radius: 4px; font-size: 10px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
     .cut-line {{ border-top: 1.5px dashed #64748b; margin: 10px 0; text-align: center; position: relative; height: 1px; }}

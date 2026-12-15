@@ -659,8 +659,8 @@ def emitir_guias_gnre(
             emitidas.append(_guia_para_dict(g))
             continue
 
-        # Proteção contra duplicidade: guia já transmitida (PROCESSANDO com recibo) é consultada, nunca reenviada
-        if g.status == "PROCESSANDO" and g.recibo_lote and g.uf_favorecida not in ("SP", "ES") and g.tipo_guia == "GNRE":
+        # Proteção contra duplicidade: guia já transmitida (com recibo) é consultada, nunca reenviada
+        if g.status in ("PROCESSANDO", "ERRO") and g.recibo_lote and g.uf_favorecida not in ("SP", "ES") and g.tipo_guia == "GNRE":
             amb_g = str(g.ambiente or req.ambiente or "PRODUCAO")
             grupos_consulta_existente.setdefault((str(g.recibo_lote), amb_g), []).append(g)
             continue
@@ -704,8 +704,9 @@ def emitir_guias_gnre(
             erros.extend(er_ex)
         except Exception as exc:
             for g in grupo_ex:
-                g.status = "ERRO"
-                g.mensagem_sefaz = str(exc)
+                # Mantém PROCESSANDO para nunca perder o recibo nem reenviar lote duplicado na SEFAZ
+                g.status = "PROCESSANDO"
+                g.mensagem_sefaz = f"Instabilidade SEFAZ ao consultar recibo {recibo_ex}: {exc}. Clique em Consultar Processando novamente."
                 erros.append({"guia_id": g.id, "numero_nf": g.numero_nf, "uf": uf_ex, "erro": str(exc)})
 
     # 1) DUA-ES (SEFAZ-ES SOAP 1.2)
@@ -770,8 +771,12 @@ def emitir_guias_gnre(
             erros.extend(er_lote)
         except Exception as exc:
             for g in grupo:
-                g.status = "ERRO"
-                g.mensagem_sefaz = str(exc)
+                if g.recibo_lote:
+                    g.status = "PROCESSANDO"
+                    g.mensagem_sefaz = f"Instabilidade SEFAZ ao consultar recibo {g.recibo_lote}: {exc}. Tente consultar novamente."
+                else:
+                    g.status = "ERRO"
+                    g.mensagem_sefaz = str(exc)
                 erros.append({"guia_id": g.id, "numero_nf": g.numero_nf, "uf": uf, "erro": str(exc)})
 
     db.commit()
@@ -834,8 +839,12 @@ def consultar_processando_gnre(
             erros.extend(er_lote)
         except Exception as exc:
             for g in grupo:
-                g.status = "ERRO"
-                g.mensagem_sefaz = str(exc)
+                if g.recibo_lote:
+                    g.status = "PROCESSANDO"
+                    g.mensagem_sefaz = f"Instabilidade SEFAZ ao consultar recibo {g.recibo_lote}: {exc}. Tente consultar novamente."
+                else:
+                    g.status = "ERRO"
+                    g.mensagem_sefaz = str(exc)
                 erros.append({"guia_id": g.id, "numero_nf": g.numero_nf, "uf": uf, "erro": str(exc)})
 
     db.commit()
@@ -948,6 +957,7 @@ async def importar_retorno_dare_sp(
         alvo.linha_digitavel = item.get("linha_digitavel") or item.get("codigo_barras")
         if item.get("dt_vencimento"):
             alvo.dt_vencimento = str(item["dt_vencimento"])[:10]
+            alvo.dt_pagamento = alvo.dt_vencimento
         if item.get("pdf_bytes"):
             alvo.pdf_b64 = base64.b64encode(item["pdf_bytes"]).decode("ascii")
         alvo.status = "EMITIDA"

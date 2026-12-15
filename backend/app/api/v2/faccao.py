@@ -1392,15 +1392,15 @@ def bi_producao_consolidado(
 
         val_titulo = float(t.valor_bruto or t.valor_liquido or 0)
         eh_tecido = (
-            pc_cod == "12101"
-            or cc_cod == "12101"
+            pc_cod in {"12101", "12104"}
+            or cc_cod in {"12101", "12104"}
             or "tecidos" in pc_nome
             or "tecidos" in cc_nome
             or "12101 -" in txt_extra
         )
         eh_aviamento = (
-            pc_cod == "12102"
-            or cc_cod == "12102"
+            pc_cod in {"12102", "12103", "12105"}
+            or cc_cod in {"12102", "12103", "12105"}
             or "aviamentos" in pc_nome
             or "aviamentos" in cc_nome
             or "12102 -" in txt_extra
@@ -1410,9 +1410,9 @@ def bi_producao_consolidado(
             tag
             or t.tipo_documento == "FACCAO_ROMANEIO"
             or cod_op.startswith(("1124", "2124"))
-            or pc_cod in {"12109", "12110", "12111", "12113"}
-            or cc_cod in {"12109", "12110", "12111", "12113"}
-            or any(k in pc_nome or k in cc_nome for k in ("faccionista", "facção", "faccao"))
+            or pc_cod in {"12106", "12107", "12108", "12109", "12110", "12111", "12112", "12113"}
+            or cc_cod in {"12106", "12107", "12108", "12109", "12110", "12111", "12112", "12113"}
+            or any(k in pc_nome or k in cc_nome for k in ("faccionista", "facção", "faccao", "lavanderia", "estamparia", "bordado"))
         )
 
         if eh_tecido:
@@ -1660,6 +1660,58 @@ def bi_producao_consolidado(
 
     top_insumos.sort(key=lambda x: -x["valor_total"])
 
+    # 5. Indicadores por Oficina / Faccionista (cruzando Remessas 5901 + Títulos 121P)
+    oficinas_map: dict[str, dict[str, Any]] = {}
+    for r in remessas_periodo:
+        nome_of = (r.faccionista_nome or "Oficina não informada").strip()
+        chave_of = normalizar_texto_busca(nome_of) or "sem_oficina"
+        ob = oficinas_map.setdefault(
+            chave_of,
+            {
+                "oficina": nome_of,
+                "remessas": 0,
+                "divergentes": 0,
+                "atencao": 0,
+                "pecas": 0.0,
+                "total_mp": 0.0,
+                "total_mo": 0.0,
+                "desvio_acumulado": 0.0,
+            },
+        )
+        ob["remessas"] += 1
+        if r.status_auditoria == "DIVERGENTE":
+            ob["divergentes"] += 1
+        elif r.status_auditoria == "ATENCAO":
+            ob["atencao"] += 1
+        qtd_r = float(r.qtd_pecas or 0)
+        ob["pecas"] += qtd_r
+        ob["total_mp"] += float(r.valor_nf_mp or 0)
+        ob["total_mo"] += float(r.vlr_mao_obra_peca or 0) * qtd_r
+        if r.delta_lote is not None:
+            ob["desvio_acumulado"] += abs(float(r.delta_lote or 0))
+
+    oficinas_out = []
+    for ob in oficinas_map.values():
+        p_tot = ob["pecas"]
+        rem_tot = ob["remessas"]
+        mo_pc = round(ob["total_mo"] / p_tot, 2) if p_tot > 0 else 0.0
+        mp_pc = round(ob["total_mp"] / p_tot, 2) if p_tot > 0 else 0.0
+        oficinas_out.append({
+            "oficina": ob["oficina"],
+            "remessas": rem_tot,
+            "divergentes": ob["divergentes"],
+            "atencao": ob["atencao"],
+            "taxa_divergencia_pct": round((ob["divergentes"] / rem_tot) * 100.0, 1) if rem_tot > 0 else 0.0,
+            "pecas": round(p_tot, 1),
+            "total_mp": round(ob["total_mp"], 2),
+            "total_mo": round(ob["total_mo"], 2),
+            "mp_peca": mp_pc,
+            "mo_peca": mo_pc,
+            "cmv_peca": round(mp_pc + mo_pc, 2),
+            "desvio_acumulado": round(ob["desvio_acumulado"], 2),
+        })
+    oficinas_out.sort(key=lambda x: (-x["divergentes"], -(x["total_mp"] + x["total_mo"])))
+
     return {
         "ok": True,
         "periodo": {"data_ini": dt_ini_str, "data_fim": dt_fim_str},
@@ -1679,6 +1731,7 @@ def bi_producao_consolidado(
             "taxa_divergencia_pct": round((qtd_div / qtd_aud) * 100.0, 1) if qtd_aud > 0 else 0.0,
         },
         "modelos": modelos_out,
+        "oficinas": oficinas_out,
         "top_insumos": top_insumos[:15],
         "deparas": [
             {
