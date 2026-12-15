@@ -332,3 +332,136 @@ def associar_guia_a_retencoes(
         "diferenca": round(alvo - soma_pool, 2),
         "criterio": f"Diferença de R$ {alvo - soma_pool:+.2f} vs retenções em aberto ({len(pool)} item(ns)).",
     }
+
+
+def parse_encargos_folha_texto(texto: str, nome_arquivo: str = "") -> dict[str, Any]:
+    """
+    Lê PDFs da contabilidade de Encargos da Folha:
+      - GFD (Guia do FGTS Digital): identificador, competência, vencimento, PIX EMV, Total FGTS e Total Consignado
+      - Detalhe Consignado GFD: extrai colaboradores e valores agrupados por nome
+      - DARF DCTFWeb (INSS + Terceiros + IRRF 0561): nº doc, recibo, linha digitável 48d e composição (Segurados, Patronal/RAT, Terceiros, IRRF 0561)
+    """
+    txt = texto or ""
+    up = txt.upper()
+    out: dict[str, Any] = {"arquivo": nome_arquivo, "tipo_detectado": "DESCONHECIDO"}
+
+    # Competência (11/2026 ou novembro/2026)
+    m_comp = re.search(r"(?:compet[eê]ncia|comp\.?\s*apura[çc][aã]o|PA)\s*[:\-]?\s*(\d{2}/\d{4})", txt, re.IGNORECASE)
+    if m_comp:
+        out["competencia"] = m_comp.group(1)
+    else:
+        for mes_nome, mes_num in MESES_EXTENSO.items():
+            m_ext = re.search(rf"\b{mes_nome}\s*/\s*(\d{{4}})\b", txt, re.IGNORECASE)
+            if m_ext:
+                out["competencia"] = f"{mes_num}/{m_ext.group(1)}"
+                break
+
+    # Vencimento
+    m_venc = re.search(
+        r"(?:pagar\s+(?:este\s+documento\s+)?at[eé]|vencimento(?:\s+da\s+guia)?|data\s+de\s+vencimento)\s*[:\-]?\s*(\d{2})/(\d{2})/(\d{4})",
+        txt,
+        re.IGNORECASE,
+    )
+    if m_venc:
+        out["dt_vencimento"] = f"{m_venc.group(3)}-{m_venc.group(2)}-{m_venc.group(1)}"
+
+    # 1) GFD — Guia do FGTS Digital ou Detalhe de Consignado
+    if "FGTS DIGITAL" in up or "GFD" in up or "CONSIGNADO" in up:
+        out["tipo_detectado"] = "GFD"
+        m_id = re.search(r"(?:identificador|n[úu]mero\s+da\s+guia)\s*[:\-]?\s*(\d{10,20}\-\d)", txt, re.IGNORECASE)
+        if m_id:
+            out["gfd_doc"] = m_id.group(1)
+        m_pix = re.search(r"(000201[0-9A-Za-z\.\-\s\/]{30,}6304[0-9A-Fa-f]{4})", txt)
+        if m_pix:
+            out["gfd_pix"] = re.sub(r"\s+", "", m_pix.group(1))
+        m_fgts = re.search(r"total\s+fgts\s*[:\-]?\s*((?:\d{1,3}(?:\.\d{3})+|\d+),\d{2})", txt, re.IGNORECASE)
+        if m_fgts:
+            out["gfd_fgts"] = float(_d(m_fgts.group(1)))
+        m_cons = re.search(r"total\s+consignado\s*[:\-]?\s*((?:\d{1,3}(?:\.\d{3})+|\d+),\d{2})", txt, re.IGNORECASE)
+        if m_cons:
+            out["gfd_consignado"] = float(_d(m_cons.group(1)))
+
+        # Extrai linhas da relação de trabalhadores consignados e agrupa por nome
+        consig_map: dict[str, Decimal] = {}
+        for m_row in re.finditer(
+            r"\d{2}/\d{4}\s+\d{2}/\d{2}/\d{4}\s+([A-ZÀ-Ú][A-ZÀ-Ú\s]{4,60}?)\s+\d{1,15}\s+\d{3}\.\d{3}\.\d{3}\-\d{2}.*?((?:\d{1,3}(?:\.\d{3})+|\d+),\d{2})\s*$",
+            txt,
+            re.MULTILINE,
+        ):
+            nome_c = re.sub(r"\s+", " ", m_row.group(1)).strip()
+            val_c = _d(m_row.group(2))
+            if val_c > 0:
+                consig_map[nome_c] = consig_map.get(nome_c, Decimal("0.00")) + val_c
+        if consig_map:
+            out["consignados"] = [{"nome": k, "valor": float(v)} for k, v in consig_map.items()]
+            if "gfd_consignado" not in out:
+                out["gfd_consignado"] = float(sum(consig_map.values(), Decimal("0.00")))
+        return out
+
+    # 2) DARF DCTFWeb (INSS + Terceiros + IRRF 0561)
+    if any(k in up for k in ("DCTFWEB", "CONTRIB PREV", "CONTRIBUIÇÃO TERCEIROS", "CONTRIBUICAO TERCEIROS", "0561", "1082", "1138")):
+        out["tipo_detectado"] = "DCTFWEB"
+        g_base = parse_guia_retencao_texto(txt, nome_arquivo)
+        if g_base.get("numero_documento"):
+            out["dctf_doc"] = g_base["numero_documento"]
+        if g_base.get("numero_recibo"):
+            out["dctf_recibo"] = g_base["numero_recibo"]
+        if g_base.get("linha_digitavel"):
+            out["dctf_barras"] = g_base["linha_digitavel"]
+
+        # Soma códigos de receita do DARF DCTFWeb
+        seg_cods = {"1082", "1099"}
+        pat_cods = {"1138", "1646"}
+        terc_cods = {"1170", "1176", "1181", "1184", "1191", "1196", "1200"}
+        irrf_cods = {"0561", "0588"}
+
+        seg_tot = Decimal("0.00")
+        pat_tot = Decimal("0.00")
+        terc_tot = Decimal("0.00")
+        irrf_tot = Decimal("0.00")
+
+        for m_cod in re.finditer(
+            r"\b(1082|1099|1138|1646|1170|1176|1181|1184|1191|1196|1200|0561|0588)\b[^\n]{3,90}?((?:\d{1,3}(?:\.\d{3})+|\d+),\d{2})",
+            txt,
+        ):
+            cod = m_cod.group(1)
+            v = _d(m_cod.group(2))
+            if cod in seg_cods:
+                seg_tot += v
+            elif cod in pat_cods:
+                pat_tot += v
+            elif cod in terc_cods:
+                terc_tot += v
+            elif cod in irrf_cods:
+                irrf_tot += v
+
+        # Alternativa: Recibo DCTFWeb (tabela "Totalização dos tributos apurados no período")
+        if seg_tot == 0:
+            m_s = re.search(r"segurados[^\d]{0,40}R?\$?\s*((?:\d{1,3}(?:\.\d{3})+|\d+),\d{2})", txt, re.IGNORECASE)
+            if m_s:
+                seg_tot = _d(m_s.group(1))
+        if pat_tot == 0:
+            m_p = re.search(r"patronal[^\d]{0,40}R?\$?\s*((?:\d{1,3}(?:\.\d{3})+|\d+),\d{2})", txt, re.IGNORECASE)
+            if m_p:
+                pat_tot = _d(m_p.group(1))
+        if terc_tot == 0:
+            m_t = re.search(r"outras\s+entidades\s+e\s+fundos[^\d]{0,40}R?\$?\s*((?:\d{1,3}(?:\.\d{3})+|\d+),\d{2})", txt, re.IGNORECASE)
+            if m_t:
+                terc_tot = _d(m_t.group(1))
+
+        if seg_tot > 0:
+            out["inss_segurados"] = float(seg_tot)
+        if pat_tot > 0:
+            out["inss_patronal"] = float(pat_tot)
+        if terc_tot > 0:
+            out["inss_terceiros"] = float(terc_tot)
+        if irrf_tot > 0:
+            out["irrf_0561"] = float(irrf_tot)
+        return out
+
+    return out
+
+
+def parse_encargos_folha_pdf(pdf_bytes: bytes, nome_arquivo: str = "") -> dict[str, Any]:
+    texto = extrair_texto_pdf_guia(pdf_bytes)
+    return parse_encargos_folha_texto(texto, nome_arquivo=nome_arquivo)

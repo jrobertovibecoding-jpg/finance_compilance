@@ -2,6 +2,7 @@
   "use strict";
 
   const API_ENC = "/api/v2/retencoes/lancar-encargos-folha";
+  const API_ENC_PDF = "/api/v2/retencoes/analisar-encargos-pdf";
   const UNIDADES_PADRAO = [
     "Boah - Matriz",
     "Boah - Barra",
@@ -67,7 +68,9 @@
               <div style="font-size:11px;opacity:0.88;">Lança 1 título por guia (conciliação OFX exata) com rateio automático por filial, separação do Consignado no DRE e histórico por colaborador</div>
             </div>
           </div>
-          <div style="display:flex;gap:7px;align-items:center;">
+          <div style="display:flex;gap:7px;align-items:center;flex-wrap:wrap;">
+            <input type="file" id="enc-input-pdfs" accept=".pdf,application/pdf" multiple style="display:none;">
+            <button type="button" id="enc-btn-ler-pdfs" title="Subir PDFs da DMF (GFD, Detalhe Consignado, DARF DCTFWeb, Recibo) para preencher tudo automaticamente" style="background:#059669;color:#fff;border:1px solid #34d399;border-radius:4px;padding:5px 11px;font-size:11px;font-weight:800;cursor:pointer;">📎 Ler PDFs (Auto-Preencher)</button>
             <button type="button" id="enc-btn-capa" style="background:#0f172a;color:#fff;border:1px solid rgba(255,255,255,0.25);border-radius:4px;padding:5px 11px;font-size:11px;font-weight:700;cursor:pointer;">🖨️ Capa p/ Físico (A4)</button>
             <button type="button" id="enc-btn-lancar" style="background:#10b981;color:#fff;border:none;border-radius:4px;padding:6px 13px;font-size:11.5px;font-weight:800;cursor:pointer;">🚀 Lançar no Contas a Pagar</button>
             <button type="button" id="enc-btn-fechar" style="background:rgba(255,255,255,0.18);color:#fff;border:none;border-radius:4px;padding:5px 10px;font-weight:700;cursor:pointer;">✕</button>
@@ -92,7 +95,7 @@
         </div>
 
         <!-- CORPO EM 2 COLUNAS -->
-        <div style="flex:1;overflow-y:auto;padding:13px 16px;display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+        <div style="flex:1;min-height:0;overflow-y:auto;padding:14px 16px;display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start;">
           <!-- COLUNA 1: GFD (FGTS DIGITAL + CONSIGNADO) -->
           <div style="background:#ffffff;border:1px solid #cbd5e1;border-top:3.5px solid #065f46;border-radius:6px;padding:12px 14px;display:flex;flex-direction:column;gap:10px;">
             <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -124,9 +127,12 @@
 
             <!-- Rateio FGTS por Filial -->
             <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:5px;padding:8px 10px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-                <span style="font-size:10.5px;font-weight:800;color:#0f172a;">Rateio FGTS por Filial (Relação de Trabalhadores)</span>
-                <button type="button" id="enc-add-gfd-filial" style="background:#fff;border:1px solid #cbd5e1;border-radius:4px;padding:2px 7px;font-size:10.5px;font-weight:700;cursor:pointer;">+ Filial</button>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:4px;flex-wrap:wrap;">
+                <span style="font-size:10.5px;font-weight:800;color:#0f172a;">Rateio FGTS por Filial</span>
+                <div style="display:flex;gap:4px;">
+                  <button type="button" id="enc-gfd-6lojas" style="background:#ecfdf5;border:1px solid #86efac;color:#065f46;border-radius:4px;padding:2px 7px;font-size:10px;font-weight:700;cursor:pointer;">⚡ 6 Lojas</button>
+                  <button type="button" id="enc-add-gfd-filial" style="background:#fff;border:1px solid #cbd5e1;border-radius:4px;padding:2px 7px;font-size:10.5px;font-weight:700;cursor:pointer;">+ Filial</button>
+                </div>
               </div>
               <div id="enc-gfd-filiais-wrap"></div>
               <div id="enc-gfd-filiais-check" style="font-size:10.5px;font-weight:700;margin-top:5px;"></div>
@@ -134,9 +140,12 @@
 
             <!-- Detalhamento Consignado por Colaborador -->
             <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:5px;padding:8px 10px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-                <span style="font-size:10.5px;font-weight:800;color:#92400e;">Colaboradores com Consignado (vai p/ histórico individual)</span>
-                <button type="button" id="enc-add-gfd-consig" style="background:#fff;border:1px solid #fcd34d;border-radius:4px;padding:2px 7px;font-size:10.5px;font-weight:700;cursor:pointer;color:#92400e;">+ Colaborador</button>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:4px;flex-wrap:wrap;">
+                <span style="font-size:10.5px;font-weight:800;color:#92400e;">Colaboradores com Consignado</span>
+                <div style="display:flex;gap:4px;">
+                  <button type="button" id="enc-agrupar-consig" title="Soma automaticamente contratos repetidos do mesmo colaborador em 1 linha" style="background:#fff;border:1px solid #f59e0b;border-radius:4px;padding:2px 7px;font-size:10px;font-weight:700;cursor:pointer;color:#92400e;">⚡ Agrupar por Nome</button>
+                  <button type="button" id="enc-add-gfd-consig" style="background:#fff;border:1px solid #fcd34d;border-radius:4px;padding:2px 7px;font-size:10.5px;font-weight:700;cursor:pointer;color:#92400e;">+ Colaborador</button>
+                </div>
               </div>
               <div id="enc-gfd-consig-wrap"></div>
               <div id="enc-gfd-consig-check" style="font-size:10.5px;font-weight:700;margin-top:5px;"></div>
@@ -189,9 +198,13 @@
 
             <!-- Rateio INSS+Terceiros por Filial -->
             <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:5px;padding:8px 10px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-                <span style="font-size:10.5px;font-weight:800;color:#0f172a;">Rateio INSS + Terceiros por Filial (21405)</span>
-                <button type="button" id="enc-add-inss-filial" style="background:#fff;border:1px solid #cbd5e1;border-radius:4px;padding:2px 7px;font-size:10.5px;font-weight:700;cursor:pointer;">+ Filial</button>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:4px;flex-wrap:wrap;">
+                <span style="font-size:10.5px;font-weight:800;color:#0f172a;">Rateio INSS + Terceiros (21405)</span>
+                <div style="display:flex;gap:4px;">
+                  <button type="button" id="enc-inss-copiar-fgts" title="Calcula automaticamente o rateio do INSS na mesma proporção das filiais do FGTS" style="background:#ecfdf5;border:1px solid #86efac;color:#065f46;border-radius:4px;padding:2px 7px;font-size:10px;font-weight:700;cursor:pointer;">⚡ Copiar % do FGTS</button>
+                  <button type="button" id="enc-inss-6lojas" style="background:#f1f5f9;border:1px solid #cbd5e1;color:#0f172a;border-radius:4px;padding:2px 7px;font-size:10px;font-weight:700;cursor:pointer;">⚡ 6 Lojas</button>
+                  <button type="button" id="enc-add-inss-filial" style="background:#fff;border:1px solid #cbd5e1;border-radius:4px;padding:2px 7px;font-size:10.5px;font-weight:700;cursor:pointer;">+ Filial</button>
+                </div>
               </div>
               <div id="enc-inss-filiais-wrap"></div>
               <div id="enc-inss-filiais-check" style="font-size:10.5px;font-weight:700;margin-top:5px;"></div>
@@ -214,6 +227,10 @@
     document.body.appendChild(modal);
 
     document.getElementById("enc-btn-fechar").addEventListener("click", fecharModalEncargosFolha);
+    document.getElementById("enc-btn-ler-pdfs").addEventListener("click", () => {
+      document.getElementById("enc-input-pdfs").click();
+    });
+    document.getElementById("enc-input-pdfs").addEventListener("change", importarPdfsEncargos);
     document.getElementById("enc-btn-capa").addEventListener("click", imprimirCapaEncargos);
     document.getElementById("enc-btn-lancar").addEventListener("click", lancarEncargos);
 
@@ -222,13 +239,55 @@
       document.getElementById(id).addEventListener("change", recalcularTudo);
     });
 
+    document.getElementById("enc-gfd-6lojas").addEventListener("click", () => {
+      _gfdFiliais = UNIDADES_PADRAO.map((u) => ({ unidade: u, valor: 0 }));
+      renderListas();
+    });
     document.getElementById("enc-add-gfd-filial").addEventListener("click", () => {
       _gfdFiliais.push({ unidade: UNIDADES_PADRAO[_gfdFiliais.length % UNIDADES_PADRAO.length], valor: 0 });
       renderListas();
     });
+    document.getElementById("enc-agrupar-consig").addEventListener("click", () => {
+      const mapa = new Map();
+      _gfdConsignados.forEach((r) => {
+        const nm = (r.nome || "").trim().toUpperCase();
+        const v = Number(r.valor || 0);
+        if (!nm && v <= 0) return;
+        mapa.set(nm || "COLABORADOR", Number(((mapa.get(nm || "COLABORADOR") || 0) + v).toFixed(2)));
+      });
+      if (mapa.size) {
+        _gfdConsignados = Array.from(mapa.entries()).map(([nome, valor]) => ({ nome, valor }));
+        renderListas();
+        toast(`Consignados agrupados em ${_gfdConsignados.length} colaborador(es)!`, "sucesso");
+      }
+    });
     document.getElementById("enc-add-gfd-consig").addEventListener("click", () => {
       _gfdConsignados.push({ nome: "", valor: 0 });
       renderListas();
+    });
+    document.getElementById("enc-inss-6lojas").addEventListener("click", () => {
+      _dctfInssFiliais = UNIDADES_PADRAO.map((u) => ({ unidade: u, valor: 0 }));
+      renderListas();
+    });
+    document.getElementById("enc-inss-copiar-fgts").addEventListener("click", () => {
+      const inssTot = Number((num("enc-inss-seg") + num("enc-inss-pat") + num("enc-inss-terc")).toFixed(2));
+      const baseGf = _gfdFiliais.filter((r) => Number(r.valor || 0) > 0);
+      const somaGf = baseGf.reduce((a, r) => a + Number(r.valor || 0), 0);
+      if (inssTot <= 0 || somaGf <= 0) {
+        toast("Preencha o INSS acima e o rateio das lojas no FGTS primeiro.", "erro");
+        return;
+      }
+      let acum = 0;
+      _dctfInssFiliais = baseGf.map((r, idx) => {
+        if (idx === baseGf.length - 1) {
+          return { unidade: r.unidade, valor: Number((inssTot - acum).toFixed(2)) };
+        }
+        const v = Number(((Number(r.valor) / somaGf) * inssTot).toFixed(2));
+        acum = Number((acum + v).toFixed(2));
+        return { unidade: r.unidade, valor: v };
+      });
+      renderListas();
+      toast("Rateio do INSS calculado automaticamente na proporção das lojas do FGTS!", "sucesso");
     });
     document.getElementById("enc-add-inss-filial").addEventListener("click", () => {
       _dctfInssFiliais.push({ unidade: UNIDADES_PADRAO[_dctfInssFiliais.length % UNIDADES_PADRAO.length], valor: 0 });
@@ -238,6 +297,54 @@
       _dctfIrrfLinhas.push({ unidade: UNIDADES_PADRAO[_dctfIrrfLinhas.length % UNIDADES_PADRAO.length], funcionario: "", valor: 0 });
       renderListas();
     });
+  }
+
+  async function importarPdfsEncargos(ev) {
+    const files = Array.from(ev.target.files || []);
+    ev.target.value = "";
+    if (!files.length) return;
+    const btn = document.getElementById("enc-btn-ler-pdfs");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "⏳ Lendo PDFs...";
+    }
+    const fd = new FormData();
+    files.forEach((f) => fd.append("files", f));
+    try {
+      const resp = await reqAuth(API_ENC_PDF, { method: "POST", body: fd });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data.success) throw new Error(data.detail || "Falha ao ler PDFs");
+      const d = data.dados || {};
+      const setV = (id, val) => {
+        const el = document.getElementById(id);
+        if (el && val !== undefined && val !== null && val !== "" && val !== 0) el.value = val;
+      };
+      setV("enc-comp", d.competencia);
+      setV("enc-venc", d.dt_vencimento);
+      setV("enc-gfd-doc", d.gfd_doc);
+      setV("enc-gfd-pix", d.gfd_pix);
+      if (d.gfd_fgts > 0) setV("enc-gfd-fgts", Number(d.gfd_fgts).toFixed(2));
+      if (d.gfd_consignado > 0) setV("enc-gfd-consig", Number(d.gfd_consignado).toFixed(2));
+      if (Array.isArray(d.consignados) && d.consignados.length) {
+        _gfdConsignados = d.consignados.map((c) => ({ nome: c.nome, valor: Number(c.valor || 0) }));
+      }
+      setV("enc-dctf-doc", d.dctf_doc);
+      setV("enc-dctf-recibo", d.dctf_recibo);
+      setV("enc-dctf-barras", d.dctf_barras);
+      if (d.inss_segurados > 0) setV("enc-inss-seg", Number(d.inss_segurados).toFixed(2));
+      if (d.inss_patronal > 0) setV("enc-inss-pat", Number(d.inss_patronal).toFixed(2));
+      if (d.inss_terceiros > 0) setV("enc-inss-terc", Number(d.inss_terceiros).toFixed(2));
+      if (d.irrf_0561 > 0) setV("enc-irrf-0561", Number(d.irrf_0561).toFixed(2));
+      renderListas();
+      toast(`${(d.arquivos_lidos || []).length} PDF(s) lido(s) e preenchido(s) automaticamente!`, "sucesso");
+    } catch (err) {
+      toast("Erro ao ler PDFs: " + err.message, "erro");
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "📎 Ler PDFs (Auto-Preencher)";
+      }
+    }
   }
 
   function renderListas() {

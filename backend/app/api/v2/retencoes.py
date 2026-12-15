@@ -11,7 +11,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from ...core.auth_v2 import TenantContext, require_v2_roles
-from ...core.darf_retencoes import associar_guia_a_retencoes, parse_guia_retencao_pdf
+from ...core.darf_retencoes import associar_guia_a_retencoes, parse_encargos_folha_pdf, parse_guia_retencao_pdf
 from ...db.models import CentroCusto, Empresa, PlanoConta, Titulo, TituloImposto, TituloRateio
 from ...db.session import get_db
 from .deps import extrair_ip, registrar_audit_v2, to_dec
@@ -422,3 +422,51 @@ def lancar_encargos_folha(
         "lancados": lancados,
         "duplicados": duplicados,
     }
+
+
+@router.post("/analisar-encargos-pdf")
+async def analisar_encargos_folha_pdf(
+    files: List[UploadFile] = File(...),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+):
+    """Lê 1 ou vários PDFs (GFD, Detalhe Consignado, DARF DCTFWeb, Recibo) e consolida tudo pronto para preencher o modal."""
+    consolidado: dict[str, Any] = {
+        "competencia": "",
+        "dt_vencimento": "",
+        "gfd_doc": "",
+        "gfd_pix": "",
+        "gfd_fgts": 0.0,
+        "gfd_consignado": 0.0,
+        "consignados": [],
+        "dctf_doc": "",
+        "dctf_recibo": "",
+        "dctf_barras": "",
+        "inss_segurados": 0.0,
+        "inss_patronal": 0.0,
+        "inss_terceiros": 0.0,
+        "irrf_0561": 0.0,
+        "arquivos_lidos": [],
+    }
+    consig_agg: dict[str, float] = {}
+
+    for up in files:
+        raw = await up.read()
+        if not raw:
+            continue
+        fname = (up.filename or "encargo.pdf").strip()
+        d = parse_encargos_folha_pdf(raw, nome_arquivo=fname)
+        consolidado["arquivos_lidos"].append({"arquivo": fname, "tipo": d.get("tipo_detectado")})
+        for k in ("competencia", "dt_vencimento", "gfd_doc", "gfd_pix", "dctf_doc", "dctf_recibo", "dctf_barras"):
+            if d.get(k) and not consolidado[k]:
+                consolidado[k] = d[k]
+        for k in ("gfd_fgts", "gfd_consignado", "inss_segurados", "inss_patronal", "inss_terceiros", "irrf_0561"):
+            if d.get(k) and float(d[k]) > 0:
+                consolidado[k] = max(float(consolidado[k]), float(d[k]))
+        for c in d.get("consignados") or []:
+            nm = str(c["nome"]).strip()
+            consig_agg[nm] = round(consig_agg.get(nm, 0.0) + float(c["valor"]), 2)
+
+    if consig_agg:
+        consolidado["consignados"] = [{"nome": k, "valor": v} for k, v in consig_agg.items()]
+
+    return {"success": True, "dados": consolidado}
