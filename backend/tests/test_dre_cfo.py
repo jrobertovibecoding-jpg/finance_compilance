@@ -181,3 +181,23 @@ def test_fluxo_completo_dre_cfo_cascata_regimes_e_exportacao(client):
     assert exp_html.status_code == 200
     assert "EBITDA" in exp_html.text
     assert "DRE Gerencial" in exp_html.text
+
+    # 6. Padronizar árvore oficial de 20 Centros de Custo (101..307) + Orçamento (Budget) + Visão no DRE
+    seed_cc = client.post("/api/v2/centros-custo/padronizar-estrutura", headers=headers)
+    assert seed_cc.status_code == 200, seed_cc.text
+    assert seed_cc.json()["criados"] == 20
+    cc_mkt = next(c for c in seed_cc.json()["centros_custo"] if c["codigo"] == "301")
+
+    upd_cc = client.put(
+        f"/api/v2/centros-custo/{cc_mkt['id']}",
+        headers=headers,
+        json={"orcamento_mensal": 10000.00, "responsavel": "Gestora Marketing"},
+    )
+    assert upd_cc.status_code == 200, upd_cc.text
+    assert upd_cc.json()["centro_custo"]["orcamento_mensal"] == 10000.0
+
+    dre_cc = client.get("/api/v2/relatorios/dre-gerencial?ano=2026&mes=11&regime=COMPETENCIA", headers=headers)
+    assert dre_cc.status_code == 200
+    vis = dre_cc.json()["dre"]["visao_centros_custo"]
+    assert vis["sem_classificacao_qtd"] == 7
+    assert any(ln["codigo"] == "301" and ln["orcamento_mensal"] == 10000.0 for ln in vis["linhas"])

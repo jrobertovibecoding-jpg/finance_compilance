@@ -39,6 +39,39 @@ from pypdf import PdfReader
 
 MESES_PT = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"]
 
+CENTROS_CUSTO_OFICIAIS: list[dict[str, str]] = [
+    # Bloco 100 — Centros de Lucro (Lojas & Canais de Venda)
+    {"codigo": "101", "nome": "Loja Boah - Barra", "tipo_unidade": "LOJA_SHOPPING", "bloco": "LOJAS_CANAIS", "responsavel": "Gerência Barra"},
+    {"codigo": "102", "nome": "Loja Boah - SDB", "tipo_unidade": "LOJA_SHOPPING", "bloco": "LOJAS_CANAIS", "responsavel": "Gerência SDB"},
+    {"codigo": "103", "nome": "Loja Boah - Paseo", "tipo_unidade": "LOJA_SHOPPING", "bloco": "LOJAS_CANAIS", "responsavel": "Gerência Paseo"},
+    {"codigo": "104", "nome": "Loja Boah - Vilas", "tipo_unidade": "LOJA_RUA", "bloco": "LOJAS_CANAIS", "responsavel": "Gerência Vilas"},
+    {"codigo": "105", "nome": "Loja Boah - Horto Florestal", "tipo_unidade": "LOJA_RUA", "bloco": "LOJAS_CANAIS", "responsavel": "Gerência Horto"},
+    {"codigo": "106", "nome": "E-commerce & Direct (Olist Vnda)", "tipo_unidade": "ECOMMERCE", "bloco": "LOJAS_CANAIS", "responsavel": "E-commerce"},
+    {"codigo": "107", "nome": "Solar", "tipo_unidade": "UNIDADE_NEGOCIO", "bloco": "LOJAS_CANAIS", "responsavel": "Operação Solar"},
+    # Bloco 200 — Cadeia de Produto & Operação (Fábrica / Atelier)
+    {"codigo": "201", "nome": "Estilo / Desenvolvimento de Produto", "tipo_unidade": "DEPARTAMENTO", "bloco": "PRODUTO_OPERACAO", "responsavel": "Estilo"},
+    {"codigo": "202", "nome": "Planejamento (PCP)", "tipo_unidade": "DEPARTAMENTO", "bloco": "PRODUTO_OPERACAO", "responsavel": "Planejamento"},
+    {"codigo": "203", "nome": "Compras", "tipo_unidade": "DEPARTAMENTO", "bloco": "PRODUTO_OPERACAO", "responsavel": "Compras"},
+    {"codigo": "204", "nome": "Produção (Atelier & Facção)", "tipo_unidade": "ATELIER", "bloco": "PRODUTO_OPERACAO", "responsavel": "Produção"},
+    {"codigo": "205", "nome": "Suprimentos / Almoxarifado", "tipo_unidade": "DEPARTAMENTO", "bloco": "PRODUTO_OPERACAO", "responsavel": "Suprimentos"},
+    {"codigo": "206", "nome": "Logística & Expedição", "tipo_unidade": "DEPARTAMENTO", "bloco": "PRODUTO_OPERACAO", "responsavel": "Logística"},
+    # Bloco 300 — Estrutura Corporativa & Crescimento
+    {"codigo": "301", "nome": "Marketing & Branding", "tipo_unidade": "DEPARTAMENTO", "bloco": "CORPORATIVO_GESTAO", "responsavel": "Marketing"},
+    {"codigo": "302", "nome": "Comercial / Gestão de Rede", "tipo_unidade": "DEPARTAMENTO", "bloco": "CORPORATIVO_GESTAO", "responsavel": "Comercial"},
+    {"codigo": "303", "nome": "Adm / Financeiro", "tipo_unidade": "ADMINISTRATIVO", "bloco": "CORPORATIVO_GESTAO", "responsavel": "Financeiro"},
+    {"codigo": "304", "nome": "DP / Gente & Gestão", "tipo_unidade": "DEPARTAMENTO", "bloco": "CORPORATIVO_GESTAO", "responsavel": "DP / RH"},
+    {"codigo": "305", "nome": "TI & Sistemas", "tipo_unidade": "DEPARTAMENTO", "bloco": "CORPORATIVO_GESTAO", "responsavel": "TI"},
+    {"codigo": "306", "nome": "Diretoria (Sócia)", "tipo_unidade": "DIRETORIA", "bloco": "CORPORATIVO_GESTAO", "responsavel": "Diretoria"},
+    {"codigo": "307", "nome": "Corporativo / Sede (Rateio Geral)", "tipo_unidade": "MATRIZ", "bloco": "CORPORATIVO_GESTAO", "responsavel": "Corporativo"},
+]
+
+BLOCOS_CCUSTO_ROTULOS = {
+    "LOJAS_CANAIS": "Bloco 100 — Centros de Lucro (Lojas & Canais)",
+    "PRODUTO_OPERACAO": "Bloco 200 — Cadeia de Produto & Operação",
+    "CORPORATIVO_GESTAO": "Bloco 300 — Estrutura Corporativa & Gestão",
+    "OUTROS": "Sem Classificação / Outros",
+}
+
 _CATS_CACHE: Optional[dict[str, dict[str, str]]] = None
 
 
@@ -497,6 +530,161 @@ def montar_dre_gerencial(
         "meses_labels": MESES_PT,
         "kpis": kpis,
         "linhas": linhas,
+    }
+
+
+def montar_visao_centros_custo(
+    *,
+    mes: Optional[int],
+    centros_cadastrados: list[dict[str, Any]],
+    lancamentos_saida: list[dict[str, Any]],
+    receitas_mensais: list[dict[str, Any]],
+    receita_bruta_total: Decimal,
+) -> dict[str, Any]:
+    """
+    Gera o painel estratégico por Centro de Custo (Blocos 100/200/300):
+      - Realizado (Mês / YTD), Orçamento Mensal (Budget), Consumo % e Semáforo
+      - % sobre a Receita Bruta Total da empresa (peso de cada departamento)
+      - Receita própria e Resultado da Loja para o Bloco 100
+      - Alerta de lançamentos sem Centro de Custo
+    """
+    por_cc_m: dict[str, Decimal] = {}
+    por_cc_ytd: dict[str, Decimal] = {}
+    por_cc_qtd: dict[str, int] = {}
+    total_saidas_ref = Decimal("0.00")
+
+    for it in lancamentos_saida:
+        cc_id = it.get("centro_custo_id") or "SEM_CC"
+        val = _d(it.get("valor"))
+        m = int(it.get("mes") or 0)
+        por_cc_ytd[cc_id] = por_cc_ytd.get(cc_id, Decimal("0.00")) + val
+        if mes is None or m == mes:
+            por_cc_m[cc_id] = por_cc_m.get(cc_id, Decimal("0.00")) + val
+            por_cc_qtd[cc_id] = por_cc_qtd.get(cc_id, 0) + 1
+            total_saidas_ref += val
+
+    # Mapeia receita por loja/canal normalizado para cruzar com Bloco 100
+    rec_por_canal: dict[str, Decimal] = {}
+    for rm in receitas_mensais:
+        m = int(rm.get("mes") or 0)
+        if mes is not None and m != mes:
+            continue
+        canal_norm = _normalizar_nome_loja_receita(str(rm.get("canal_loja") or "")) or _norm_upper(str(rm.get("canal_loja") or ""))
+        rec_por_canal[canal_norm] = rec_por_canal.get(canal_norm, Decimal("0.00")) + _d(rm.get("receita_bruta"))
+
+    linhas_out: list[dict[str, Any]] = []
+    vistos: set[str] = set()
+    fator_meses = Decimal("1") if mes else Decimal("12")
+
+    for cc in centros_cadastrados:
+        cid = cc["id"]
+        vistos.add(cid)
+        real_val = por_cc_m.get(cid, Decimal("0.00"))
+        ytd_val = por_cc_ytd.get(cid, Decimal("0.00"))
+        qtd = por_cc_qtd.get(cid, 0)
+        orc_mensal = _d(cc.get("orcamento_mensal"))
+        orc_periodo = (orc_mensal * fator_meses).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+        consumo_pct: Optional[float] = None
+        semaforo = "SEM_META"
+        if orc_periodo > 0:
+            consumo_pct = _pct(real_val, orc_periodo)
+            if real_val > orc_periodo:
+                semaforo = "ESTOURADO"
+            elif consumo_pct is not None and consumo_pct >= 80.0:
+                semaforo = "ALERTA_80"
+            else:
+                semaforo = "OK"
+
+        # Tenta vincular receita própria se for Bloco 100
+        rec_loja = Decimal("0.00")
+        if cc.get("bloco") == "LOJAS_CANAIS":
+            chave_loja = _normalizar_nome_loja_receita(cc.get("nome", "")) or ""
+            if chave_loja and chave_loja in rec_por_canal:
+                rec_loja = rec_por_canal[chave_loja]
+
+        linhas_out.append({
+            "id": cid,
+            "codigo": cc.get("codigo", ""),
+            "nome": cc.get("nome", ""),
+            "bloco": cc.get("bloco") or "LOJAS_CANAIS",
+            "bloco_label": BLOCOS_CCUSTO_ROTULOS.get(cc.get("bloco") or "LOJAS_CANAIS", "Outros"),
+            "responsavel": cc.get("responsavel") or "",
+            "orcamento_mensal": float(orc_mensal),
+            "orcamento_periodo": float(orc_periodo),
+            "realizado": float(real_val),
+            "ytd": float(ytd_val),
+            "desvio": float((orc_periodo - real_val).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)) if orc_periodo > 0 else None,
+            "consumo_pct": consumo_pct,
+            "semaforo": semaforo,
+            "pct_receita": _pct(real_val, receita_bruta_total),
+            "pct_despesas": _pct(real_val, total_saidas_ref),
+            "qtd_lancamentos": qtd,
+            "receita_propria": float(rec_loja) if rec_loja > 0 else None,
+            "resultado_unidade": float((rec_loja - real_val).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)) if rec_loja > 0 else None,
+        })
+
+    # Lançamentos sem Centro de Custo (alerta de governança!)
+    sem_cc_val = por_cc_m.get("SEM_CC", Decimal("0.00"))
+    sem_cc_qtd = por_cc_qtd.get("SEM_CC", 0)
+    if sem_cc_val > 0 or sem_cc_qtd > 0:
+        linhas_out.append({
+            "id": None,
+            "codigo": "---",
+            "nome": "Sem Centro de Custo (Pendente Classificação)",
+            "bloco": "OUTROS",
+            "bloco_label": BLOCOS_CCUSTO_ROTULOS["OUTROS"],
+            "responsavel": "Financeiro",
+            "orcamento_mensal": 0.0,
+            "orcamento_periodo": 0.0,
+            "realizado": float(sem_cc_val),
+            "ytd": float(por_cc_ytd.get("SEM_CC", Decimal("0.00"))),
+            "desvio": None,
+            "consumo_pct": None,
+            "semaforo": "SEM_CLASSIFICACAO",
+            "pct_receita": _pct(sem_cc_val, receita_bruta_total),
+            "pct_despesas": _pct(sem_cc_val, total_saidas_ref),
+            "qtd_lancamentos": sem_cc_qtd,
+            "receita_propria": None,
+            "resultado_unidade": None,
+        })
+
+    # Resumo por bloco
+    blocos_resumo: dict[str, dict[str, Any]] = {}
+    for ln in linhas_out:
+        b = ln["bloco"]
+        acc = blocos_resumo.setdefault(
+            b,
+            {
+                "bloco": b,
+                "label": ln["bloco_label"],
+                "realizado": Decimal("0.00"),
+                "orcamento": Decimal("0.00"),
+                "qtd_centros": 0,
+            },
+        )
+        acc["realizado"] += _d(ln["realizado"])
+        acc["orcamento"] += _d(ln["orcamento_periodo"])
+        acc["qtd_centros"] += 1
+
+    blocos_out = [
+        {
+            "bloco": k,
+            "label": v["label"],
+            "realizado": float(v["realizado"]),
+            "orcamento": float(v["orcamento"]),
+            "pct_receita": _pct(v["realizado"], receita_bruta_total),
+            "qtd_centros": v["qtd_centros"],
+        }
+        for k, v in blocos_resumo.items()
+    ]
+
+    return {
+        "linhas": linhas_out,
+        "blocos": blocos_out,
+        "total_realizado": float(total_saidas_ref),
+        "sem_classificacao_valor": float(sem_cc_val),
+        "sem_classificacao_qtd": sem_cc_qtd,
     }
 
 

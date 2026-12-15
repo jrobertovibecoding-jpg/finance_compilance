@@ -69,6 +69,9 @@ class CentroCusto(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     codigo: Mapped[str] = mapped_column(String(30), nullable=False)
     nome: Mapped[str] = mapped_column(String(150), nullable=False)
     tipo_unidade: Mapped[str] = mapped_column(String(40), default="LOJA_SHOPPING", nullable=False)
+    bloco: Mapped[str] = mapped_column(String(40), default="LOJAS_CANAIS", nullable=False)
+    orcamento_mensal: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    responsavel: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     ativo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     empresa: Mapped["Empresa"] = relationship(back_populates="centros_custo")

@@ -2,8 +2,10 @@
   "use strict";
 
   const DRE_API = "/api/v2/relatorios";
+  const CC_API = "/api/v2/centros-custo";
   let _dreAtual = null;
   let _receitasAtual = [];
+  let _abaAtual = "cascata"; // cascata | ccusto
   let _abertosSec = new Set(["1", "2", "4", "5", "7"]);
   let _abertosGrp = new Set();
 
@@ -160,15 +162,26 @@
             </div>
             <div>
               <label class="dre-lbl">Empresa / Filial</label>
-              <select id="dre-f-empresa" class="dre-inp" style="min-width:170px;">
+              <select id="dre-f-empresa" class="dre-inp" style="min-width:150px;">
                 <option value="">Todas as Empresas</option>
               </select>
             </div>
-            <button type="button" id="dre-btn-atualizar" class="dre-btn" style="background:#1e3a8a;color:#fff;">🔄 Atualizar DRE</button>
-            <div style="margin-left:auto;display:flex;gap:6px;">
-              <button type="button" id="dre-btn-xlsx" class="dre-btn" style="background:#15803d;color:#fff;">📊 Exportar Excel (.xlsx)</button>
-              <button type="button" id="dre-btn-pdf" class="dre-btn" style="background:#0f172a;color:#fff;">🖨️ Imprimir / PDF</button>
+            <div>
+              <label class="dre-lbl">Centro de Custo</label>
+              <select id="dre-f-ccusto" class="dre-inp" style="min-width:170px;">
+                <option value="">Todos os Centros</option>
+              </select>
             </div>
+            <button type="button" id="dre-btn-atualizar" class="dre-btn" style="background:#1e3a8a;color:#fff;">🔄 Atualizar</button>
+            <div style="margin-left:auto;display:flex;gap:6px;">
+              <button type="button" id="dre-btn-xlsx" class="dre-btn" style="background:#15803d;color:#fff;">📊 Excel</button>
+              <button type="button" id="dre-btn-pdf" class="dre-btn" style="background:#0f172a;color:#fff;">🖨️ PDF</button>
+            </div>
+          </div>
+
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            <button type="button" id="dre-tab-cascata" class="dre-btn" style="background:#1e3a8a;color:#fff;">📊 DRE em Cascata</button>
+            <button type="button" id="dre-tab-ccusto" class="dre-btn" style="background:#e2e8f0;color:#1e293b;">🏢 Centros de Custo &amp; Orçamento (Budget)</button>
           </div>
 
           <div id="dre-painel-receitas" class="dre-bar" style="display:none;flex-direction:column;align-items:stretch;border-color:#10b981;background:#ecfdf5;">
@@ -212,14 +225,45 @@
 
           <div class="dre-kpis" id="dre-kpis"></div>
 
-          <div class="dre-tbl-wrap">
-            <table>
-              <thead id="dre-thead"></thead>
-              <tbody id="dre-tbody"></tbody>
-            </table>
+          <div id="dre-pane-cascata">
+            <div class="dre-tbl-wrap">
+              <table>
+                <thead id="dre-thead"></thead>
+                <tbody id="dre-tbody"></tbody>
+              </table>
+            </div>
+            <div id="dre-drill-box" class="dre-drill" style="margin-top:8px;"></div>
           </div>
 
-          <div id="dre-drill-box" class="dre-drill"></div>
+          <div id="dre-pane-ccusto" style="display:none;flex-direction:column;gap:10px;">
+            <div class="dre-bar" style="justify-content:space-between;align-items:center;">
+              <div>
+                <strong style="font-size:12px;color:#0f172a;">🏢 Gestão Estratégica por Centro de Custo (Blocos 100 / 200 / 300)</strong>
+                <div style="font-size:10.5px;color:#475569;">Defina o orçamento mensal (Budget) de cada área/loja e acompanhe o peso (%) sobre a Receita Bruta.</div>
+              </div>
+              <button type="button" id="dre-btn-seed-cc" class="dre-btn" style="background:#4338ca;color:#fff;">✨ Padronizar Árvore Oficial (20 Centros 101..307)</button>
+            </div>
+            <div id="dre-cc-alerta-sem" style="display:none;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;border-radius:6px;padding:8px 11px;font-size:11.5px;font-weight:700;"></div>
+            <div class="dre-kpis" id="dre-cc-blocos-kpis"></div>
+            <div class="dre-tbl-wrap" style="max-height:46vh;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Cód.</th>
+                    <th>Centro de Custo / Bloco</th>
+                    <th>Responsável</th>
+                    <th class="num">Realizado</th>
+                    <th class="num">% Receita</th>
+                    <th class="num">Orçamento Mensal (R$)</th>
+                    <th class="num">Consumo / Semáforo</th>
+                    <th class="num">Receita / Result. Loja</th>
+                    <th>Ações</th>
+                  </tr>
+                </thead>
+                <tbody id="dre-tbody-ccusto"></tbody>
+              </table>
+            </div>
+          </div>
         </div>
       </div>
     `;
@@ -230,10 +274,14 @@
       p.style.display = p.style.display === "none" ? "flex" : "none";
       if (p.style.display === "flex") carregarReceitas();
     });
+    document.getElementById("dre-tab-cascata").addEventListener("click", () => alternarAbaDre("cascata"));
+    document.getElementById("dre-tab-ccusto").addEventListener("click", () => alternarAbaDre("ccusto"));
+    document.getElementById("dre-btn-seed-cc").addEventListener("click", padronizarCentrosCusto);
     document.getElementById("dre-btn-atualizar").addEventListener("click", carregarDre);
     document.getElementById("dre-f-mes").addEventListener("change", carregarDre);
     document.getElementById("dre-f-regime").addEventListener("change", carregarDre);
     document.getElementById("dre-f-empresa").addEventListener("change", carregarDre);
+    document.getElementById("dre-f-ccusto").addEventListener("change", carregarDre);
     document.getElementById("dre-btn-xlsx").addEventListener("click", () => exportarDre("xlsx"));
     document.getElementById("dre-btn-pdf").addEventListener("click", () => exportarDre("html"));
     document.getElementById("dre-btn-salvar-rec").addEventListener("click", salvarReceitaManual);
@@ -245,15 +293,41 @@
     });
   }
 
+  function alternarAbaDre(aba) {
+    _abaAtual = aba;
+    const pCasc = document.getElementById("dre-pane-cascata");
+    const pCc = document.getElementById("dre-pane-ccusto");
+    const bCasc = document.getElementById("dre-tab-cascata");
+    const bCc = document.getElementById("dre-tab-ccusto");
+    if (aba === "ccusto") {
+      pCasc.style.display = "none";
+      pCc.style.display = "flex";
+      bCc.style.background = "#1e3a8a";
+      bCc.style.color = "#fff";
+      bCasc.style.background = "#e2e8f0";
+      bCasc.style.color = "#1e293b";
+      if (_dreAtual) renderizarCentrosCusto(_dreAtual);
+    } else {
+      pCc.style.display = "none";
+      pCasc.style.display = "block";
+      bCasc.style.background = "#1e3a8a";
+      bCasc.style.color = "#fff";
+      bCc.style.background = "#e2e8f0";
+      bCc.style.color = "#1e293b";
+    }
+  }
+
   function obterParamsQuery() {
     const ano = document.getElementById("dre-f-ano").value || new Date().getFullYear();
     const mes = document.getElementById("dre-f-mes").value;
     const regime = document.getElementById("dre-f-regime").value || "COMPETENCIA";
     const emp = document.getElementById("dre-f-empresa").value;
+    const cc = document.getElementById("dre-f-ccusto").value;
     const qs = new URLSearchParams({ ano: String(ano), regime });
     if (mes) qs.set("mes", String(mes));
     if (emp) qs.set("empresa_id", emp);
-    return { ano: Number(ano), mes: mes ? Number(mes) : null, regime, emp, qs: qs.toString() };
+    if (cc) qs.set("centro_custo_id", cc);
+    return { ano: Number(ano), mes: mes ? Number(mes) : null, regime, emp, cc, qs: qs.toString() };
   }
 
   async function carregarDre() {
@@ -270,8 +344,10 @@
     }
     _dreAtual = data.dre;
     preencherEmpresas(_dreAtual.empresas || []);
+    preencherCentrosCusto(_dreAtual.centros_custo || []);
     renderizarKpis(_dreAtual);
     renderizarTabela(_dreAtual);
+    renderizarCentrosCusto(_dreAtual);
     setMsg("", "info");
   }
 
@@ -284,6 +360,136 @@
       opt.textContent = e.nome;
       sel.appendChild(opt);
     });
+  }
+
+  function preencherCentrosCusto(centros) {
+    const sel = document.getElementById("dre-f-ccusto");
+    if (!sel) return;
+    const valAtual = sel.value;
+    sel.innerHTML = `<option value="">Todos os Centros</option>`;
+    centros.forEach((c) => {
+      const opt = document.createElement("option");
+      opt.value = c.id;
+      opt.textContent = `${c.codigo} - ${c.nome}`;
+      sel.appendChild(opt);
+    });
+    if (valAtual) sel.value = valAtual;
+  }
+
+  function renderizarCentrosCusto(dre) {
+    const visao = dre && dre.visao_centros_custo;
+    if (!visao) return;
+
+    const alertaEl = document.getElementById("dre-cc-alerta-sem");
+    if (visao.sem_classificacao_qtd > 0) {
+      alertaEl.style.display = "block";
+      alertaEl.textContent = `⚠️ Governança: existem ${visao.sem_classificacao_qtd} lançamento(s) totalizando ${brl(visao.sem_classificacao_valor)} SEM Centro de Custo no período. Classifique-os no Contas a Pagar para o DRE por área ficar 100% exato.`;
+    } else {
+      alertaEl.style.display = "none";
+    }
+
+    const blocosEl = document.getElementById("dre-cc-blocos-kpis");
+    blocosEl.innerHTML = (visao.blocos || [])
+      .map(
+        (b) => `<div class="dre-kpi" style="border-left-color:${b.bloco === "LOJAS_CANAIS" ? "#10b981" : b.bloco === "PRODUTO_OPERACAO" ? "#f59e0b" : b.bloco === "CORPORATIVO_GESTAO" ? "#4338ca" : "#dc2626"};">
+          <span>${esc(b.label)}</span>
+          <strong>${brl(b.realizado)}</strong>
+          <small>${b.pct_receita != null ? `${pct(b.pct_receita)} da Receita Bruta` : ""} • ${b.qtd_centros} centro(s)${b.orcamento > 0 ? ` • Meta ${brl(b.orcamento)}` : ""}</small>
+        </div>`
+      )
+      .join("");
+
+    const semBadge = (st, cons) => {
+      if (st === "ESTOURADO") return `<span style="background:#fee2e2;color:#991b1b;padding:2px 6px;border-radius:4px;font-weight:700;">🚨 ${pct(cons)} ESTOUROU</span>`;
+      if (st === "ALERTA_80") return `<span style="background:#fef3c7;color:#92400e;padding:2px 6px;border-radius:4px;font-weight:700;">⚠️ ${pct(cons)} ALERTA</span>`;
+      if (st === "OK") return `<span style="background:#d1fae5;color:#065f46;padding:2px 6px;border-radius:4px;font-weight:700;">✅ ${pct(cons)} OK</span>`;
+      if (st === "SEM_CLASSIFICACAO") return `<span style="background:#fee2e2;color:#991b1b;padding:2px 6px;border-radius:4px;font-weight:700;">PENDENTE</span>`;
+      return `<span style="color:#94a3b8;">Sem meta</span>`;
+    };
+
+    const tb = document.getElementById("dre-tbody-ccusto");
+    const linhas = visao.linhas || [];
+    if (!linhas.length) {
+      tb.innerHTML = `<tr><td colspan="9" style="text-align:center;padding:16px;color:#64748b;">Nenhum centro de custo cadastrado. Clique em <b>✨ Padronizar Árvore Oficial (20 Centros 101..307)</b> acima!</td></tr>`;
+      return;
+    }
+
+    let blocoAtual = "";
+    const htmlRows = [];
+    linhas.forEach((ln) => {
+      if (ln.bloco !== blocoAtual) {
+        blocoAtual = ln.bloco;
+        htmlRows.push(`<tr class="tr-sub"><td colspan="9">${esc(ln.bloco_label)}</td></tr>`);
+      }
+      const resLoja =
+        ln.receita_propria != null
+          ? `<div style="font-size:10px;color:#065f46;">Rec: ${brl(ln.receita_propria)}</div><div style="font-weight:800;color:${ln.resultado_unidade >= 0 ? "#059669" : "#dc2626"};">Res: ${brl(ln.resultado_unidade)}</div>`
+          : `<span style="color:#94a3b8;">-</span>`;
+      const inpOrc = ln.id
+        ? `<div style="display:inline-flex;gap:4px;align-items:center;">
+             <input type="number" step="0.01" value="${Number(ln.orcamento_mensal || 0).toFixed(2)}" data-orc-inp="${esc(ln.id)}" class="dre-inp" style="width:92px;text-align:right;padding:3px 5px;font-size:11px;">
+             <button type="button" data-orc-save="${esc(ln.id)}" class="dre-btn" style="background:#059669;color:#fff;padding:3px 6px;">💾</button>
+           </div>`
+        : "-";
+      const btnFiltrar = ln.id
+        ? `<button type="button" data-cc-filtrar="${esc(ln.id)}" class="dre-btn" style="background:#eff6ff;color:#1d4ed8;padding:3px 7px;">🔍 Ver DRE</button>`
+        : "-";
+      htmlRows.push(`<tr>
+        <td><b>${esc(ln.codigo)}</b></td>
+        <td><b>${esc(ln.nome)}</b><div style="font-size:9.5px;color:#64748b;">${ln.qtd_lancamentos} lanç.</div></td>
+        <td>${esc(ln.responsavel || "-")}</td>
+        <td class="num"><b>${brl(ln.realizado)}</b></td>
+        <td class="num">${pct(ln.pct_receita)}</td>
+        <td class="num">${inpOrc}</td>
+        <td class="num">${semBadge(ln.semaforo, ln.consumo_pct)}</td>
+        <td class="num">${resLoja}</td>
+        <td>${btnFiltrar}</td>
+      </tr>`);
+    });
+    tb.innerHTML = htmlRows.join("");
+
+    tb.querySelectorAll("[data-orc-save]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = btn.getAttribute("data-orc-save");
+        const inp = tb.querySelector(`[data-orc-inp="${id}"]`);
+        salvarOrcamentoCc(id, Number(inp ? inp.value : 0));
+      });
+    });
+    tb.querySelectorAll("[data-cc-filtrar]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = btn.getAttribute("data-cc-filtrar");
+        document.getElementById("dre-f-ccusto").value = id;
+        alternarAbaDre("cascata");
+        carregarDre();
+      });
+    });
+  }
+
+  async function salvarOrcamentoCc(ccId, valorMensal) {
+    setMsg("Salvando orçamento mensal do centro de custo...", "info");
+    const resp = await reqAuth(`${CC_API}/${encodeURIComponent(ccId)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ orcamento_mensal: valorMensal }),
+    });
+    if (!resp.ok) {
+      setMsg("Erro ao salvar orçamento do centro de custo.", "erro");
+      return;
+    }
+    setMsg("Orçamento mensal atualizado!", "ok");
+    await carregarDre();
+  }
+
+  async function padronizarCentrosCusto() {
+    setMsg("Aplicando árvore oficial de 20 Centros de Custo (Blocos 100/200/300)...", "info");
+    const resp = await reqAuth(`${CC_API}/padronizar-estrutura`, { method: "POST" });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      setMsg(data.detail || "Falha ao padronizar centros de custo.", "erro");
+      return;
+    }
+    setMsg(`Estrutura oficial aplicada: ${data.criados || 0} centro(s) criado(s) e ${data.atualizados || 0} atualizado(s)!`, "ok");
+    await carregarDre();
   }
 
   function renderizarKpis(dre) {

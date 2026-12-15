@@ -237,6 +237,7 @@ def _carregar_dre_gerencial_db(
     mes: Optional[int],
     regime: str,
     empresa_id: Optional[str],
+    centro_custo_id: Optional[str] = None,
 ) -> dict[str, Any]:
     regime_norm = (regime or "COMPETENCIA").upper()
     if regime_norm not in ("COMPETENCIA", "CAIXA", "VENCIMENTO"):
@@ -275,8 +276,26 @@ def _carregar_dre_gerencial_db(
             rateios_por_titulo.setdefault(r.titulo_id, []).append(r)
 
     planos = {p.id: p for p in db.query(PlanoConta).filter(PlanoConta.tenant_id == tenant_id).all()}
-    ccustos = {c.id: f"{c.codigo} - {c.nome}" for c in db.query(CentroCusto).filter(CentroCusto.tenant_id == tenant_id).all()}
+    cc_rows = (
+        db.query(CentroCusto)
+        .filter(CentroCusto.tenant_id == tenant_id, CentroCusto.ativo.is_(True))
+        .order_by(CentroCusto.codigo.asc())
+        .all()
+    )
+    ccustos = {c.id: f"{c.codigo} - {c.nome}" for c in cc_rows}
+    cc_dicts = [
+        {
+            "id": c.id,
+            "codigo": c.codigo,
+            "nome": c.nome,
+            "bloco": c.bloco or "LOJAS_CANAIS",
+            "orcamento_mensal": c.orcamento_mensal or Decimal("0.00"),
+            "responsavel": c.responsavel or "",
+        }
+        for c in cc_rows
+    ]
 
+    lanc_saidas_todos: list[dict[str, Any]] = []
     lanc_saidas: list[dict[str, Any]] = []
     lanc_rec_tit: list[dict[str, Any]] = []
 
@@ -301,6 +320,7 @@ def _carregar_dre_gerencial_db(
         r_list = rateios_por_titulo.get(t.id)
         if r_list:
             for r in r_list:
+                eff_cc_id = r.centro_custo_id or t.centro_custo_id
                 pc = planos.get(r.plano_conta_id or t.plano_conta_id)
                 cls = dre_engine.classificar_conta_dre(
                     codigo=pc.codigo if pc else None,
@@ -308,7 +328,7 @@ def _carregar_dre_gerencial_db(
                     dre_grupo_db=pc.dre_grupo if pc else None,
                     rubrica_fallback=r.rubrica or t.tipo_documento,
                 )
-                lanc_saidas.append({
+                item_dict = {
                     "mes": dt_ref.month,
                     "valor": to_dec(r.valor),
                     "secao": cls["secao"],
@@ -320,9 +340,14 @@ def _carregar_dre_gerencial_db(
                     "dt_ref": dt_ref.isoformat(),
                     "status": "CONCILIADO" if t.conciliado else t.status,
                     "descricao": r.observacao or t.descricao or r.rubrica,
-                    "centro_custo": ccustos.get(r.centro_custo_id or t.centro_custo_id, ""),
-                })
+                    "centro_custo_id": eff_cc_id,
+                    "centro_custo": ccustos.get(eff_cc_id, ""),
+                }
+                lanc_saidas_todos.append(item_dict)
+                if not centro_custo_id or eff_cc_id == centro_custo_id:
+                    lanc_saidas.append(item_dict)
         else:
+            eff_cc_id = t.centro_custo_id
             pc = planos.get(t.plano_conta_id)
             cls = dre_engine.classificar_conta_dre(
                 codigo=pc.codigo if pc else None,
@@ -331,7 +356,7 @@ def _carregar_dre_gerencial_db(
                 rubrica_fallback=t.descricao or t.tipo_documento,
             )
             val_tit = to_dec(t.valor_pago if (regime_norm == "CAIXA" and to_dec(t.valor_pago) > 0) else t.valor_liquido)
-            lanc_saidas.append({
+            item_dict = {
                 "mes": dt_ref.month,
                 "valor": val_tit,
                 "secao": cls["secao"],
@@ -343,8 +368,12 @@ def _carregar_dre_gerencial_db(
                 "dt_ref": dt_ref.isoformat(),
                 "status": "CONCILIADO" if t.conciliado else t.status,
                 "descricao": t.descricao or t.tipo_documento,
-                "centro_custo": ccustos.get(t.centro_custo_id, ""),
-            })
+                "centro_custo_id": eff_cc_id,
+                "centro_custo": ccustos.get(eff_cc_id, ""),
+            }
+            lanc_saidas_todos.append(item_dict)
+            if not centro_custo_id or eff_cc_id == centro_custo_id:
+                lanc_saidas.append(item_dict)
 
     # Receitas mensais cadastradas / importadas (Linx PDF, Getnet, Pagar.me, API Vnda, Manual)
     recs_rows = (
@@ -386,6 +415,18 @@ def _carregar_dre_gerencial_db(
         for e in db.query(Empresa).filter(Empresa.tenant_id == tenant_id, Empresa.ativo.is_(True)).all()
     ]
     dre["empresas"] = empresas
+    dre["centros_custo"] = [
+        {"id": c["id"], "codigo": c["codigo"], "nome": c["nome"], "bloco": c["bloco"], "orcamento_mensal": float(c["orcamento_mensal"]), "responsavel": c["responsavel"]}
+        for c in cc_dicts
+    ]
+    dre["centro_custo_id"] = centro_custo_id
+    dre["visao_centros_custo"] = dre_engine.montar_visao_centros_custo(
+        mes=mes,
+        centros_cadastrados=cc_dicts,
+        lancamentos_saida=lanc_saidas_todos,
+        receitas_mensais=recs_list,
+        receita_bruta_total=to_dec(dre["kpis"]["receita_bruta"]),
+    )
     return dre
 
 
@@ -395,10 +436,11 @@ def dre_gerencial_cfo(
     mes: Optional[int] = Query(default=None, ge=1, le=12),
     regime: str = Query(default="COMPETENCIA"),
     empresa_id: Optional[str] = Query(default=None),
+    centro_custo_id: Optional[str] = Query(default=None),
     ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ):
-    dre = _carregar_dre_gerencial_db(db, ctx.tenant_id, ano, mes, regime, empresa_id)
+    dre = _carregar_dre_gerencial_db(db, ctx.tenant_id, ano, mes, regime, empresa_id, centro_custo_id)
     return {"success": True, "dre": dre}
 
 
@@ -408,11 +450,12 @@ def exportar_dre_gerencial_cfo(
     mes: Optional[int] = Query(default=None, ge=1, le=12),
     regime: str = Query(default="COMPETENCIA"),
     empresa_id: Optional[str] = Query(default=None),
+    centro_custo_id: Optional[str] = Query(default=None),
     formato: str = Query(default="xlsx", pattern="^(xlsx|html)$"),
     ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ):
-    dre = _carregar_dre_gerencial_db(db, ctx.tenant_id, ano, mes, regime, empresa_id)
+    dre = _carregar_dre_gerencial_db(db, ctx.tenant_id, ano, mes, regime, empresa_id, centro_custo_id)
     if formato == "html":
         return HTMLResponse(content=dre_engine.gerar_html_dre(dre))
     xlsx_bytes = dre_engine.gerar_excel_dre(dre)

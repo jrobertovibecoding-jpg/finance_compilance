@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -34,7 +35,7 @@ from ...db.models import (
     UsuarioTenantRole,
 )
 from ...db.session import get_db, set_rls_context
-from .deps import extrair_ip, garantir_seed_plano_contas_padrao, registrar_audit_v2, slugify
+from .deps import extrair_ip, garantir_seed_plano_contas_padrao, registrar_audit_v2, slugify, to_dec
 
 router = APIRouter(tags=["JR FinCloud v2 - Auth & Workspaces"])
 
@@ -482,11 +483,26 @@ def listar_centros_custo_v2(
     ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ):
-    itens = db.query(CentroCusto).filter(CentroCusto.tenant_id == ctx.tenant_id).order_by(CentroCusto.codigo).all()
+    itens = (
+        db.query(CentroCusto)
+        .filter(CentroCusto.tenant_id == ctx.tenant_id)
+        .order_by(CentroCusto.codigo.asc())
+        .all()
+    )
     return {
         "success": True,
         "centros_custo": [
-            {"id": c.id, "empresa_id": c.empresa_id, "codigo": c.codigo, "nome": c.nome, "tipo_unidade": c.tipo_unidade}
+            {
+                "id": c.id,
+                "empresa_id": c.empresa_id,
+                "codigo": c.codigo,
+                "nome": c.nome,
+                "tipo_unidade": c.tipo_unidade,
+                "bloco": c.bloco or "LOJAS_CANAIS",
+                "orcamento_mensal": float(c.orcamento_mensal or 0),
+                "responsavel": c.responsavel or "",
+                "ativo": bool(c.ativo),
+            }
             for c in itens
         ],
     }
@@ -508,10 +524,135 @@ def criar_centro_custo_v2(
         codigo=req.codigo.strip().upper(),
         nome=req.nome.strip(),
         tipo_unidade=req.tipo_unidade,
+        bloco=getattr(req, "bloco", "LOJAS_CANAIS") or "LOJAS_CANAIS",
+        orcamento_mensal=to_dec(getattr(req, "orcamento_mensal", 0) or 0),
+        responsavel=(getattr(req, "responsavel", None) or "").strip()[:120] or None,
     )
     db.add(cc)
+    db.flush()
+    cc_id = cc.id
+    cc_cod = cc.codigo
     db.commit()
-    return {"success": True, "id": cc.id, "codigo": cc.codigo}
+    return {"success": True, "id": cc_id, "codigo": cc_cod}
+
+
+class CentroCustoUpdateRequest(BaseModel):
+    nome: Optional[str] = None
+    bloco: Optional[str] = None
+    orcamento_mensal: Optional[Decimal] = None
+    responsavel: Optional[str] = None
+    ativo: Optional[bool] = None
+
+
+@router.put("/centros-custo/{cc_id}")
+def atualizar_centro_custo_v2(
+    cc_id: str,
+    req: CentroCustoUpdateRequest,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    cc = db.query(CentroCusto).filter(CentroCusto.id == cc_id, CentroCusto.tenant_id == ctx.tenant_id).first()
+    if not cc:
+        raise HTTPException(status_code=404, detail="Centro de custo não encontrado.")
+    if req.nome is not None and req.nome.strip():
+        cc.nome = req.nome.strip()[:150]
+    if req.bloco is not None and req.bloco.strip():
+        cc.bloco = req.bloco.strip().upper()[:40]
+    if req.orcamento_mensal is not None:
+        cc.orcamento_mensal = to_dec(req.orcamento_mensal)
+    if req.responsavel is not None:
+        cc.responsavel = req.responsavel.strip()[:120] or None
+    if req.ativo is not None:
+        cc.ativo = bool(req.ativo)
+    db.flush()
+    payload = {
+        "id": cc.id,
+        "codigo": cc.codigo,
+        "nome": cc.nome,
+        "bloco": cc.bloco,
+        "orcamento_mensal": float(cc.orcamento_mensal or 0),
+        "responsavel": cc.responsavel or "",
+        "ativo": bool(cc.ativo),
+    }
+    db.commit()
+    return {"success": True, "centro_custo": payload}
+
+
+@router.post("/centros-custo/padronizar-estrutura")
+def padronizar_centros_custo_v2(
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    """
+    Aplica de forma idempotente a árvore oficial de 20 Centros de Custo (Blocos 100/200/300):
+      - 101..107: Lojas & Canais de Venda
+      - 201..206: Estilo, Planejamento, Compras, Produção, Suprimentos, Logística
+      - 301..307: Marketing, Comercial, Adm/Fin, DP, TI, Diretoria, Corporativo
+    """
+    from ...core.dre_engine import CENTROS_CUSTO_OFICIAIS
+
+    emp = (
+        db.query(Empresa)
+        .filter(Empresa.tenant_id == ctx.tenant_id, Empresa.ativo.is_(True))
+        .order_by(Empresa.criado_em.asc())
+        .first()
+    )
+    if not emp:
+        raise HTTPException(status_code=400, detail="Nenhuma empresa ativa encontrada neste workspace.")
+
+    existentes = {
+        c.codigo.upper(): c
+        for c in db.query(CentroCusto).filter(CentroCusto.tenant_id == ctx.tenant_id).all()
+    }
+    criados = 0
+    atualizados = 0
+    for spec in CENTROS_CUSTO_OFICIAIS:
+        cod = spec["codigo"].upper()
+        if cod in existentes:
+            row = existentes[cod]
+            if not row.bloco or row.bloco == "LOJAS_CANAIS":
+                row.bloco = spec["bloco"]
+            if not row.responsavel:
+                row.responsavel = spec["responsavel"]
+            atualizados += 1
+        else:
+            db.add(
+                CentroCusto(
+                    tenant_id=ctx.tenant_id,
+                    empresa_id=emp.id,
+                    codigo=cod,
+                    nome=spec["nome"],
+                    tipo_unidade=spec["tipo_unidade"],
+                    bloco=spec["bloco"],
+                    orcamento_mensal=Decimal("0.00"),
+                    responsavel=spec["responsavel"],
+                    ativo=True,
+                )
+            )
+            criados += 1
+    db.flush()
+    todos = (
+        db.query(CentroCusto)
+        .filter(CentroCusto.tenant_id == ctx.tenant_id)
+        .order_by(CentroCusto.codigo.asc())
+        .all()
+    )
+    lista = [
+        {
+            "id": c.id,
+            "empresa_id": c.empresa_id,
+            "codigo": c.codigo,
+            "nome": c.nome,
+            "tipo_unidade": c.tipo_unidade,
+            "bloco": c.bloco or "LOJAS_CANAIS",
+            "orcamento_mensal": float(c.orcamento_mensal or 0),
+            "responsavel": c.responsavel or "",
+            "ativo": bool(c.ativo),
+        }
+        for c in todos
+    ]
+    db.commit()
+    return {"success": True, "criados": criados, "atualizados": atualizados, "centros_custo": lista}
 
 
 @router.get("/usuarios")
