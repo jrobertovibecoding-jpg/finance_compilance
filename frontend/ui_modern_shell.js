@@ -1,13 +1,32 @@
 (function () {
   "use strict";
 
+  const SVG_ICONS = {
+    plus: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>',
+    pay: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"></rect><line x1="2" y1="10" x2="22" y2="10"></line></svg>',
+    receive: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23"></line><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>',
+    cashflow: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"></polyline><polyline points="16 7 22 7 22 13"></polyline></svg>',
+    bank: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="22" x2="21" y2="22"></line><line x1="6" y1="18" x2="6" y2="11"></line><line x1="10" y1="18" x2="10" y2="11"></line><line x1="14" y1="18" x2="14" y2="11"></line><line x1="18" y1="18" x2="18" y2="11"></line><polygon points="12 2 20 7 4 7"></polygon></svg>',
+    repeat: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>',
+    budget: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path></svg>',
+    dre: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>',
+    report: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>',
+    tax: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1z"></path><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"></path><path d="M12 17.5v-11"></path></svg>',
+    shield: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg>',
+    clipboard: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect></svg>',
+    users: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>',
+    cart: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1"></circle><circle cx="20" cy="21" r="1"></circle><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"></path></svg>',
+    mail: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>',
+    settings: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>',
+  };
+
   function injetarTemaModerno() {
     if (document.getElementById("jr-modern-saas-theme")) return;
     const style = document.createElement("style");
     style.id = "jr-modern-saas-theme";
     style.textContent = `
       :root {
-        --jr-sidebar-w: 232px;
+        --jr-sidebar-w: 228px;
         --jr-bg: #f8fafc;
         --jr-surface: #ffffff;
         --jr-border: #e2e8f0;
@@ -22,7 +41,6 @@
         --bg-window: #f8fafc !important;
       }
 
-      /* SHELL LATERAL MODERNO (ZERO CARA DE BIMER) */
       body.jr-modern-active {
         background: var(--jr-bg) !important;
         font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
@@ -34,13 +52,13 @@
         background: var(--jr-bg) !important;
       }
 
-      /* SIDEBAR ESCURA PREMIUM */
+      /* SIDEBAR ESCURA PREMIUM (100% ÍCONES SVG LINEARES) */
       #jr-modern-sidebar {
         width: var(--jr-sidebar-w);
         min-width: var(--jr-sidebar-w);
         height: 100vh;
         background: #0f172a;
-        color: #e2e8f0;
+        color: #cbd5e1;
         display: flex;
         flex-direction: column;
         border-right: 1px solid #1e293b;
@@ -49,28 +67,28 @@
       }
 
       .jrs-brand {
-        padding: 16px 16px 12px 16px;
-        border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+        padding: 15px 16px 12px 16px;
+        border-bottom: 1px solid rgba(148, 163, 184, 0.12);
         display: flex;
         align-items: center;
         gap: 10px;
       }
       .jrs-logo-mark {
-        width: 34px;
-        height: 34px;
-        border-radius: 9px;
+        width: 32px;
+        height: 32px;
+        border-radius: 8px;
         background: linear-gradient(135deg, #10b981, #047857);
         display: flex;
         align-items: center;
         justify-content: center;
         font-weight: 900;
-        font-size: 13px;
+        font-size: 12.5px;
         color: #ffffff;
         box-shadow: 0 4px 12px rgba(16, 185, 129, 0.3);
         flex-shrink: 0;
       }
       .jrs-brand-title {
-        font-size: 14.5px;
+        font-size: 14px;
         font-weight: 800;
         color: #ffffff;
         letter-spacing: -0.2px;
@@ -91,52 +109,66 @@
       }
       .jrs-sec {
         font-size: 9.5px;
-        font-weight: 800;
+        font-weight: 700;
         color: #64748b;
         text-transform: uppercase;
-        letter-spacing: 0.7px;
+        letter-spacing: 0.75px;
         padding: 12px 10px 5px 10px;
       }
       .jrs-item {
         width: 100%;
         display: flex;
         align-items: center;
-        gap: 9px;
-        padding: 8.5px 11px;
+        gap: 10px;
+        padding: 8px 10px;
         margin-bottom: 2px;
         border: none;
         border-radius: 8px;
         background: transparent;
-        color: #cbd5e1;
+        color: #94a3b8;
         font-size: 12.5px;
-        font-weight: 600;
+        font-weight: 500;
         text-align: left;
         cursor: pointer;
         transition: all 0.14s ease;
       }
       .jrs-item:hover {
-        background: rgba(255, 255, 255, 0.07);
-        color: #ffffff;
+        background: rgba(255, 255, 255, 0.06);
+        color: #f8fafc;
       }
       .jrs-item.ativo {
-        background: linear-gradient(90deg, rgba(16, 185, 129, 0.2), rgba(16, 185, 129, 0.06));
+        background: rgba(16, 185, 129, 0.14);
         color: #ffffff;
+        font-weight: 600;
         box-shadow: inset 3px 0 0 #10b981;
       }
+      .jrs-item.ativo .jrs-ico {
+        color: #34d399;
+      }
       .jrs-item .jrs-ico {
-        font-size: 14px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
         width: 18px;
-        text-align: center;
+        height: 18px;
+        color: #64748b;
         flex-shrink: 0;
+        transition: color 0.14s;
+      }
+      .jrs-item:hover .jrs-ico {
+        color: #e2e8f0;
       }
       .jrs-item-cta {
         background: #059669;
-        color: #ffffff;
+        color: #ffffff !important;
         font-weight: 700;
         justify-content: center;
-        margin: 4px 0 8px 0;
+        margin: 4px 0 10px 0;
         padding: 9px 12px;
         box-shadow: 0 4px 12px rgba(5, 150, 105, 0.28);
+      }
+      .jrs-item-cta .jrs-ico {
+        color: #ffffff !important;
       }
       .jrs-item-cta:hover {
         background: #047857;
@@ -144,12 +176,11 @@
 
       .jrs-footer {
         padding: 10px 12px;
-        border-top: 1px solid rgba(148, 163, 184, 0.14);
+        border-top: 1px solid rgba(148, 163, 184, 0.12);
         background: rgba(2, 6, 23, 0.35);
-        font-size: 11px;
       }
 
-      /* COLUNA PRINCIPAL À DIREITA DA SIDEBAR */
+      /* COLUNA PRINCIPAL */
       #jr-modern-main {
         flex: 1;
         min-width: 0;
@@ -160,8 +191,9 @@
         background: var(--jr-bg);
       }
 
-      /* ESCONDE A BARRA DE ABAS HORIZONTAL ANTIGA (AGORA É SIDEBAR!) */
-      body.jr-modern-active .tabs-bar {
+      /* ESCONDE ABAS HORIZONTAIS ANTIGAS E BOTÃO REDUNDANTE DE MÓDULOS NO TOPO */
+      body.jr-modern-active .tabs-bar,
+      body.jr-modern-active #btn-menu-modulos-launcher {
         display: none !important;
       }
 
@@ -169,7 +201,7 @@
       body.jr-modern-active .top-toolbar {
         background: #ffffff !important;
         border-bottom: 1px solid #e2e8f0 !important;
-        padding: 10px 20px !important;
+        padding: 10px 22px !important;
         min-height: 54px !important;
         box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03) !important;
       }
@@ -181,7 +213,7 @@
       #jr-page-heading {
         display: flex;
         flex-direction: column;
-        margin-right: 10px;
+        margin-right: 12px;
       }
       #jr-page-heading h2 {
         font-size: 16px;
@@ -196,34 +228,51 @@
         font-weight: 500;
       }
 
-      /* ÁREA DE CONTEÚDO COM RESPIRO MODERNO */
+      /* ÁREA DE CONTEÚDO */
       body.jr-modern-active .content-area {
         background: #f8fafc !important;
         padding: 16px 22px 28px 22px !important;
       }
 
-      /* FIELDSETS -> CARDS SAAS MODERNOS (ABOLE CARA DE BIMER!) */
+      /* FIELDSETS -> CARDS SAAS LIMPOS (FIM DO VISUAL BIMER) */
       body.jr-modern-active fieldset {
         background: #ffffff !important;
         border: 1px solid #e2e8f0 !important;
         border-radius: 12px !important;
-        padding: 16px 18px 14px 18px !important;
+        padding: 16px 18px !important;
         margin-bottom: 14px !important;
         box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
       }
+      body.jr-modern-active #aba-financeiro > fieldset > legend {
+        display: none !important;
+      }
       body.jr-modern-active fieldset > legend {
-        background: #f1f5f9 !important;
+        background: transparent !important;
         color: #0f172a !important;
-        border: 1px solid #e2e8f0 !important;
-        border-radius: 6px !important;
-        padding: 3px 10px !important;
-        font-size: 10.5px !important;
+        border: none !important;
+        padding: 0 6px !important;
+        font-size: 11px !important;
         font-weight: 800 !important;
         letter-spacing: 0.4px !important;
         text-transform: uppercase !important;
       }
 
-      /* INPUTS, SELECTS E TEXTAREAS RESPIRÁVEIS */
+      /* KPI CARDS DA AGENDA -> BRANCOS COM ACENTO LIMPO (PADRÃO STRIPE/MERCURY) */
+      body.jr-modern-active #agenda-card-atrasados,
+      body.jr-modern-active #agenda-card-hoje,
+      body.jr-modern-active #agenda-card-semana,
+      body.jr-modern-active #agenda-card-mes {
+        background: #ffffff !important;
+        border: 1px solid #e2e8f0 !important;
+        border-radius: 10px !important;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04) !important;
+      }
+      body.jr-modern-active #agenda-card-atrasados { border-left: 3.5px solid #dc2626 !important; }
+      body.jr-modern-active #agenda-card-hoje { border-left: 3.5px solid #d97706 !important; }
+      body.jr-modern-active #agenda-card-semana { border-left: 3.5px solid #2563eb !important; }
+      body.jr-modern-active #agenda-card-mes { border-left: 3.5px solid #059669 !important; }
+
+      /* INPUTS E SELECTS */
       body.jr-modern-active .form-field label {
         font-size: 11px !important;
         font-weight: 600 !important;
@@ -256,12 +305,11 @@
         padding: 6px 12px !important;
         font-size: 12px !important;
         font-weight: 600 !important;
-        border-color: #cbd5e1 !important;
+        border-color: #e2e8f0 !important;
         transition: all 0.14s ease !important;
       }
       body.jr-modern-active .tool-btn:hover {
-        transform: translateY(-0.5px);
-        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.07);
       }
       body.jr-modern-active .tool-btn.primary {
         background: #065f46 !important;
@@ -281,37 +329,33 @@
       }
       body.jr-modern-active .alterdata-grid thead th {
         background: #f8fafc !important;
-        color: #475569 !important;
-        border-bottom: 1.5px solid #e2e8f0 !important;
+        color: #64748b !important;
+        border-bottom: 1px solid #e2e8f0 !important;
         border-right: none !important;
         border-left: none !important;
         font-size: 10.5px !important;
-        font-weight: 800 !important;
+        font-weight: 700 !important;
         text-transform: uppercase !important;
-        letter-spacing: 0.4px !important;
+        letter-spacing: 0.45px !important;
         padding: 10px 10px !important;
       }
       body.jr-modern-active .alterdata-grid tbody td {
         border-right: none !important;
         border-left: none !important;
         border-bottom: 1px solid #f1f5f9 !important;
-        padding: 9px 10px !important;
+        padding: 10px 10px !important;
         font-size: 12px !important;
       }
       body.jr-modern-active .alterdata-grid tbody tr:hover {
         background: #f8fafc !important;
       }
 
-      /* SUB-BARRA DE LANÇAMENTOS ESTILO PILLS */
       body.jr-modern-active #subbarra-central-lancamentos {
         border-radius: 10px !important;
         border: 1px solid #e2e8f0 !important;
         padding: 7px 12px !important;
         margin-bottom: 12px !important;
-        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03) !important;
       }
-
-      /* BOX XML MODERNO */
       body.jr-modern-active #box-importar-xml-nf {
         background: linear-gradient(90deg, #f0fdf4, #ffffff) !important;
         border: 1.5px dashed #86efac !important;
@@ -319,30 +363,17 @@
         padding: 10px 14px !important;
         margin-bottom: 14px !important;
       }
-
-      /* RODAPÉ GLASS LIMPO */
       body.jr-modern-active .bottom-bar {
-        background: rgba(255, 255, 255, 0.94) !important;
+        background: rgba(255, 255, 255, 0.95) !important;
         backdrop-filter: blur(8px) !important;
         border-top: 1px solid #e2e8f0 !important;
-        padding: 8px 20px !important;
+        padding: 8px 22px !important;
       }
 
-      /* RESPONSIVO MOBILE / TELAS MENORES */
       @media (max-width: 980px) {
-        #jr-modern-sidebar {
-          width: 66px;
-          min-width: 66px;
-        }
-        #jr-modern-sidebar .jrs-txt,
-        #jr-modern-sidebar .jrs-brand-info,
-        #jr-modern-sidebar .jrs-sec {
-          display: none;
-        }
-        #jr-modern-sidebar .jrs-item {
-          justify-content: center;
-          padding: 10px 6px;
-        }
+        #jr-modern-sidebar { width: 64px; min-width: 64px; }
+        #jr-modern-sidebar .jrs-txt, #jr-modern-sidebar .jrs-brand-info, #jr-modern-sidebar .jrs-sec { display: none; }
+        #jr-modern-sidebar .jrs-item { justify-content: center; padding: 10px 6px; }
       }
     `;
     document.head.appendChild(style);
@@ -364,12 +395,10 @@
     if (h2) h2.textContent = info[0];
     if (sp) sp.textContent = info[1];
 
-    // Marca item ativo na sidebar
     document.querySelectorAll("#jr-modern-sidebar .jrs-item[data-aba]").forEach((btn) => {
       btn.classList.toggle("ativo", btn.getAttribute("data-aba") === abaId);
     });
 
-    // Mostra botões de formulário (Gravar/Repetir/Novo/Limpar) SOMENTE quando estiver lançando despesa!
     const ehForm = abaId === "aba-geral";
     const acts = document.querySelector(".toolbar-actions");
     if (acts) {
@@ -389,14 +418,13 @@
     injetarTemaModerno();
     document.body.classList.add("jr-modern-active");
 
-    // Cria wrapper da coluna direita e move os filhos atuais do .window-frame para dentro dela
     const mainCol = document.createElement("div");
     mainCol.id = "jr-modern-main";
     while (frame.firstChild) {
       mainCol.appendChild(frame.firstChild);
     }
 
-    // Cria Sidebar Escura
+    const I = SVG_ICONS;
     const sidebar = document.createElement("aside");
     sidebar.id = "jr-modern-sidebar";
     sidebar.innerHTML = `
@@ -410,67 +438,68 @@
 
       <nav class="jrs-nav">
         <button type="button" class="jrs-item jrs-item-cta" data-aba="aba-geral" onclick="trocarAba('aba-geral')">
-          <span class="jrs-ico">＋</span><span class="jrs-txt">Lançar Despesa / NF</span>
+          <span class="jrs-ico">${I.plus}</span><span class="jrs-txt">Lançar Despesa / NF</span>
         </button>
 
         <div class="jrs-sec">Financeiro</div>
         <button type="button" class="jrs-item ativo" data-aba="aba-financeiro" onclick="trocarAba('aba-financeiro')">
-          <span class="jrs-ico">📤</span><span class="jrs-txt">Contas a Pagar</span>
+          <span class="jrs-ico">${I.pay}</span><span class="jrs-txt">Contas a Pagar</span>
         </button>
         <button type="button" class="jrs-item" onclick="abrirModalContasAReceber('receber')">
-          <span class="jrs-ico">💰</span><span class="jrs-txt">Contas a Receber</span>
+          <span class="jrs-ico">${I.receive}</span><span class="jrs-txt">Contas a Receber</span>
         </button>
         <button type="button" class="jrs-item" onclick="abrirModalContasAReceber('fluxo')">
-          <span class="jrs-ico">📈</span><span class="jrs-txt">Fluxo de Caixa Diário</span>
+          <span class="jrs-ico">${I.cashflow}</span><span class="jrs-txt">Fluxo de Caixa Diário</span>
         </button>
         <button type="button" class="jrs-item" data-aba="aba-conciliacao" onclick="trocarAba('aba-conciliacao')">
-          <span class="jrs-ico">🏦</span><span class="jrs-txt">Bancos &amp; OFX</span>
+          <span class="jrs-ico">${I.bank}</span><span class="jrs-txt">Bancos &amp; OFX</span>
         </button>
         <button type="button" class="jrs-item" data-aba="aba-previsoes" onclick="trocarAba('aba-previsoes')">
-          <span class="jrs-ico">🔁</span><span class="jrs-txt">Fixas &amp; Recorrências</span>
+          <span class="jrs-ico">${I.repeat}</span><span class="jrs-txt">Fixas &amp; Recorrências</span>
         </button>
 
         <div class="jrs-sec">Controladoria &amp; BI</div>
         <button type="button" class="jrs-item" onclick="abrirModalOrcamentoExecutivo()">
-          <span class="jrs-ico">💼</span><span class="jrs-txt">Orçamento por Gestor</span>
+          <span class="jrs-ico">${I.budget}</span><span class="jrs-txt">Orçamento por Gestor</span>
         </button>
         <button type="button" class="jrs-item" onclick="abrirModalDreGerencial()">
-          <span class="jrs-ico">📊</span><span class="jrs-txt">DRE Gerencial (CFO)</span>
+          <span class="jrs-ico">${I.dre}</span><span class="jrs-txt">DRE Gerencial (CFO)</span>
         </button>
         <button type="button" class="jrs-item" data-aba="aba-relatorios" onclick="trocarAba('aba-relatorios')">
-          <span class="jrs-ico">📑</span><span class="jrs-txt">Relatórios &amp; BI</span>
+          <span class="jrs-ico">${I.report}</span><span class="jrs-txt">Relatórios &amp; BI</span>
         </button>
 
         <div class="jrs-sec">Especializados</div>
         <button type="button" class="jrs-item" onclick="abrirModalGnreEmissao()">
-          <span class="jrs-ico">🧾</span><span class="jrs-txt">GNRE / DUA / SP</span>
+          <span class="jrs-ico">${I.tax}</span><span class="jrs-txt">GNRE / DUA / SP</span>
         </button>
         <button type="button" class="jrs-item" onclick="abrirModalAssociarGuiasRetencao()">
-          <span class="jrs-ico">🏛️</span><span class="jrs-txt">Guias Retenções</span>
+          <span class="jrs-ico">${I.shield}</span><span class="jrs-txt">Guias Retenções</span>
         </button>
         <button type="button" class="jrs-item" onclick="abrirModalEncargosFolha()">
-          <span class="jrs-ico">📋</span><span class="jrs-txt">Encargos Folha</span>
+          <span class="jrs-ico">${I.clipboard}</span><span class="jrs-txt">Encargos Folha</span>
         </button>
         <button type="button" class="jrs-item" onclick="abrirModalDespesasPessoal()">
-          <span class="jrs-ico">👥</span><span class="jrs-txt">Pessoal &amp; Domingos</span>
+          <span class="jrs-ico">${I.users}</span><span class="jrs-txt">Pessoal &amp; Domingos</span>
         </button>
         <button type="button" class="jrs-item" onclick="abrirModalVndaAuditoria()">
-          <span class="jrs-ico">🛒</span><span class="jrs-txt">Auditoria Olist Vnda</span>
+          <span class="jrs-ico">${I.cart}</span><span class="jrs-txt">Auditoria Olist Vnda</span>
         </button>
         <button type="button" class="jrs-item" onclick="abrirModalMarketingInbox()">
-          <span class="jrs-ico">📣</span><span class="jrs-txt">Marketing &amp; E-mails</span>
+          <span class="jrs-ico">${I.mail}</span><span class="jrs-txt">Marketing &amp; E-mails</span>
         </button>
       </nav>
 
       <div class="jrs-footer">
-        <div style="color:#94a3b8;font-size:10px;">JR FinCloud v2.0 • SaaS Multi-Tenant</div>
+        <button type="button" class="jrs-item" style="margin:0;padding:6px 8px;" onclick="abrirCentralSaasV2()">
+          <span class="jrs-ico">${I.settings}</span><span class="jrs-txt">Configurações &amp; Auditoria</span>
+        </button>
       </div>
     `;
 
     frame.appendChild(sidebar);
     frame.appendChild(mainCol);
 
-    // Adiciona Título Dinâmico da Página na esquerda da top-toolbar
     const badge = mainCol.querySelector(".system-badge");
     if (badge && !document.getElementById("jr-page-heading")) {
       const heading = document.createElement("div");
@@ -479,7 +508,6 @@
       badge.insertBefore(heading, badge.firstChild);
     }
 
-    // Intercepta trocarAba para manter sidebar + título + botões contextuais sempre sincronizados
     if (typeof window.trocarAba === "function" && !window.__jrTrocarAbaWrapped) {
       const origTrocar = window.trocarAba;
       window.trocarAba = function (abaId, btn) {
@@ -492,7 +520,6 @@
       window.__jrTrocarAbaWrapped = true;
     }
 
-    // Abre por padrão na tela moderna de Contas a Pagar (em vez de um formulário seco)
     setTimeout(() => {
       if (typeof window.trocarAba === "function") {
         window.trocarAba("aba-financeiro");
