@@ -197,95 +197,254 @@
         display: none !important;
       }
 
-      /* TOPBAR ULTRA-LIMPA */
+      /* TOPBAR ULTRA-LIMPA (FIM DOS BOXES AZUIS/PASTÉIS BIMER) */
       body.jr-modern-active .top-toolbar {
         background: #ffffff !important;
         border-bottom: 1px solid #e2e8f0 !important;
-        padding: 10px 22px !important;
-        min-height: 54px !important;
+        padding: 12px 24px !important;
+        min-height: 60px !important;
         box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03) !important;
       }
       body.jr-modern-active .system-logo,
       body.jr-modern-active .system-title {
         display: none !important;
       }
+      body.jr-modern-active #saas-workspace-wrap {
+        background: #f8fafc !important;
+        border: 1px solid #e2e8f0 !important;
+        border-radius: 9px !important;
+        height: 34px !important;
+        padding: 0 10px !important;
+        gap: 6px !important;
+      }
+      body.jr-modern-active #saas-workspace-wrap > span {
+        color: #64748b !important;
+        font-size: 10px !important;
+        letter-spacing: 0.4px !important;
+      }
+      body.jr-modern-active #saas-workspace-wrap button {
+        border-radius: 6px !important;
+        border-color: #cbd5e1 !important;
+        color: #0f172a !important;
+        font-weight: 700 !important;
+      }
+      body.jr-modern-active #status-conexao-db {
+        background: #ecfdf5 !important;
+        border: 1px solid #a7f3d0 !important;
+        color: #065f46 !important;
+        border-radius: 999px !important;
+        height: 32px !important;
+        padding: 0 12px !important;
+        font-size: 11px !important;
+      }
+      body.jr-modern-active #user-session-bar {
+        background: #f8fafc !important;
+        border: 1px solid #e2e8f0 !important;
+        border-radius: 999px !important;
+        height: 34px !important;
+        padding: 0 10px 0 12px !important;
+      }
+      body.jr-modern-active #user-session-bar > span {
+        color: #0f172a !important;
+      }
+      body.jr-modern-active #user-session-bar > span svg {
+        color: #475569 !important;
+      }
 
       #jr-page-heading {
         display: flex;
         flex-direction: column;
-        margin-right: 12px;
+        margin-right: 16px;
       }
       #jr-page-heading h2 {
-        font-size: 16px;
+        font-size: 18px;
         font-weight: 800;
         color: #0f172a;
-        letter-spacing: -0.3px;
+        letter-spacing: -0.4px;
         line-height: 1.15;
       }
       #jr-page-heading span {
-        font-size: 11px;
+        font-size: 11.5px;
         color: #64748b;
         font-weight: 500;
+        margin-top: 1px;
       }
 
-      /* ÁREA DE CONTEÚDO */
+      /* ÁREA DE CONTEÚDO ESPAÇOSA */
       body.jr-modern-active .content-area {
-        background: #f8fafc !important;
-        padding: 16px 22px 28px 22px !important;
+        background: #f1f5f9 !important;
+        padding: 20px 26px 32px 26px !important;
       }
 
-      /* FIELDSETS -> CARDS SAAS LIMPOS (FIM DO VISUAL BIMER) */
-      body.jr-modern-active fieldset {
-        background: #ffffff !important;
-        border: 1px solid #e2e8f0 !important;
-        border-radius: 12px !important;
-        padding: 16px 18px !important;
-        margin-bottom: 14px !important;
-        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
+      /* CONTAS A PAGAR SEM CAIXÃO EXTERNO BIMER (CARDS FLUTUANTES + TABELA CARD) */
+      body.jr-modern-active #aba-financeiro > fieldset {
+        background: transparent !important;
+        border: none !important;
+        box-shadow: none !important;
+        padding: 0 !important;
+        margin: 0 !important;
       }
       body.jr-modern-active #aba-financeiro > fieldset > legend {
         display: none !important;
       }
+
+      /* FIELDSETS DAS DEMAIS ABAS -> CARDS SAAS MODERNOS (SEM BORDA CORTADA POR LEGEND) */
+      body.jr-modern-active fieldset {
+        background: #ffffff !important;
+        border: 1px solid #e2e8f0 !important;
+        border-radius: 14px !important;
+        padding: 20px 22px !important;
+        margin-bottom: 16px !important;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05) !important;
+      }
       body.jr-modern-active fieldset > legend {
+        float: left !important;
+        width: 100% !important;
         background: transparent !important;
         color: #0f172a !important;
         border: none !important;
-        padding: 0 6px !important;
-        font-size: 11px !important;
+        border-bottom: 1px solid #f1f5f9 !important;
+        padding: 0 0 10px 0 !important;
+        margin: 0 0 14px 0 !important;
+        font-size: 12.5px !important;
         font-weight: 800 !important;
-        letter-spacing: 0.4px !important;
-        text-transform: uppercase !important;
+        letter-spacing: -0.1px !important;
+        text-transform: none !important;
+      }
+      body.jr-modern-active fieldset > legend + * {
+        clear: both !important;
       }
 
-      /* KPI CARDS DA AGENDA -> BRANCOS COM ACENTO LIMPO (PADRÃO STRIPE/MERCURY) */
-      body.jr-modern-active #agenda-card-atrasados,
+      /* KPI CARDS DA AGENDA -> CARDS EXECUTIVOS STRIPE / MERCURY */
+      body.jr-modern-active #agenda-card-vencidos,
       body.jr-modern-active #agenda-card-hoje,
       body.jr-modern-active #agenda-card-semana,
       body.jr-modern-active #agenda-card-mes {
         background: #ffffff !important;
         border: 1px solid #e2e8f0 !important;
-        border-radius: 10px !important;
-        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04) !important;
+        border-radius: 14px !important;
+        padding: 16px 20px !important;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05) !important;
+        transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease !important;
       }
-      body.jr-modern-active #agenda-card-atrasados { border-left: 3.5px solid #dc2626 !important; }
-      body.jr-modern-active #agenda-card-hoje { border-left: 3.5px solid #d97706 !important; }
-      body.jr-modern-active #agenda-card-semana { border-left: 3.5px solid #2563eb !important; }
-      body.jr-modern-active #agenda-card-mes { border-left: 3.5px solid #059669 !important; }
+      body.jr-modern-active #agenda-card-vencidos:hover,
+      body.jr-modern-active #agenda-card-hoje:hover,
+      body.jr-modern-active #agenda-card-semana:hover,
+      body.jr-modern-active #agenda-card-mes:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 8px 20px rgba(15, 23, 42, 0.07) !important;
+      }
+      body.jr-modern-active #agenda-card-vencidos { border-left: 4px solid #dc2626 !important; }
+      body.jr-modern-active #agenda-card-hoje { border-left: 4px solid #f59e0b !important; }
+      body.jr-modern-active #agenda-card-semana { border-left: 4px solid #2563eb !important; }
+      body.jr-modern-active #agenda-card-mes { border-left: 4px solid #059669 !important; }
 
-      /* INPUTS E SELECTS */
-      body.jr-modern-active .form-field label {
+      body.jr-modern-active #agenda-tot-vencidos,
+      body.jr-modern-active #agenda-tot-hoje,
+      body.jr-modern-active #agenda-tot-semana,
+      body.jr-modern-active #agenda-tot-mes {
+        font-size: 22px !important;
+        font-weight: 800 !important;
+        letter-spacing: -0.6px !important;
+        font-variant-numeric: tabular-nums !important;
+        margin: 6px 0 4px 0 !important;
+        line-height: 1.15 !important;
+      }
+      body.jr-modern-active #agenda-tot-vencidos { color: #dc2626 !important; }
+      body.jr-modern-active #agenda-tot-hoje { color: #d97706 !important; }
+      body.jr-modern-active #agenda-tot-semana { color: #0f172a !important; }
+      body.jr-modern-active #agenda-tot-mes { color: #0f172a !important; }
+
+      body.jr-modern-active #agenda-qtd-vencidos,
+      body.jr-modern-active #agenda-qtd-hoje,
+      body.jr-modern-active #agenda-qtd-semana,
+      body.jr-modern-active #agenda-qtd-mes {
+        font-size: 11.5px !important;
+        color: #64748b !important;
+        font-weight: 500 !important;
+      }
+
+      /* BARRA DE COMANDOS & SUB-ABAS DO CONTAS A PAGAR */
+      body.jr-modern-active #aba-financeiro > fieldset > div:nth-of-type(1) {
+        gap: 14px !important;
+        margin-bottom: 16px !important;
+      }
+      body.jr-modern-active #aba-financeiro > fieldset > div:nth-of-type(2) {
+        background: #ffffff !important;
+        border: 1px solid #e2e8f0 !important;
+        border-radius: 14px !important;
+        padding: 12px 16px !important;
+        margin-bottom: 12px !important;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
+        gap: 12px !important;
+      }
+      body.jr-modern-active #subtabs-status-titulos {
+        background: #f1f5f9 !important;
+        padding: 3px !important;
+        border-radius: 10px !important;
+      }
+      body.jr-modern-active #subtabs-status-titulos button {
+        border-radius: 8px !important;
+        padding: 7px 14px !important;
+        font-size: 12px !important;
+      }
+      body.jr-modern-active #campo-busca-titulos {
+        height: 36px !important;
+        padding: 6px 30px 6px 32px !important;
+        border: 1px solid #e2e8f0 !important;
+        border-radius: 9px !important;
+        background: #f8fafc !important;
+        font-size: 12.5px !important;
+      }
+      body.jr-modern-active #campo-busca-titulos:focus {
+        background: #ffffff !important;
+        border-color: #059669 !important;
+        box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.14) !important;
+      }
+      body.jr-modern-active #aba-financeiro > fieldset > div:nth-of-type(3) {
+        background: #ffffff !important;
+        border: 1px solid #e2e8f0 !important;
+        border-radius: 12px !important;
+        padding: 10px 16px !important;
+        margin-bottom: 14px !important;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03) !important;
+      }
+      body.jr-modern-active #filtro-meio-pgto-titulos,
+      body.jr-modern-active #select-classificar-titulos,
+      body.jr-modern-active #filtro-venc-ini-titulos,
+      body.jr-modern-active #filtro-venc-fim-titulos {
+        height: 32px !important;
+        border: 1px solid #e2e8f0 !important;
+        border-radius: 8px !important;
+        padding: 4px 10px !important;
+        font-size: 11.5px !important;
+        color: #0f172a !important;
+        background: #f8fafc !important;
+      }
+      body.jr-modern-active #info-contagem-filtrada {
+        background: #f1f5f9 !important;
+        color: #475569 !important;
+        border: 1px solid #e2e8f0 !important;
+        border-radius: 999px !important;
+        padding: 4px 11px !important;
         font-size: 11px !important;
         font-weight: 600 !important;
+      }
+
+      /* INPUTS, SELECTS E LOOKUPS SEM CARA DE DESKTOP BIMER */
+      body.jr-modern-active .form-field label {
+        font-size: 11.5px !important;
+        font-weight: 600 !important;
         color: #475569 !important;
-        margin-bottom: 4px !important;
+        margin-bottom: 5px !important;
       }
       body.jr-modern-active .form-field input:not([type="checkbox"]):not([type="radio"]),
       body.jr-modern-active .form-field select,
       body.jr-modern-active .form-field textarea {
-        min-height: 34px !important;
-        padding: 6px 10px !important;
+        min-height: 36px !important;
+        padding: 7px 11px !important;
         border: 1px solid #cbd5e1 !important;
-        border-radius: 8px !important;
+        border-radius: 9px !important;
         font-size: 12.5px !important;
         color: #0f172a !important;
         background: #ffffff !important;
@@ -298,18 +457,30 @@
         border-color: #059669 !important;
         box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16) !important;
       }
+      body.jr-modern-active .bimer-lookup-btn {
+        background: #f8fafc !important;
+        border: 1px solid #cbd5e1 !important;
+        border-left: none !important;
+        border-radius: 0 9px 9px 0 !important;
+        color: #475569 !important;
+        padding: 0 10px !important;
+      }
+      body.jr-modern-active .bimer-lookup-btn:hover {
+        background: #f1f5f9 !important;
+        color: #0f172a !important;
+      }
 
       /* BOTÕES MODERNOS */
       body.jr-modern-active .tool-btn {
-        border-radius: 8px !important;
-        padding: 6px 12px !important;
+        border-radius: 9px !important;
+        padding: 7px 13px !important;
         font-size: 12px !important;
         font-weight: 600 !important;
         border-color: #e2e8f0 !important;
         transition: all 0.14s ease !important;
       }
       body.jr-modern-active .tool-btn:hover {
-        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.07);
+        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
       }
       body.jr-modern-active .tool-btn.primary {
         background: #065f46 !important;
@@ -323,9 +494,10 @@
       /* TABELAS ESTILO STRIPE / LINEAR */
       body.jr-modern-active .alterdata-grid {
         border: 1px solid #e2e8f0 !important;
-        border-radius: 10px !important;
+        border-radius: 14px !important;
         overflow: hidden !important;
         background: #ffffff !important;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05) !important;
       }
       body.jr-modern-active .alterdata-grid thead th {
         background: #f8fafc !important;
@@ -336,38 +508,41 @@
         font-size: 10.5px !important;
         font-weight: 700 !important;
         text-transform: uppercase !important;
-        letter-spacing: 0.45px !important;
-        padding: 10px 10px !important;
+        letter-spacing: 0.5px !important;
+        padding: 12px 14px !important;
       }
       body.jr-modern-active .alterdata-grid tbody td {
         border-right: none !important;
         border-left: none !important;
         border-bottom: 1px solid #f1f5f9 !important;
-        padding: 10px 10px !important;
-        font-size: 12px !important;
+        padding: 13px 14px !important;
+        font-size: 12.5px !important;
+        vertical-align: middle !important;
       }
       body.jr-modern-active .alterdata-grid tbody tr:hover {
         background: #f8fafc !important;
       }
 
       body.jr-modern-active #subbarra-central-lancamentos {
-        border-radius: 10px !important;
+        border-radius: 12px !important;
         border: 1px solid #e2e8f0 !important;
-        padding: 7px 12px !important;
-        margin-bottom: 12px !important;
+        padding: 8px 14px !important;
+        margin-bottom: 14px !important;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04) !important;
       }
       body.jr-modern-active #box-importar-xml-nf {
         background: linear-gradient(90deg, #f0fdf4, #ffffff) !important;
         border: 1.5px dashed #86efac !important;
-        border-radius: 10px !important;
-        padding: 10px 14px !important;
-        margin-bottom: 14px !important;
+        border-radius: 12px !important;
+        padding: 12px 16px !important;
+        margin-bottom: 16px !important;
       }
       body.jr-modern-active .bottom-bar {
-        background: rgba(255, 255, 255, 0.95) !important;
-        backdrop-filter: blur(8px) !important;
+        background: rgba(255, 255, 255, 0.96) !important;
+        backdrop-filter: blur(10px) !important;
         border-top: 1px solid #e2e8f0 !important;
-        padding: 8px 22px !important;
+        padding: 10px 26px !important;
+        box-shadow: 0 -2px 10px rgba(15, 23, 42, 0.03) !important;
       }
 
       @media (max-width: 980px) {

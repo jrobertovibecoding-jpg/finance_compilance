@@ -150,7 +150,7 @@ def _servir_asset_pwa(filename: str, media_type: str, fallback: str | None = Non
         "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
         "Pragma": "no-cache",
         "Expires": "0",
-    } if filename in ("index.html", "sw.js", "gnre_module.js", "vnda_auditoria_module.js", "dre_module.js", "orcamento_module.js") else None
+    } if filename.endswith((".html", ".js")) else None
     return FileResponse(alvo, media_type=media_type, headers=headers)
 
 

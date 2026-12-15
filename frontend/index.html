@@ -936,7 +936,7 @@
 
     <div class="toolbar-actions" style="position: relative;">
       <button class="tool-btn primary" onclick="gravarDocumento()" title="Gravar lançamento atual (F10)"><svg class="bimer-svg" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg> Gravar (F10)</button>
-      <button type="button" class="tool-btn" onclick="gravarDocumento(true)" style="background: #ffffff; border-color: #cbd5e1; color: #0369a1; font-weight: 700;" title="Grava este lançamento e limpa só Nº Documento e Valor para o próximo">🔁 Gravar e Repetir</button>
+      <button type="button" class="tool-btn" onclick="gravarDocumento(true)" style="background: #ffffff; border-color: #cbd5e1; color: #0f172a; font-weight: 600;" title="Grava este lançamento e limpa só Nº Documento e Valor para o próximo"><svg class="bimer-svg" viewBox="0 0 24 24"><polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg> Gravar e Repetir</button>
       <button class="tool-btn" onclick="novoDocumento()" title="Iniciar novo lançamento em branco"><svg class="bimer-svg" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg> Novo</button>
       <button class="tool-btn" onclick="limparCamposFormulario()" title="Limpar campos do formulário atual"><svg class="bimer-svg" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><polyline points="3 3 3 8 8 8"></polyline></svg> Limpar</button>
       <span style="width: 1px; height: 20px; background: #e2e8f0; margin: 0 2px; flex-shrink: 0;"></span>
@@ -1064,8 +1064,8 @@
             <svg class="bimer-svg bimer-svg-xs" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><polyline points="9 15 12 12 15 15"></polyline></svg>
             Selecionar XML (1 ou Lote)
           </button>
-          <button type="button" class="tool-btn" onclick="abrirModalSefazA1()" style="background: #0f766e; color: #ffffff; border-color: #115e59; font-weight: 700; padding: 4px 11px; font-size: 11px;" title="Configurar Certificado Digital A1 e buscar NF-e / CT-e direto da SEFAZ">
-            🔐 SEFAZ Direto (A1)
+          <button type="button" class="tool-btn" onclick="abrirModalSefazA1()" style="background: #0f172a; color: #ffffff; border-color: #0f172a; font-weight: 600; padding: 5px 12px; font-size: 11.5px;" title="Configurar Certificado Digital A1 e buscar NF-e / CT-e direto da SEFAZ">
+            <svg class="bimer-svg bimer-svg-xs" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg> SEFAZ Direto (A1)
           </button>
         </div>
         <div id="badge-xml-importado" style="display: none; width: 100%; background: #ecfdf5; border: 1px solid #86efac; color: #065f46; border-radius: 4px; padding: 5px 9px; font-size: 11px; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;"></div>
@@ -1576,20 +1576,20 @@
         <div id="barra-lote-selecionados" style="display: none; background: #eff6ff; border: 1px solid #93c5fd; border-radius: 4px; padding: 6px 12px; margin-bottom: 8px; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
           <span id="resumo-lote-selecionados" style="font-size: 11.5px; font-weight: 800; color: #1e3a8a;">Selecionados: 0 título(s) • Total: R$ 0,00</span>
           <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-            <button type="button" class="tool-btn primary" onclick="baixarTitulosSelecionados()" style="background: #16a34a; border-color: #15803d; color: #ffffff; font-weight: 700; padding: 4px 12px; font-size: 11px;">
-              ✓ Baixar Selecionados
+            <button type="button" class="tool-btn primary" onclick="baixarTitulosSelecionados()" style="background: #059669; border-color: #059669; color: #ffffff; font-weight: 600; padding: 5px 12px; font-size: 11.5px;">
+              <svg class="bimer-svg bimer-svg-xs" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg> Baixar Selecionados
             </button>
-            <button type="button" id="btn-alterar-lote-selecionados" class="tool-btn" onclick="abrirModalAlterarLote()" style="background: #0284c7; border-color: #0369a1; color: #ffffff; font-weight: 700; padding: 4px 12px; font-size: 11px;">
-              ✏️ Alterar em Lote
+            <button type="button" id="btn-alterar-lote-selecionados" class="tool-btn" onclick="abrirModalAlterarLote()" style="background: #ffffff; border-color: #cbd5e1; color: #0f172a; font-weight: 600; padding: 5px 12px; font-size: 11.5px;">
+              <svg class="bimer-svg bimer-svg-xs" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg> Alterar em Lote
             </button>
-            <button type="button" class="tool-btn" onclick="abrirModalExportarMicrovix('SELECIONADOS')" style="background: #6d28d9; border-color: #5b21b6; color: #ffffff; font-weight: 700; padding: 4px 12px; font-size: 11px;">
-              📥 Exportar Microvix (.xlsx)
+            <button type="button" class="tool-btn" onclick="abrirModalExportarMicrovix('SELECIONADOS')" style="background: #ffffff; border-color: #cbd5e1; color: #0f172a; font-weight: 600; padding: 5px 12px; font-size: 11.5px;">
+              <svg class="bimer-svg bimer-svg-xs" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg> Exportar Microvix
             </button>
-            <button type="button" id="btn-excluir-lote-selecionados" class="tool-btn" onclick="excluirTitulosSelecionados()" style="background: #dc2626; border-color: #b91c1c; color: #ffffff; font-weight: 700; padding: 4px 12px; font-size: 11px;">
-              🗑 Excluir Selecionados
+            <button type="button" id="btn-excluir-lote-selecionados" class="tool-btn" onclick="excluirTitulosSelecionados()" style="background: #ffffff; border-color: #fecaca; color: #dc2626; font-weight: 600; padding: 5px 12px; font-size: 11.5px;">
+              <svg class="bimer-svg bimer-svg-xs" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg> Excluir Selecionados
             </button>
-            <button type="button" class="tool-btn" onclick="limparSelecaoTitulos()" style="padding: 4px 10px; font-size: 11px;">
-              Desmarcar Seleção
+            <button type="button" class="tool-btn" onclick="limparSelecaoTitulos()" style="padding: 5px 10px; font-size: 11.5px;">
+              Desmarcar
             </button>
           </div>
         </div>
@@ -27490,6 +27490,6 @@
 <script src="/retencoes_guias_module.js?v=20261215"></script>
 <script src="/encargos_pessoal_module.js?v=20261215b"></script>
 <script src="/receber_module.js?v=20261215"></script>
-<script src="/ui_modern_shell.js?v=20261215b"></script>
+<script src="/ui_modern_shell.js?v=20261215c"></script>
 </body>
 </html>
