@@ -527,18 +527,79 @@ def _normalizar_nome_loja_receita(texto: str) -> Optional[str]:
     return None
 
 
+def _extrair_linx_html_vendas_por_lojas(texto_html: str, filename: str, competencia_padrao: str) -> list[dict[str, Any]]:
+    """
+    Parser calibrado para o relatório 'Vendas por Lojas' exportado pelo Linx Microvix
+    (arquivo .xls em formato HTML com colunas: Empresa, Qtd Vendida, Venda Bruta, Desconto Total, Desconto %, Venda Líquida...).
+    """
+    comp = competencia_padrao
+    m_per = re.search(r"Per[íi]odo:[^0-9]{0,20}(\d{2})/(\d{2})/(\d{4})", texto_html, flags=re.IGNORECASE)
+    if m_per:
+        comp = f"{m_per.group(3)}-{m_per.group(2)}"
+
+    linhas_out: list[dict[str, Any]] = []
+    for tr in re.findall(r"<tr\b[^>]*>([\s\S]*?)</tr>", texto_html, flags=re.IGNORECASE):
+        tds_raw = re.findall(r"<t[dh]\b[^>]*>([\s\S]*?)</t[dh]>", tr, flags=re.IGNORECASE)
+        if len(tds_raw) < 6:
+            continue
+        cells = [re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", c))).strip() for c in tds_raw]
+        nome_emp = cells[0]
+        up_emp = _norm_upper(nome_emp)
+        if not nome_emp or up_emp in ("EMPRESA", "TOTAL") or "REGISTRO(S)" in up_emp:
+            continue
+
+        # Valida se coluna 2 (Venda Bruta) é número monetário
+        if not re.search(r"\d,\d", cells[2]):
+            continue
+
+        venda_bruta = _d(cells[2])
+        desconto_total = abs(_d(cells[3]))
+        venda_liquida = _d(cells[5])
+        if venda_bruta <= 0 and venda_liquida <= 0:
+            continue
+
+        canal_norm = _normalizar_nome_loja_receita(nome_emp) or nome_emp
+        # Se vier "1 - BOAH ATELIER", deixa claro que é Matriz/Atelier
+        if "ATELIER" in up_emp:
+            canal_norm = "Boah - Atelier / Matriz"
+
+        linhas_out.append({
+            "competencia": comp,
+            "canal_loja": canal_norm,
+            "origem": "LINX_XLS",
+            "receita_bruta": float(venda_bruta),
+            "deducoes_devolucoes": float(desconto_total),
+            "taxas_adquirente": 0.0,
+            "observacao": f"Linx Vendas por Lojas ({nome_emp} • Qtd {cells[1]} • Líq R$ {float(venda_liquida):,.2f})",
+        })
+    return linhas_out
+
+
 def extrair_receitas_arquivo(
     file_bytes: bytes,
     filename: str,
     competencia_padrao: str,
 ) -> dict[str, Any]:
     """
-    Lê PDF (Linx Microvix, Getnet, Pagar.me) ou CSV de vendas/recebíveis e sugere linhas de receita bruta
-    por Loja/Canal para conferência e gravação no DRE.
+    Lê XLS/HTML do Linx Microvix ('Vendas por Lojas'), PDF (Linx Microvix, Getnet, Pagar.me) ou CSV
+    e sugere linhas de receita bruta por Loja/Canal para conferência e gravação no DRE.
     """
     nome_low = (filename or "").lower()
     linhas_detectadas: list[dict[str, Any]] = []
     origem = "LINX_PDF"
+
+    # Detecção automática de XLS/HTML do Linx Microvix (mesmo com extensão .xls!)
+    head_txt = file_bytes[:800].decode("utf-8", errors="ignore").lower()
+    if "<html" in head_txt or "<table" in head_txt or nome_low.endswith((".html", ".htm")):
+        texto_html = file_bytes.decode("utf-8", errors="replace")
+        if "Ã" in texto_html and "Vendas por Lojas" not in texto_html:
+            try:
+                texto_html = file_bytes.decode("latin1")
+            except Exception:
+                pass
+        linhas_linx = _extrair_linx_html_vendas_por_lojas(texto_html, filename, competencia_padrao)
+        if linhas_linx:
+            return {"origem": "LINX_XLS", "arquivo": filename, "receitas": linhas_linx}
 
     if nome_low.endswith(".csv"):
         origem = "ADQUIRENTE_CSV"

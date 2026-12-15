@@ -26,6 +26,26 @@ def test_classificar_conta_dre_e_parser_csv_adquirente():
     tot_b = sum(r["receita_bruta"] for r in ext["receitas"])
     assert tot_b == 100000.0
 
+    # Parser calibrado do arquivo real .xls (HTML) "Vendas por Lojas" do Linx Microvix
+    linx_html = """<html xmlns:x="urn:schemas-microsoft-com:office:excel"><body>
+      <table><tr><td>Período:&nbsp;<b>01/11/2026</b> à <b>30/11/2026</b></td></tr></table>
+      <table>
+        <tr><td><b>Empresa</b></td><td><b>Quantidade Vendida</b></td><td><b>Venda Bruta</b></td><td><b>Desconto Total</b></td><td><b>Desconto %</b></td><td><b>Venda Líquida</b></td></tr>
+        <tr><td>1 - BOAH ATELIER</td><td>1.030,000</td><td>253.926,2801</td><td>2.016,7000</td><td>0,7942</td><td>251.909,5801</td></tr>
+        <tr><td>2 - BOAH BARRA</td><td>712,000</td><td>221.374,6800</td><td>8.155,1000</td><td>3,6838</td><td>213.219,5800</td></tr>
+        <tr><td>3 - BOAH PASEO</td><td>570,000</td><td>212.777,2000</td><td>8.156,8000</td><td>3,8335</td><td>204.620,4000</td></tr>
+        <tr><td>4 - BOAH VILAS</td><td>736,000</td><td>219.514,2001</td><td>8.428,2600</td><td>3,8395</td><td>211.085,9401</td></tr>
+        <tr><td>5 - SDB</td><td>852,000</td><td>287.709,9900</td><td>16.354,7000</td><td>5,6844</td><td>271.355,2900</td></tr>
+        <tr><td>6 - BOAH - HORTO FLORESTAL</td><td>475,000</td><td>176.390,1000</td><td>9.614,8500</td><td>5,4509</td><td>166.775,2500</td></tr>
+        <tr><td><b>Total</b></td><td><b>4.375,000</b></td><td><b>1.371.692,4502</b></td><td><b>52.726,4100</b></td><td><b>3,8439</b></td><td><b>1.318.966,0402</b></td></tr>
+      </table></body></html>""".encode("utf-8")
+    ext_linx = dre_engine.extrair_receitas_arquivo(linx_html, "FaturamentoPorLoja.xls", "2026-12")
+    assert ext_linx["origem"] == "LINX_XLS"
+    assert len(ext_linx["receitas"]) == 6
+    assert all(r["competencia"] == "2026-11" for r in ext_linx["receitas"])
+    assert round(sum(r["receita_bruta"] for r in ext_linx["receitas"]), 2) == 1371692.45
+    assert round(sum(r["deducoes_devolucoes"] for r in ext_linx["receitas"]), 2) == 52726.41
+
 
 def test_fluxo_completo_dre_cfo_cascata_regimes_e_exportacao(client):
     reg = client.post(

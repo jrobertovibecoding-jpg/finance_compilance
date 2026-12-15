@@ -203,8 +203,8 @@
               <button type="button" id="dre-btn-salvar-rec" class="dre-btn" style="background:#059669;color:#fff;">💾 Salvar Receita</button>
             </div>
             <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:#fff;padding:8px;border-radius:5px;border:1px solid #a7f3d0;">
-              <span style="font-size:11px;font-weight:700;color:#065f46;">Importar PDF (Linx / Getnet / Pagar.me) ou CSV:</span>
-              <input type="file" id="dre-rec-arquivo" accept=".pdf,.csv" class="dre-inp">
+              <span style="font-size:11px;font-weight:700;color:#065f46;">Importar Linx Vendas por Lojas (.xls / .html), PDF ou CSV:</span>
+              <input type="file" id="dre-rec-arquivo" accept=".xls,.html,.htm,.pdf,.csv" class="dre-inp">
               <button type="button" id="dre-btn-importar-rec" class="dre-btn" style="background:#0f766e;color:#fff;">📥 Extrair e Salvar Receitas</button>
             </div>
             <div id="dre-lista-receitas" style="font-size:11px;"></div>
