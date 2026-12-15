@@ -219,6 +219,11 @@ def orcamento_module_js():
     return _servir_asset_pwa("orcamento_module.js", "application/javascript")
 
 
+@app.get("/retencoes_guias_module.js")
+def retencoes_guias_module_js():
+    return _servir_asset_pwa("retencoes_guias_module.js", "application/javascript")
+
+
 @app.get("/grupos_categorias.json")
 def pwa_grupos_categorias():
     fonte_oficial = BASE_DIR / "app" / "core" / "grupos_categorias.json"

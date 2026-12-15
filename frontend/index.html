@@ -1059,6 +1059,9 @@
           <button type="button" id="btn-abrir-gnre-emissao" class="tool-btn" onclick="abrirModalGnreEmissao()" style="background: #ffffff; color: #1e293b; border: 1px solid #e2e8f0; border-left: 3px solid #0f766e; border-radius: 6px; font-weight: 700; padding: 5px 11px; font-size: 11px;" title="Emitir GNRE, DUA-ES, Lote SP e lançar no Contas a Pagar">
             🧾 GNRE / DUA-ES / SP
           </button>
+          <button type="button" id="btn-abrir-guias-retencoes" class="tool-btn" onclick="abrirModalAssociarGuiasRetencao()" style="background: #ffffff; color: #1e293b; border: 1px solid #e2e8f0; border-left: 3px solid #065f46; border-radius: 6px; font-weight: 700; padding: 5px 11px; font-size: 11px;" title="Importar PDFs de DARF (1708 IRRF, 5952 CRF/PCC), DAM ISS, INSS e IBS/CBS para associar automaticamente às NFs lançadas">
+            🏛️ Guias Retenções (DARF/ISS)
+          </button>
           <button type="button" id="btn-abrir-vnda-auditoria" class="tool-btn" onclick="abrirModalVndaAuditoria()" style="background: #ffffff; color: #1e293b; border: 1px solid #e2e8f0; border-left: 3px solid #4338ca; border-radius: 6px; font-weight: 700; padding: 5px 11px; font-size: 11px;" title="Auditar NFS-e Olist Vnda x Boleto x Pedidos API antes de lançar">
             🛒 Auditoria Olist Vnda
           </button>
@@ -9982,17 +9985,30 @@
       || _xmlPrimeiroTexto(infNfse, ['ValorIr', 'vRetIRRF', 'ValorIR'])
     );
     let vPis = _xmlParseValor(
-      _xmlPrimeiroTexto(valEl, ['ValorPis', 'vRetPIS', 'ValorPIS'])
-      || _xmlPrimeiroTexto(infNfse, ['ValorPis', 'vRetPIS', 'ValorPIS'])
+      _xmlPrimeiroTexto(valEl, ['ValorPis', 'vRetPIS', 'ValorPIS', 'vPis'])
+      || _xmlPrimeiroTexto(infNfse, ['ValorPis', 'vRetPIS', 'ValorPIS', 'vPis'])
     );
     let vCofins = _xmlParseValor(
-      _xmlPrimeiroTexto(valEl, ['ValorCofins', 'vRetCOFINS', 'ValorCOFINS'])
-      || _xmlPrimeiroTexto(infNfse, ['ValorCofins', 'vRetCOFINS', 'ValorCOFINS'])
+      _xmlPrimeiroTexto(valEl, ['ValorCofins', 'vRetCOFINS', 'ValorCOFINS', 'vCofins'])
+      || _xmlPrimeiroTexto(infNfse, ['ValorCofins', 'vRetCOFINS', 'ValorCOFINS', 'vCofins'])
     );
     let vCsll = _xmlParseValor(
       _xmlPrimeiroTexto(valEl, ['ValorCsll', 'vRetCSLL', 'ValorCSLL'])
       || _xmlPrimeiroTexto(infNfse, ['ValorCsll', 'vRetCSLL', 'ValorCSLL'])
     );
+    let vInss = _xmlParseValor(
+      _xmlPrimeiroTexto(valEl, ['ValorInss', 'vRetCP', 'vINSS', 'ValorINSS'])
+      || _xmlPrimeiroTexto(infNfse, ['ValorInss', 'vRetCP', 'vINSS', 'ValorINSS'])
+    );
+    const pAliqIss = _xmlParseValor(firstTxt(['pAliqAplic', 'pAliq', 'Aliquota'])) || 5.0;
+    // Novos tributos Reforma Tributária 2026 (IBS + CBS) na NFS-e Nacional 1.01
+    let vIbs = _xmlParseValor(firstTxt(['vIBS', 'vIBSTot']));
+    if (!vIbs) {
+      vIbs = Number((_xmlParseValor(firstTxt(['vIBSUF'])) + _xmlParseValor(firstTxt(['vIBSMun']))).toFixed(2));
+    }
+    const vCbs = _xmlParseValor(firstTxt(['vCBS', 'vCBSTot']));
+    const pAliqIbs = _xmlParseValor(firstTxt(['pAliqIBS', 'pIBSUF'])) || 0.1;
+    const pAliqCbs = _xmlParseValor(firstTxt(['pAliqCBS', 'pCBS'])) || 0.9;
 
     if (tpRetPisCofins === '2' || tpRetPisCofins === '0') {
       vPis = 0;
@@ -10000,7 +10016,7 @@
     }
 
     if (vTotalRetXml !== null && vTotalRetXml <= 0.009) {
-      return { vIssRet: 0, vIr: 0, vPis: 0, vCofins: 0, vCsll: 0, opSimpNac, isSimplesOuMei };
+      return { vIssRet: 0, vIr: 0, vPis: 0, vCofins: 0, vCsll: 0, vInss: 0, vIbs, vCbs, pAliqIss, pAliqIbs, pAliqCbs, opSimpNac, isSimplesOuMei };
     }
 
     let retReal = null;
@@ -10012,24 +10028,24 @@
 
     if (retReal !== null) {
       if (retReal <= 0.01) {
-        return { vIssRet: 0, vIr: 0, vPis: 0, vCofins: 0, vCsll: 0, opSimpNac, isSimplesOuMei };
+        return { vIssRet: 0, vIr: 0, vPis: 0, vCofins: 0, vCsll: 0, vInss: 0, vIbs, vCbs, pAliqIss, pAliqIbs, pAliqCbs, opSimpNac, isSimplesOuMei };
       }
-      const somaCand = vIssRet + vIr + vPis + vCofins + vCsll;
+      const somaCand = vIssRet + vIr + vPis + vCofins + vCsll + vInss;
       if (somaCand > retReal + 0.05) {
         const fedTotal = vIr + vPis + vCofins + vCsll;
         const pccTotal = vPis + vCofins + vCsll;
         if (Math.abs(vIssRet - retReal) <= 0.05) {
-          vIr = 0; vPis = 0; vCofins = 0; vCsll = 0;
+          vIr = 0; vPis = 0; vCofins = 0; vCsll = 0; vInss = 0;
         } else if (Math.abs(fedTotal - retReal) <= 0.05) {
-          vIssRet = 0;
+          vIssRet = 0; vInss = 0;
         } else if (Math.abs(vIr - retReal) <= 0.05) {
-          vIssRet = 0; vPis = 0; vCofins = 0; vCsll = 0;
+          vIssRet = 0; vPis = 0; vCofins = 0; vCsll = 0; vInss = 0;
         } else if (Math.abs(pccTotal - retReal) <= 0.05) {
-          vIssRet = 0; vIr = 0;
+          vIssRet = 0; vIr = 0; vInss = 0;
         } else if (Math.abs((vIssRet + vIr) - retReal) <= 0.05) {
-          vPis = 0; vCofins = 0; vCsll = 0;
+          vPis = 0; vCofins = 0; vCsll = 0; vInss = 0;
         } else if (Math.abs((vIssRet + pccTotal) - retReal) <= 0.05) {
-          vIr = 0;
+          vIr = 0; vInss = 0;
         } else if (isSimplesOuMei) {
           vIr = 0; vPis = 0; vCofins = 0; vCsll = 0;
         }
@@ -10038,7 +10054,7 @@
       vIr = 0; vPis = 0; vCofins = 0; vCsll = 0;
     }
 
-    return { vIssRet, vIr, vPis, vCofins, vCsll, opSimpNac, isSimplesOuMei };
+    return { vIssRet, vIr, vPis, vCofins, vCsll, vInss, vIbs, vCbs, pAliqIss, pAliqIbs, pAliqCbs, opSimpNac, isSimplesOuMei };
   }
 
   let _xmlLoteItens = [];
@@ -10228,15 +10244,18 @@
       out.item_lc116 = _xmlPrimeiroTexto(infNfse, ['ItemListaServico', 'CodigoTributacaoMunicipio', 'cTribNac'], excl) || '';
 
       const retXml = _xmlExtrairRetencoesNFSe(doc, infNfse, valEl, out.valor_bruto);
-      const { vIssRet: vIss, vIr, vPis, vCofins, vCsll } = retXml;
+      const { vIssRet: vIss, vIr, vPis, vCofins, vCsll, vInss, vIbs, vCbs, pAliqIss, pAliqIbs, pAliqCbs } = retXml;
 
       const vencIssLote = _calcularVencimentoFiscal(out.data_emissao, 5);
       const vencFedLote = _calcularVencimentoFiscal(out.data_emissao, 20);
-      if (vIss > 0) out.impostos.push({ tipo: 'ISS', aliquota: 5.0, valor: vIss, dt_venc_imp: vencIssLote });
+      if (vIss > 0) out.impostos.push({ tipo: 'ISS', aliquota: pAliqIss || 5.0, valor: vIss, dt_venc_imp: vencIssLote });
       if (vIr > 0) out.impostos.push({ tipo: 'IRRF', aliquota: 1.5, valor: vIr, dt_venc_imp: vencFedLote });
       if (vPis > 0) out.impostos.push({ tipo: 'PIS', aliquota: 0.65, valor: vPis, dt_venc_imp: vencFedLote });
       if (vCofins > 0) out.impostos.push({ tipo: 'COFINS', aliquota: 3.0, valor: vCofins, dt_venc_imp: vencFedLote });
       if (vCsll > 0) out.impostos.push({ tipo: 'CSLL', aliquota: 1.0, valor: vCsll, dt_venc_imp: vencFedLote });
+      if (vInss > 0) out.impostos.push({ tipo: 'INSS', aliquota: 11.0, valor: vInss, dt_venc_imp: vencFedLote });
+      if (vIbs > 0) out.impostos.push({ tipo: 'IBS', aliquota: pAliqIbs || 0.1, valor: vIbs, dt_venc_imp: vencFedLote });
+      if (vCbs > 0) out.impostos.push({ tipo: 'CBS', aliquota: pAliqCbs || 0.9, valor: vCbs, dt_venc_imp: vencFedLote });
     }
 
     // Pré-preenche categoria/forma pela memória do fornecedor
@@ -27472,5 +27491,6 @@
 <script src="/vnda_auditoria_module.js?v=20261214b"></script>
 <script src="/dre_module.js?v=20261215b"></script>
 <script src="/orcamento_module.js?v=20261215c"></script>
+<script src="/retencoes_guias_module.js?v=20261215"></script>
 </body>
 </html>
