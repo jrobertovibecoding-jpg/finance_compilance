@@ -150,7 +150,7 @@ def _servir_asset_pwa(filename: str, media_type: str, fallback: str | None = Non
         "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
         "Pragma": "no-cache",
         "Expires": "0",
-    } if filename in ("index.html", "sw.js", "gnre_module.js", "vnda_auditoria_module.js") else None
+    } if filename in ("index.html", "sw.js", "gnre_module.js", "vnda_auditoria_module.js", "dre_module.js") else None
     return FileResponse(alvo, media_type=media_type, headers=headers)
 
 
@@ -207,6 +207,11 @@ def gnre_module_js():
 @app.get("/vnda_auditoria_module.js")
 def vnda_auditoria_module_js():
     return _servir_asset_pwa("vnda_auditoria_module.js", "application/javascript")
+
+
+@app.get("/dre_module.js")
+def dre_module_js():
+    return _servir_asset_pwa("dre_module.js", "application/javascript")
 
 
 @app.get("/grupos_categorias.json")

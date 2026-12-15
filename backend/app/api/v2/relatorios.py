@@ -1,15 +1,28 @@
 import calendar
 from datetime import date
 from decimal import Decimal
-from typing import Optional
+from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from ...core import dre_engine, vnda_auditoria as vnda_core
 from ...core.auth_v2 import TenantContext, get_tenant_context, require_v2_roles
-from ...db.models import AuditLog, CentroCusto, Titulo, TituloRateio
+from ...core.sefaz_dfe import descriptografar_texto
+from ...db.models import (
+    AuditLog,
+    CentroCusto,
+    DreReceitaMensal,
+    Empresa,
+    PlanoConta,
+    Titulo,
+    TituloRateio,
+    VndaConfig,
+)
 from ...db.session import get_db
-from .deps import to_dec
+from .deps import extrair_ip, registrar_audit_v2, to_dec
 
 router = APIRouter(tags=["JR FinCloud v2 - Relatórios, DRE & Auditoria"])
 
@@ -196,3 +209,478 @@ def listar_audit_logs_v2(
             for log in logs
         ],
     }
+
+
+class DreReceitaItemIn(BaseModel):
+    competencia: str = Field(..., pattern=r"^\d{4}-\d{2}$")
+    canal_loja: str = Field(..., min_length=1, max_length=120)
+    origem: str = Field(default="MANUAL", max_length=30)
+    receita_bruta: Decimal = Field(default=Decimal("0.00"), ge=0)
+    deducoes_devolucoes: Decimal = Field(default=Decimal("0.00"), ge=0)
+    taxas_adquirente: Decimal = Field(default=Decimal("0.00"), ge=0)
+    observacao: Optional[str] = Field(default=None, max_length=300)
+
+
+class DreReceitasLoteIn(BaseModel):
+    itens: list[DreReceitaItemIn] = Field(default_factory=list)
+
+
+class DrePuxarVndaIn(BaseModel):
+    ano: int = Field(..., ge=2020, le=2100)
+    mes: int = Field(..., ge=1, le=12)
+
+
+def _carregar_dre_gerencial_db(
+    db: Session,
+    tenant_id: str,
+    ano: int,
+    mes: Optional[int],
+    regime: str,
+    empresa_id: Optional[str],
+) -> dict[str, Any]:
+    regime_norm = (regime or "COMPETENCIA").upper()
+    if regime_norm not in ("COMPETENCIA", "CAIXA", "VENCIMENTO"):
+        regime_norm = "COMPETENCIA"
+
+    dt_ano_ini = date(ano, 1, 1)
+    dt_ano_fim = date(ano, 12, 31)
+
+    q = db.query(Titulo).filter(
+        Titulo.tenant_id == tenant_id,
+        Titulo.status != "REPROVADO",
+    )
+    if empresa_id:
+        q = q.filter(Titulo.empresa_id == empresa_id)
+
+    if regime_norm == "COMPETENCIA":
+        q = q.filter(Titulo.dt_emissao >= dt_ano_ini, Titulo.dt_emissao <= dt_ano_fim)
+    elif regime_norm == "VENCIMENTO":
+        q = q.filter(Titulo.dt_vencimento >= dt_ano_ini, Titulo.dt_vencimento <= dt_ano_fim)
+    else:
+        # Regime de Caixa: títulos efetivamente pagos ou conciliados no ano
+        q = q.filter(
+            (Titulo.conciliado.is_(True)) | (Titulo.status.in_(["PAGO", "CONCILIADO"]))
+        )
+
+    titulos = q.all()
+    titulos_ids = [t.id for t in titulos]
+
+    rateios_por_titulo: dict[str, list[TituloRateio]] = {}
+    if titulos_ids:
+        for r in (
+            db.query(TituloRateio)
+            .filter(TituloRateio.tenant_id == tenant_id, TituloRateio.titulo_id.in_(titulos_ids))
+            .all()
+        ):
+            rateios_por_titulo.setdefault(r.titulo_id, []).append(r)
+
+    planos = {p.id: p for p in db.query(PlanoConta).filter(PlanoConta.tenant_id == tenant_id).all()}
+    ccustos = {c.id: f"{c.codigo} - {c.nome}" for c in db.query(CentroCusto).filter(CentroCusto.tenant_id == tenant_id).all()}
+
+    lanc_saidas: list[dict[str, Any]] = []
+    lanc_rec_tit: list[dict[str, Any]] = []
+
+    for t in titulos:
+        if regime_norm == "COMPETENCIA":
+            dt_ref = t.dt_emissao
+        elif regime_norm == "VENCIMENTO":
+            dt_ref = t.dt_vencimento
+        else:
+            dt_ref = t.dt_pagamento or t.dt_vencimento
+        if not dt_ref or dt_ref.year != ano:
+            continue
+
+        if t.tipo_movimento == "RECEBER":
+            lanc_rec_tit.append({
+                "mes": dt_ref.month,
+                "valor": to_dec(t.valor_liquido if regime_norm == "CAIXA" else t.valor_bruto),
+                "canal_loja": t.favorecido_nome or "Títulos a Receber",
+            })
+            continue
+
+        r_list = rateios_por_titulo.get(t.id)
+        if r_list:
+            for r in r_list:
+                pc = planos.get(r.plano_conta_id or t.plano_conta_id)
+                cls = dre_engine.classificar_conta_dre(
+                    codigo=pc.codigo if pc else None,
+                    nome_conta=pc.nome if pc else None,
+                    dre_grupo_db=pc.dre_grupo if pc else None,
+                    rubrica_fallback=r.rubrica or t.tipo_documento,
+                )
+                lanc_saidas.append({
+                    "mes": dt_ref.month,
+                    "valor": to_dec(r.valor),
+                    "secao": cls["secao"],
+                    "grupo": cls["grupo"],
+                    "conta": cls["conta"],
+                    "titulo_id": t.id,
+                    "numero_documento": t.numero_documento,
+                    "favorecido": t.favorecido_nome,
+                    "dt_ref": dt_ref.isoformat(),
+                    "status": "CONCILIADO" if t.conciliado else t.status,
+                    "descricao": r.observacao or t.descricao or r.rubrica,
+                    "centro_custo": ccustos.get(r.centro_custo_id or t.centro_custo_id, ""),
+                })
+        else:
+            pc = planos.get(t.plano_conta_id)
+            cls = dre_engine.classificar_conta_dre(
+                codigo=pc.codigo if pc else None,
+                nome_conta=pc.nome if pc else None,
+                dre_grupo_db=pc.dre_grupo if pc else None,
+                rubrica_fallback=t.descricao or t.tipo_documento,
+            )
+            val_tit = to_dec(t.valor_pago if (regime_norm == "CAIXA" and to_dec(t.valor_pago) > 0) else t.valor_liquido)
+            lanc_saidas.append({
+                "mes": dt_ref.month,
+                "valor": val_tit,
+                "secao": cls["secao"],
+                "grupo": cls["grupo"],
+                "conta": cls["conta"],
+                "titulo_id": t.id,
+                "numero_documento": t.numero_documento,
+                "favorecido": t.favorecido_nome,
+                "dt_ref": dt_ref.isoformat(),
+                "status": "CONCILIADO" if t.conciliado else t.status,
+                "descricao": t.descricao or t.tipo_documento,
+                "centro_custo": ccustos.get(t.centro_custo_id, ""),
+            })
+
+    # Receitas mensais cadastradas / importadas (Linx PDF, Getnet, Pagar.me, API Vnda, Manual)
+    recs_rows = (
+        db.query(DreReceitaMensal)
+        .filter(
+            DreReceitaMensal.tenant_id == tenant_id,
+            DreReceitaMensal.competencia.like(f"{ano}-%"),
+        )
+        .all()
+    )
+    recs_list = []
+    for rm in recs_rows:
+        try:
+            m_int = int(rm.competencia.split("-")[1])
+        except Exception:
+            continue
+        recs_list.append({
+            "id": rm.id,
+            "competencia": rm.competencia,
+            "mes": m_int,
+            "canal_loja": rm.canal_loja,
+            "origem": rm.origem,
+            "receita_bruta": rm.receita_bruta,
+            "deducoes_devolucoes": rm.deducoes_devolucoes,
+            "taxas_adquirente": rm.taxas_adquirente,
+            "observacao": rm.observacao,
+        })
+
+    dre = dre_engine.montar_dre_gerencial(
+        ano=ano,
+        mes=mes,
+        regime=regime_norm,
+        lancamentos_saida=lanc_saidas,
+        lancamentos_receita_titulos=lanc_rec_tit,
+        receitas_mensais=recs_list,
+    )
+    empresas = [
+        {"id": e.id, "nome": e.nome_fantasia or e.razao_social, "cnpj": e.cnpj}
+        for e in db.query(Empresa).filter(Empresa.tenant_id == tenant_id, Empresa.ativo.is_(True)).all()
+    ]
+    dre["empresas"] = empresas
+    return dre
+
+
+@router.get("/relatorios/dre-gerencial")
+def dre_gerencial_cfo(
+    ano: int = Query(..., ge=2020, le=2100),
+    mes: Optional[int] = Query(default=None, ge=1, le=12),
+    regime: str = Query(default="COMPETENCIA"),
+    empresa_id: Optional[str] = Query(default=None),
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    dre = _carregar_dre_gerencial_db(db, ctx.tenant_id, ano, mes, regime, empresa_id)
+    return {"success": True, "dre": dre}
+
+
+@router.get("/relatorios/dre-gerencial/exportar")
+def exportar_dre_gerencial_cfo(
+    ano: int = Query(..., ge=2020, le=2100),
+    mes: Optional[int] = Query(default=None, ge=1, le=12),
+    regime: str = Query(default="COMPETENCIA"),
+    empresa_id: Optional[str] = Query(default=None),
+    formato: str = Query(default="xlsx", pattern="^(xlsx|html)$"),
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    dre = _carregar_dre_gerencial_db(db, ctx.tenant_id, ano, mes, regime, empresa_id)
+    if formato == "html":
+        return HTMLResponse(content=dre_engine.gerar_html_dre(dre))
+    xlsx_bytes = dre_engine.gerar_excel_dre(dre)
+    nome = f"DRE_CFO_{ano}_{f'{mes:02d}' if mes else 'ANUAL'}_{dre['regime']}.xlsx"
+    return Response(
+        content=xlsx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{nome}"'},
+    )
+
+
+@router.get("/relatorios/dre-receitas")
+def listar_dre_receitas(
+    ano: int = Query(..., ge=2020, le=2100),
+    mes: Optional[int] = Query(default=None, ge=1, le=12),
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    q = db.query(DreReceitaMensal).filter(DreReceitaMensal.tenant_id == ctx.tenant_id)
+    if mes:
+        q = q.filter(DreReceitaMensal.competencia == f"{ano}-{mes:02d}")
+    else:
+        q = q.filter(DreReceitaMensal.competencia.like(f"{ano}-%"))
+    rows = q.order_by(DreReceitaMensal.competencia.desc(), DreReceitaMensal.canal_loja.asc()).all()
+    return {
+        "success": True,
+        "receitas": [
+            {
+                "id": r.id,
+                "competencia": r.competencia,
+                "canal_loja": r.canal_loja,
+                "origem": r.origem,
+                "receita_bruta": float(r.receita_bruta or 0),
+                "deducoes_devolucoes": float(r.deducoes_devolucoes or 0),
+                "taxas_adquirente": float(r.taxas_adquirente or 0),
+                "observacao": r.observacao or "",
+            }
+            for r in rows
+        ],
+    }
+
+
+@router.post("/relatorios/dre-receitas")
+def salvar_dre_receitas(
+    body: DreReceitasLoteIn,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    salvos: list[dict[str, Any]] = []
+    for it in body.itens:
+        canal = it.canal_loja.strip()[:120]
+        row = (
+            db.query(DreReceitaMensal)
+            .filter(
+                DreReceitaMensal.tenant_id == ctx.tenant_id,
+                DreReceitaMensal.competencia == it.competencia,
+                DreReceitaMensal.canal_loja == canal,
+            )
+            .first()
+        )
+        if not row:
+            row = DreReceitaMensal(
+                tenant_id=ctx.tenant_id,
+                competencia=it.competencia,
+                canal_loja=canal,
+            )
+            db.add(row)
+        row.origem = (it.origem or "MANUAL").strip().upper()[:30]
+        row.receita_bruta = to_dec(it.receita_bruta)
+        row.deducoes_devolucoes = to_dec(it.deducoes_devolucoes)
+        row.taxas_adquirente = to_dec(it.taxas_adquirente)
+        row.observacao = (it.observacao or "").strip()[:300] or None
+        db.flush()
+        salvos.append({
+            "id": row.id,
+            "competencia": row.competencia,
+            "canal_loja": row.canal_loja,
+            "origem": row.origem,
+            "receita_bruta": float(row.receita_bruta),
+            "deducoes_devolucoes": float(row.deducoes_devolucoes),
+            "taxas_adquirente": float(row.taxas_adquirente),
+            "observacao": row.observacao or "",
+        })
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "SALVAR_DRE_RECEITAS",
+        "dre_receitas_mensais",
+        salvos[0]["id"] if salvos else "lote",
+        dados_depois={"qtd": len(salvos)},
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    return {"success": True, "receitas": salvos}
+
+
+@router.post("/relatorios/dre-receitas/importar")
+async def importar_dre_receitas_arquivo(
+    arquivo: UploadFile = File(...),
+    competencia: str = Form(...),
+    salvar_automatico: bool = Form(default=True),
+    request: Request = None,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    raw = await arquivo.read()
+    try:
+        extraido = dre_engine.extrair_receitas_arquivo(raw, arquivo.filename or "receitas.pdf", competencia.strip()[:7])
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Falha ao ler arquivo de receitas: {exc}") from exc
+
+    itens_ext = extraido.get("receitas") or []
+    salvos: list[dict[str, Any]] = []
+    if salvar_automatico and itens_ext:
+        for it in itens_ext:
+            canal = str(it["canal_loja"]).strip()[:120]
+            row = (
+                db.query(DreReceitaMensal)
+                .filter(
+                    DreReceitaMensal.tenant_id == ctx.tenant_id,
+                    DreReceitaMensal.competencia == it["competencia"],
+                    DreReceitaMensal.canal_loja == canal,
+                )
+                .first()
+            )
+            if not row:
+                row = DreReceitaMensal(
+                    tenant_id=ctx.tenant_id,
+                    competencia=it["competencia"],
+                    canal_loja=canal,
+                )
+                db.add(row)
+            row.origem = str(it.get("origem") or "LINX_PDF")[:30]
+            row.receita_bruta = to_dec(it.get("receita_bruta"))
+            row.deducoes_devolucoes = to_dec(it.get("deducoes_devolucoes"))
+            row.taxas_adquirente = to_dec(it.get("taxas_adquirente"))
+            row.observacao = str(it.get("observacao") or "")[:300] or None
+            db.flush()
+            salvos.append({
+                "id": row.id,
+                "competencia": row.competencia,
+                "canal_loja": row.canal_loja,
+                "origem": row.origem,
+                "receita_bruta": float(row.receita_bruta),
+                "deducoes_devolucoes": float(row.deducoes_devolucoes),
+                "taxas_adquirente": float(row.taxas_adquirente),
+                "observacao": row.observacao or "",
+            })
+        db.commit()
+
+    return {
+        "success": True,
+        "origem": extraido.get("origem"),
+        "arquivo": extraido.get("arquivo"),
+        "receitas": salvos if salvar_automatico else itens_ext,
+        "qtd_detectadas": len(itens_ext),
+    }
+
+
+@router.post("/relatorios/dre-receitas/puxar-vnda")
+def puxar_receita_vnda_para_dre(
+    body: DrePuxarVndaIn,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    cfg = db.query(VndaConfig).filter(VndaConfig.tenant_id == ctx.tenant_id).first()
+    token = ""
+    if cfg and cfg.api_token_enc:
+        try:
+            token = descriptografar_texto(cfg.api_token_enc).strip()
+        except Exception:
+            token = ""
+    if not token:
+        raise HTTPException(
+            status_code=400,
+            detail="Configure primeiro o Token Bearer em Auditoria Olist Vnda para importar receitas automaticamente.",
+        )
+
+    ultimo_dia = calendar.monthrange(body.ano, body.mes)[1]
+    p_ini = date(body.ano, body.mes, 1).isoformat()
+    p_fim = date(body.ano, body.mes, ultimo_dia).isoformat()
+    comp = f"{body.ano}-{body.mes:02d}"
+
+    try:
+        api_res = vnda_core.consultar_pedidos_vnda_api(
+            api_url=cfg.api_url or "https://api.vnda.com.br",
+            api_token=token,
+            shop_host=cfg.shop_host or "",
+            periodo_inicio=p_ini,
+            periodo_fim=p_fim,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Erro ao consultar API Olist Vnda: {exc}") from exc
+
+    canais_gravar = [
+        (
+            "E-commerce / Olist Vnda",
+            api_res["ecommerce"]["com_frete"]["confirmados"],
+            api_res["ecommerce"]["com_frete"]["cancelados"],
+        ),
+        (
+            "Direct / Social Selling",
+            api_res["direct"]["com_frete"]["confirmados"],
+            api_res["direct"]["com_frete"]["cancelados"],
+        ),
+    ]
+    salvos: list[dict[str, Any]] = []
+    for canal, bruto, canc in canais_gravar:
+        row = (
+            db.query(DreReceitaMensal)
+            .filter(
+                DreReceitaMensal.tenant_id == ctx.tenant_id,
+                DreReceitaMensal.competencia == comp,
+                DreReceitaMensal.canal_loja == canal,
+            )
+            .first()
+        )
+        if not row:
+            row = DreReceitaMensal(tenant_id=ctx.tenant_id, competencia=comp, canal_loja=canal)
+            db.add(row)
+        row.origem = "VNDA_API"
+        row.receita_bruta = to_dec(bruto)
+        row.deducoes_devolucoes = to_dec(canc)
+        row.taxas_adquirente = Decimal("0.00")
+        row.observacao = f"API Vnda ({api_res['qtd_pedidos_lidos']} pedidos em {p_ini}..{p_fim})"
+        db.flush()
+        salvos.append({
+            "id": row.id,
+            "competencia": row.competencia,
+            "canal_loja": row.canal_loja,
+            "origem": row.origem,
+            "receita_bruta": float(row.receita_bruta),
+            "deducoes_devolucoes": float(row.deducoes_devolucoes),
+            "taxas_adquirente": 0.0,
+            "observacao": row.observacao,
+        })
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "PUXAR_DRE_RECEITA_VNDA",
+        "dre_receitas_mensais",
+        comp,
+        dados_depois={"qtd_canais": len(salvos), "pedidos": api_res["qtd_pedidos_lidos"]},
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    return {"success": True, "receitas": salvos, "qtd_pedidos_lidos": api_res["qtd_pedidos_lidos"]}
+
+
+@router.delete("/relatorios/dre-receitas/{receita_id}")
+def excluir_dre_receita(
+    receita_id: str,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    row = (
+        db.query(DreReceitaMensal)
+        .filter(DreReceitaMensal.id == receita_id, DreReceitaMensal.tenant_id == ctx.tenant_id)
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Receita DRE não encontrada.")
+    db.delete(row)
+    db.commit()
+    return {"success": True}

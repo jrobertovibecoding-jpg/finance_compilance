@@ -848,6 +848,22 @@ class VndaAuditoria(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     )
 
 
+class DreReceitaMensal(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
+    __tablename__ = "dre_receitas_mensais"
+
+    competencia: Mapped[str] = mapped_column(String(7), nullable=False, index=True)  # YYYY-MM
+    canal_loja: Mapped[str] = mapped_column(String(120), nullable=False)
+    origem: Mapped[str] = mapped_column(String(30), default="MANUAL", nullable=False)
+    receita_bruta: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    deducoes_devolucoes: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    taxas_adquirente: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    observacao: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "competencia", "canal_loja", name="uq_dre_receita_tenant_comp_canal"),
+    )
+
+
 TENANT_SCOPED_TABLES = [
     "empresas",
     "centros_custo",
@@ -883,4 +899,5 @@ TENANT_SCOPED_TABLES = [
     "faccao_insumo_depara",
     "vnda_configs",
     "vnda_auditorias",
+    "dre_receitas_mensais",
 ]
