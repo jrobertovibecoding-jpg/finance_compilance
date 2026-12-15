@@ -112,3 +112,69 @@ def test_api_confirmar_associacao_guias_e_antiduplicidade(client):
     assert r2.status_code == 200, r2.text
     assert len(r2.json()["lancados"]) == 0
     assert len(r2.json()["duplicados"]) == 2
+
+
+def test_api_lancar_encargos_folha_gfd_consignado_e_dctfweb_reais(client):
+    reg = client.post(
+        "/api/v2/auth/register-tenant",
+        json={
+            "nome_empresa": "LALUA ENCARGOS FOLHA TEST",
+            "cnpj": "11222333000181",
+            "is_bpo_partner": False,
+            "admin_nome": "Roberto DP",
+            "admin_email": "roberto.dp@boah.com.br",
+            "admin_senha": "SenhaEnterprise@2026",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+
+    # Valores reais das fotos do pacote 11/2026 (vencimento 18/12/2026)
+    payload = {
+        "guias": [
+            {
+                "tipo_guia": "GFD",
+                "competencia": "11/2026",
+                "dt_vencimento": "2026-12-18",
+                "numero_documento": "0126121479868640-0",
+                "forma_pgto": "PIX",
+                "pix_chave": "00020101021226960014br.gov.bcb.pix",
+                "valor_total": 18444.44,
+                "descricao": "GFD FGTS Digital 11/2026 (FGTS 12.641,31 + Consignado 5.803,13)",
+                "observacao": "Consignado 7 colaboradores",
+                "rateios": [
+                    {"unidade_nome": "Boah - Matriz", "rubrica": "FGTS", "plano_codigo": "21404", "valor": 2481.38},
+                    {"unidade_nome": "Demais Lojas", "rubrica": "FGTS", "plano_codigo": "21404", "valor": 10159.93},
+                    {"unidade_nome": "Boah - Matriz", "rubrica": "CONSIGNADO", "plano_codigo": "21401", "valor": 5803.13, "observacao": "Consignado 7 colaboradores"},
+                ],
+            },
+            {
+                "tipo_guia": "DCTFWEB",
+                "competencia": "11/2026",
+                "dt_vencimento": "2026-12-18",
+                "numero_documento": "07.16.26348.2861085-5",
+                "numero_recibo": "50000564038343",
+                "forma_pgto": "GUIA",
+                "cod_barras": "858000004734391303852634520716263480286108550834",
+                "valor_total": 47339.13,
+                "descricao": "DARF DCTFWeb 11/2026 (INSS+Terceiros 44.197,90 + IRRF 0561 3.141,23)",
+                "rateios": [
+                    {"unidade_nome": "Boah - Matriz", "rubrica": "INSS", "plano_codigo": "21405", "valor": 9648.44},
+                    {"unidade_nome": "Demais Lojas", "rubrica": "INSS", "plano_codigo": "21405", "valor": 34549.46},
+                    {"unidade_nome": "Boah - Matriz", "rubrica": "IRRF_FOLHA", "plano_codigo": "21406", "valor": 3141.23},
+                ],
+            },
+        ]
+    }
+    resp = client.post("/api/v2/retencoes/lancar-encargos-folha", headers=headers, json=payload)
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert len(data["lancados"]) == 2
+    assert data["lancados"][0]["qtd_rateios"] == 3
+    assert data["lancados"][1]["qtd_rateios"] == 3
+
+    # Trava anti-duplicidade
+    resp_dup = client.post("/api/v2/retencoes/lancar-encargos-folha", headers=headers, json=payload)
+    assert resp_dup.status_code == 200
+    assert len(resp_dup.json()["lancados"]) == 0
+    assert len(resp_dup.json()["duplicados"]) == 2

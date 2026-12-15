@@ -224,6 +224,11 @@ def retencoes_guias_module_js():
     return _servir_asset_pwa("retencoes_guias_module.js", "application/javascript")
 
 
+@app.get("/encargos_pessoal_module.js")
+def encargos_pessoal_module_js():
+    return _servir_asset_pwa("encargos_pessoal_module.js", "application/javascript")
+
+
 @app.get("/grupos_categorias.json")
 def pwa_grupos_categorias():
     fonte_oficial = BASE_DIR / "app" / "core" / "grupos_categorias.json"
