@@ -8002,6 +8002,7 @@
 
     const payloadAtualizado = {
       ...payload,
+      centro_custo: payload.ccusto || payload.categoria,
       valor: respJson.valor_liquido !== undefined ? Number(respJson.valor_liquido) : payload.valor,
       valor_bruto: respJson.valor_bruto !== undefined ? Number(respJson.valor_bruto) : payload.valor
     };
@@ -8026,6 +8027,7 @@
 
     // Re-renderizar grids e relatórios
     if (typeof renderizarGridTitulos === 'function') renderizarGridTitulos();
+    if (typeof renderizarRelatorioAtual === 'function') renderizarRelatorioAtual();
     if (document.getElementById('modal-relatorio-autorizacao')?.style.display === 'flex') {
       renderizarRelatorioAutorizacao();
     }
@@ -8688,6 +8690,7 @@
       fecharModalAlterarLote();
       window._titulosSelecionadosIds.clear();
       if (typeof carregarDadosIniciais === 'function') await carregarDadosIniciais();
+      if (typeof renderizarRelatorioAtual === 'function') renderizarRelatorioAtual();
       atualizarBarraLoteSelecionados();
       mostrarToastSucesso(`${data.alterados || selecionados.length} título(s) alterado(s) com sucesso!`);
     } catch (e) {

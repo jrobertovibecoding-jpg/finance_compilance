@@ -1,5 +1,5 @@
 // Service Worker do JR FinCloud
-const CACHE_NAME = 'jr-fincloud-v21';
+const CACHE_NAME = 'jr-fincloud-v22';
 const STATIC_ASSETS = [
   '/manifest.json',
   '/icon-192.png',

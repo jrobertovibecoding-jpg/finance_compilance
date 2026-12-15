@@ -283,14 +283,29 @@ def _resolver_plano_e_ccusto(
         return None, None
 
     prefixo = raw.split("-", 1)[0].strip() if "-" in raw else raw
+    nome_parte = raw.split("-", 1)[1].strip() if "-" in raw else raw
     pc = (
         db.query(PlanoConta)
         .filter(
             PlanoConta.tenant_id == tenant_id,
-            or_(PlanoConta.codigo == prefixo, PlanoConta.nome.ilike(raw)),
+            or_(
+                PlanoConta.codigo == prefixo,
+                PlanoConta.nome.ilike(raw),
+                PlanoConta.nome.ilike(nome_parte),
+            ),
         )
         .first()
     )
+    if not pc and prefixo.isdigit() and len(prefixo) in (4, 5):
+        pc = PlanoConta(
+            tenant_id=tenant_id,
+            codigo=prefixo[:30],
+            nome=raw[:150],
+            tipo="DESPESA",
+            ativo=True,
+        )
+        db.add(pc)
+        db.flush()
 
     cod_cc = slugify(prefixo or raw).upper()[:30]
     cc = (
@@ -1262,6 +1277,13 @@ def compat_editar_titulo(
             titulo.centro_custo_id = cc_obj.id
         if pc_obj:
             titulo.plano_conta_id = pc_obj.id
+            # Propaga nova categoria para eventuais rateios do título (reflete em Relatórios, DRE e Orçamento)
+            db.query(TituloRateio).filter(
+                TituloRateio.tenant_id == ctx.tenant_id,
+                TituloRateio.titulo_id == titulo.id,
+            ).update({"plano_conta_id": pc_obj.id}, synchronize_session=False)
+        elif cc_obj:
+            titulo.plano_conta_id = None
 
     if dados.valor is not None:
         impostos = (
@@ -1583,6 +1605,12 @@ def compat_alterar_titulos_lote(
                     titulo.centro_custo_id = cc_obj.id
                 if pc_obj:
                     titulo.plano_conta_id = pc_obj.id
+                    db.query(TituloRateio).filter(
+                        TituloRateio.tenant_id == ctx.tenant_id,
+                        TituloRateio.titulo_id == titulo.id,
+                    ).update({"plano_conta_id": pc_obj.id}, synchronize_session=False)
+                elif cc_obj:
+                    titulo.plano_conta_id = None
             if obs_anexar:
                 titulo.observacao = f"{titulo.observacao} | {obs_anexar}".strip(" |") if titulo.observacao else obs_anexar
             alterados += 1
