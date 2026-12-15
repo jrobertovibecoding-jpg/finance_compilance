@@ -738,7 +738,7 @@ def compat_listar_titulos(
 
     titulos_db = (
         db.query(Titulo)
-        .filter(Titulo.tenant_id == ctx.tenant_id)
+        .filter(Titulo.tenant_id == ctx.tenant_id, Titulo.tipo_movimento == "PAGAR")
         .order_by(Titulo.dt_vencimento.asc())
         .all()
     )

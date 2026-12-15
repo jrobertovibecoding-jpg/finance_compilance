@@ -934,28 +934,17 @@
       </div>
     </div>
 
-    <div class="toolbar-actions">
+    <div class="toolbar-actions" style="position: relative;">
       <button class="tool-btn primary" onclick="gravarDocumento()" title="Gravar lançamento atual (F10)"><svg class="bimer-svg" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg> Gravar (F10)</button>
-      <button type="button" class="tool-btn" onclick="gravarDocumento(true)" style="background: #ffffff; border-color: #cbd5e1; color: #0369a1; font-weight: 700;" title="Grava este lançamento, mantém Favorecido/Categoria/Forma/Vencimento e limpa só Nº Documento e Valor para lançar o próximo em sequência">🔁 Gravar e Repetir</button>
-      <button type="button" class="tool-btn" onclick="abrirModalLoteFiliais()" style="background: #ffffff; border-color: #cbd5e1; color: #0f766e; font-weight: 700;" title="Lançar vários documentos iguais mudando apenas Filial, Código de Barras e Valor (IPTU, ISS, Energia, Aluguel, Boletos...)">📑 Lote por Filiais</button>
+      <button type="button" class="tool-btn" onclick="gravarDocumento(true)" style="background: #ffffff; border-color: #cbd5e1; color: #0369a1; font-weight: 700;" title="Grava este lançamento e limpa só Nº Documento e Valor para o próximo">🔁 Gravar e Repetir</button>
       <button class="tool-btn" onclick="novoDocumento()" title="Iniciar novo lançamento em branco"><svg class="bimer-svg" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg> Novo</button>
-      <button class="tool-btn" onclick="limparCamposFormulario()" title="Limpar campos do formulário atual sem apagar dados gravados"><svg class="bimer-svg" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><polyline points="3 3 3 8 8 8"></polyline></svg> Limpar</button>
-      <button class="tool-btn" onclick="abrirModalFolhaRostoDiaria()" title="Visualizar / Imprimir Folha de Rosto Resumida do Movimento do Dia (Borderô)"><svg class="bimer-svg" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg> Folha do Dia</button>
-      <button type="button" class="tool-btn" style="background: #ffffff; border-color: #cbd5e1; color: #065f46; font-weight: 700;" onclick="abrirCentralSaasV2()" title="Rateio Shopping 100%, Alçadas RBAC, Motor Fiscal 2026, DRE &amp; Auditoria LGPD">Central SaaS v2</button>
+      <button class="tool-btn" onclick="limparCamposFormulario()" title="Limpar campos do formulário atual"><svg class="bimer-svg" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><polyline points="3 3 3 8 8 8"></polyline></svg> Limpar</button>
       <span style="width: 1px; height: 20px; background: #e2e8f0; margin: 0 2px; flex-shrink: 0;"></span>
 
-      <!-- Seletor Compacto de Escala (Zoom) -->
-      <div style="display: inline-flex; align-items: center; gap: 3px; height: 28px; background: #f1f5f9; padding: 0 7px; border-radius: 4px; border: 1px solid #cbd5e1; flex-shrink: 0;">
-        <svg class="bimer-svg bimer-svg-sm" style="color: #1e293b;" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-        <select id="seletor-escala-zoom" onchange="alterarZoom(this.value)" style="border: none; background: transparent; font-size: 10.5px; font-weight: 700; color: #0f172a; outline: none; cursor: pointer;">
-          <option value="80%">80%</option>
-          <option value="85%">85%</option>
-          <option value="90%">90%</option>
-          <option value="95%">95%</option>
-          <option value="100%" selected>100%</option>
-          <option value="110%">110%</option>
-        </select>
-      </div>
+      <!-- MENU UNIFICADO DE MÓDULOS ESPECIALIZADOS (ZERO POLUIÇÃO NA TELA) -->
+      <button type="button" id="btn-menu-modulos-launcher" class="tool-btn" onclick="toggleMenuModulosJR(event)" style="background: #0f172a; border-color: #0f172a; color: #ffffff; font-weight: 700; padding: 0 11px; gap: 5px;" title="Abrir módulos especializados (Fiscal, RH/Folha, Operação BOAH e Configurações)">
+        ⊞ Módulos ▾
+      </button>
 
       <!-- Perfil do Gestor & Logout -->
       <div id="user-session-bar" style="display: inline-flex; align-items: center; gap: 6px; height: 28px; background: #f0fdf4; border: 1px solid #bbf7d0; padding: 0 8px; border-radius: 4px; font-size: 10.5px; white-space: nowrap; flex-shrink: 0;">
@@ -966,15 +955,48 @@
     </div>
   </div>
 
-  <!-- NAVEGAÇÃO POR ABAS PRINCIPAIS (4 MÓDULOS) + ATALHOS EXECUTIVOS FIXOS -->
+  <!-- POPOVER APP LAUNCHER (⊞ MÓDULOS) -->
+  <div id="jr-modulos-popover" style="display:none;position:fixed;top:52px;right:18px;z-index:9990;background:#ffffff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 18px 45px rgba(15,23,42,0.22);width:min(540px,95vw);padding:12px 14px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #e2e8f0;padding-bottom:7px;margin-bottom:10px;">
+      <span style="font-size:12px;font-weight:800;color:#0f172a;">⊞ Módulos Especializados &amp; Rotinas</span>
+      <button type="button" onclick="fecharMenuModulosJR()" style="border:none;background:transparent;color:#64748b;font-weight:700;cursor:pointer;">✕</button>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+      <div>
+        <div style="font-size:9.5px;font-weight:800;color:#065f46;text-transform:uppercase;margin-bottom:5px;">Fiscal &amp; Tributos</div>
+        <button type="button" class="tool-btn" onclick="fecharMenuModulosJR();abrirModalGnreEmissao()" style="width:100%;justify-content:flex-start;margin-bottom:4px;background:#f8fafc;">🧾 GNRE / DUA-ES / Lote SP</button>
+        <button type="button" class="tool-btn" onclick="fecharMenuModulosJR();abrirModalAssociarGuiasRetencao()" style="width:100%;justify-content:flex-start;margin-bottom:4px;background:#f8fafc;">🏛️ Guias Retenções (DARF/ISS)</button>
+        <button type="button" class="tool-btn" onclick="fecharMenuModulosJR();abrirModalSefazA1()" style="width:100%;justify-content:flex-start;background:#f8fafc;">🔐 SEFAZ Direto (A1)</button>
+      </div>
+      <div>
+        <div style="font-size:9.5px;font-weight:800;color:#0f172a;text-transform:uppercase;margin-bottom:5px;">RH &amp; Folha</div>
+        <button type="button" class="tool-btn" onclick="fecharMenuModulosJR();abrirModalDespesasPessoal()" style="width:100%;justify-content:flex-start;margin-bottom:4px;background:#f8fafc;">👥 Pessoal &amp; Domingos</button>
+        <button type="button" class="tool-btn" onclick="fecharMenuModulosJR();abrirModalEncargosFolha()" style="width:100%;justify-content:flex-start;margin-bottom:4px;background:#f8fafc;">📋 Encargos Folha (GFD/DCTFWeb)</button>
+        <button type="button" class="tool-btn" onclick="fecharMenuModulosJR();abrirModalLoteFiliais()" style="width:100%;justify-content:flex-start;background:#f8fafc;">📑 Lote por Filiais</button>
+      </div>
+      <div>
+        <div style="font-size:9.5px;font-weight:800;color:#4338ca;text-transform:uppercase;margin-bottom:5px;">Operação &amp; E-commerce</div>
+        <button type="button" class="tool-btn" onclick="fecharMenuModulosJR();abrirModalVndaAuditoria()" style="width:100%;justify-content:flex-start;margin-bottom:4px;background:#f8fafc;">🛒 Auditoria Olist Vnda</button>
+        <button type="button" class="tool-btn" onclick="fecharMenuModulosJR();abrirModalMarketingInbox()" style="width:100%;justify-content:flex-start;background:#f8fafc;">📣 Marketing &amp; E-mails (Outlook)</button>
+      </div>
+      <div>
+        <div style="font-size:9.5px;font-weight:800;color:#475569;text-transform:uppercase;margin-bottom:5px;">Gestão &amp; Admin</div>
+        <button type="button" class="tool-btn" onclick="fecharMenuModulosJR();abrirModalFolhaRostoDiaria()" style="width:100%;justify-content:flex-start;margin-bottom:4px;background:#f8fafc;">📄 Folha do Dia (Borderô)</button>
+        <button type="button" class="tool-btn" onclick="fecharMenuModulosJR();abrirCentralSaasV2()" style="width:100%;justify-content:flex-start;background:#f8fafc;">⚙️ Configurações &amp; Auditoria</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- NAVEGAÇÃO PRINCIPAL ENXUTA (PAGAR • RECEBER • BANCOS • BI) -->
   <div class="tabs-bar">
-    <button id="tab-main-lancamentos" class="tab-btn active" onclick="trocarAba('aba-geral', this)"><svg class="bimer-svg" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg> 1. Lançar Despesa / NF</button>
-    <button class="tab-btn" onclick="trocarAba('aba-financeiro', this)"><svg class="bimer-svg" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"></rect><line x1="2" y1="10" x2="22" y2="10"></line></svg> 2. Títulos a Pagar</button>
-    <button class="tab-btn tab-conciliacao" onclick="trocarAba('aba-conciliacao', this)"><svg class="bimer-svg" viewBox="0 0 24 24"><line x1="3" y1="21" x2="21" y2="21"></line><line x1="3" y1="10" x2="21" y2="10"></line><polyline points="5 10 5 21"></polyline><polyline points="19 10 19 21"></polyline><polygon points="12 2 2 7 22 7 12 2"></polygon></svg> 3. Conciliação Bancária</button>
-    <button class="tab-btn tab-relatorios" onclick="trocarAba('aba-relatorios', this)"><svg class="bimer-svg" viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg> 4. Relatórios &amp; BI</button>
+    <button id="tab-main-lancamentos" class="tab-btn active" onclick="trocarAba('aba-geral', this)"><svg class="bimer-svg" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg> 1. Lançar Despesa</button>
+    <button class="tab-btn" onclick="trocarAba('aba-financeiro', this)"><svg class="bimer-svg" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"></rect><line x1="2" y1="10" x2="22" y2="10"></line></svg> 2. Contas a Pagar</button>
+    <button type="button" class="tab-btn" style="color: #065f46; font-weight: 700;" onclick="abrirModalContasAReceber()" title="Contas a Receber, Adquirentes (Getnet/Pagar.me/Linx), Antecipação e Fluxo de Caixa Diário">💰 3. Contas a Receber &amp; Fluxo</button>
+    <button class="tab-btn tab-conciliacao" onclick="trocarAba('aba-conciliacao', this)"><svg class="bimer-svg" viewBox="0 0 24 24"><line x1="3" y1="21" x2="21" y2="21"></line><line x1="3" y1="10" x2="21" y2="10"></line><polyline points="5 10 5 21"></polyline><polyline points="19 10 19 21"></polyline><polygon points="12 2 2 7 22 7 12 2"></polygon></svg> 4. Bancos (OFX)</button>
+    <button class="tab-btn tab-relatorios" onclick="trocarAba('aba-relatorios', this)"><svg class="bimer-svg" viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg> 5. Relatórios &amp; BI</button>
     <div class="tabs-exec-shortcuts">
-      <button type="button" class="exec-pill-btn exec-pill-orc" onclick="abrirModalOrcamentoExecutivo()" title="Abrir Orçamento Executivo por Gestor (10 abas, Fixas × Variáveis, Fluxo Jan–Dez e Drill-Down)">💼 Orçamento</button>
-      <button type="button" class="exec-pill-btn exec-pill-dre" onclick="abrirModalDreGerencial()" title="Abrir DRE Gerencial (Padrão CFO) com Cascata, EBITDA, Receitas e Centros de Custo">📊 DRE Gerencial</button>
+      <button type="button" class="exec-pill-btn exec-pill-orc" onclick="abrirModalOrcamentoExecutivo()" title="Orçamento Executivo por Gestor (10 abas, Fluxo Jan–Dez e Drill-Down)">💼 Orçamento</button>
+      <button type="button" class="exec-pill-btn exec-pill-dre" onclick="abrirModalDreGerencial()" title="DRE Gerencial (Padrão CFO) com Cascata, EBITDA e Receitas">📊 DRE Gerencial</button>
     </div>
   </div>
 
@@ -1049,33 +1071,7 @@
         <div id="badge-xml-importado" style="display: none; width: 100%; background: #ecfdf5; border: 1px solid #86efac; color: #065f46; border-radius: 4px; padding: 5px 9px; font-size: 11px; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;"></div>
       </div>
 
-      <!-- MÓDULOS ESPECIALIZADOS (VISUAL CLEAN EXECUTIVO) -->
-      <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 6px 12px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; box-shadow: 0 1px 2px rgba(15,23,42,0.03);">
-        <span style="font-size: 10px; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.6px;">Módulos Especializados</span>
-        <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-          <button type="button" class="tool-btn" onclick="abrirModalDespesasPessoal()" style="background: #ffffff; color: #1e293b; border: 1px solid #e2e8f0; border-left: 3px solid #7c3aed; border-radius: 6px; font-weight: 700; padding: 5px 11px; font-size: 11px;" title="Lançar Folha, Benefícios (Ticket/VT), FGTS/INSS, Sindicato e Domingos/Feriados com Rateio">
-            👥 Pessoal &amp; Domingos
-          </button>
-          <button type="button" id="btn-abrir-encargos-folha" class="tool-btn" onclick="abrirModalEncargosFolha()" style="background: #ffffff; color: #1e293b; border: 1px solid #e2e8f0; border-left: 3px solid #059669; border-radius: 6px; font-weight: 700; padding: 5px 11px; font-size: 11px;" title="Lançar GFD (FGTS + Consignado separados no DRE) e DARF DCTFWeb (INSS + Terceiros + IRRF 0561) com rateio por filial e Capa A4">
-            📋 Encargos Folha (GFD/DCTFWeb)
-          </button>
-          <button type="button" id="btn-abrir-gnre-emissao" class="tool-btn" onclick="abrirModalGnreEmissao()" style="background: #ffffff; color: #1e293b; border: 1px solid #e2e8f0; border-left: 3px solid #0f766e; border-radius: 6px; font-weight: 700; padding: 5px 11px; font-size: 11px;" title="Emitir GNRE, DUA-ES, Lote SP e lançar no Contas a Pagar">
-            🧾 GNRE / DUA-ES / SP
-          </button>
-          <button type="button" id="btn-abrir-guias-retencoes" class="tool-btn" onclick="abrirModalAssociarGuiasRetencao()" style="background: #ffffff; color: #1e293b; border: 1px solid #e2e8f0; border-left: 3px solid #065f46; border-radius: 6px; font-weight: 700; padding: 5px 11px; font-size: 11px;" title="Importar PDFs de DARF (1708 IRRF, 5952 CRF/PCC), DAM ISS, INSS e IBS/CBS para associar automaticamente às NFs lançadas">
-            🏛️ Guias Retenções (DARF/ISS)
-          </button>
-          <button type="button" id="btn-abrir-vnda-auditoria" class="tool-btn" onclick="abrirModalVndaAuditoria()" style="background: #ffffff; color: #1e293b; border: 1px solid #e2e8f0; border-left: 3px solid #4338ca; border-radius: 6px; font-weight: 700; padding: 5px 11px; font-size: 11px;" title="Auditar NFS-e Olist Vnda x Boleto x Pedidos API antes de lançar">
-            🛒 Auditoria Olist Vnda
-          </button>
-          <button type="button" id="btn-abrir-marketing-inbox" class="tool-btn" onclick="abrirModalMarketingInbox()" style="background: #ffffff; color: #1e293b; border: 1px solid #e2e8f0; border-left: 3px solid #be185d; border-radius: 6px; font-weight: 700; padding: 5px 11px; font-size: 11px;" title="Controlar solicitações, aprovações por e-mail (Outlook) e orçamento do Marketing">
-            📣 Marketing &amp; E-mails
-          </button>
-          <button type="button" id="btn-abrir-orcamento-executivo" class="tool-btn" onclick="abrirModalOrcamentoExecutivo()" style="background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; border-left: 3px solid #2563eb; border-radius: 6px; font-weight: 700; padding: 5px 11px; font-size: 11px;" title="Orçamento Executivo por Gestor (Fixas x Variáveis, Previsto x Realizado, Fluxo Anual Jan-Dez e Drill-Down)">
-            💼 Orçamento
-          </button>
-        </div>
-      </div>
+      <!-- MÓDULOS ESPECIALIZADOS MOVIDOS PARA O MENU ⊞ MÓDULOS NO TOPO (TELA LIMPA) -->
 
       <fieldset>
         <legend>Tipo de Operação & Documento de Origem</legend>
@@ -2019,9 +2015,6 @@
             <input type="file" id="conc-file-input" accept=".ofx,.txt,.csv" style="display: none;" onchange="processarArquivoExtrato(event)">
             <button class="tool-btn" onclick="document.getElementById('conc-file-input').click()" title="Importar arquivo OFX baixado do Internet Banking">
               <svg class="bimer-svg" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg> Importar Extrato (.OFX)
-            </button>
-            <button class="tool-btn" onclick="carregarExtratoExemploReal()" style="background: #ffffff; color: #475569; border-color: #cbd5e1;" title="Carregar extrato de demonstração Itaú (08/09/2026)">
-              <svg class="bimer-svg" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg> Exemplo Itaú
             </button>
             <button class="tool-btn primary" onclick="conciliarAutomaticamente()" style="background: #059669; color: white; font-weight: 700; border-color: #047857;" title="Cruzar valores e datas com o Contas a Pagar">
               <svg class="bimer-svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="12" r="6"></circle><circle cx="12" cy="12" r="2"></circle></svg> Conciliar Automaticamente
@@ -27496,5 +27489,6 @@
 <script src="/orcamento_module.js?v=20261215c"></script>
 <script src="/retencoes_guias_module.js?v=20261215"></script>
 <script src="/encargos_pessoal_module.js?v=20261215b"></script>
+<script src="/receber_module.js?v=20261215"></script>
 </body>
 </html>

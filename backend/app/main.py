@@ -229,6 +229,11 @@ def encargos_pessoal_module_js():
     return _servir_asset_pwa("encargos_pessoal_module.js", "application/javascript")
 
 
+@app.get("/receber_module.js")
+def receber_module_js():
+    return _servir_asset_pwa("receber_module.js", "application/javascript")
+
+
 @app.get("/grupos_categorias.json")
 def pwa_grupos_categorias():
     fonte_oficial = BASE_DIR / "app" / "core" / "grupos_categorias.json"
