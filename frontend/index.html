@@ -7914,7 +7914,12 @@
     if (inputCnpj) inputCnpj.value = t.cnpj || '';
     if (inputFav) inputFav.value = t.favorecido || '';
     if (inputVal) inputVal.value = parseFloat(t.valor_bruto || t.valor) || 0;
-    if (selForma) selForma.value = t.forma_pgto || 'Boleto Itaú';
+    if (selForma) {
+      const alvoForma = String(t.forma_pgto || 'Boleto Itaú').trim();
+      const optMatch = Array.from(selForma.options).find(o => o.value.toLowerCase() === alvoForma.toLowerCase())
+        || Array.from(selForma.options).find(o => o.value.toLowerCase().includes(alvoForma.toLowerCase()) || alvoForma.toLowerCase().includes(o.value.toLowerCase()));
+      selForma.value = optMatch ? optMatch.value : (selForma.options[0]?.value || 'Boleto Itaú');
+    }
     if (inputDesc) inputDesc.value = t.descricao || t.historico || '';
     if (inputLinha) inputLinha.value = t.linha_dig || '';
     if (inputPix) {
@@ -25038,7 +25043,15 @@
         const subLinha = ehBol
           ? `${l.categoria || ''} • Venc. ${l.vencimento ? l.vencimento.split('-').reverse().join('/') : '-'} • ${infoPgtoBol}`
           : `${l.qtd_total} colab. • ${l.qtd_com_conta}/${l.qtd_total} com conta Itaú • Comp. ${l.competencia || '-'}`;
-        const borderCor = compDivergente ? '#ef4444' : (l.eh_solar ? '#fde68a' : '#e2e8f0');
+        const temTotDecl = !ehBol && Number(l.total_pdf_declarado || 0) > 0;
+        const diffOcr = temTotDecl ? Math.abs(Number(l.total_liquido || 0) - Number(l.total_pdf_declarado || 0)) : 0;
+        const ocrDiv = temTotDecl && diffOcr >= 0.05;
+        const badgeOcrHtml = temTotDecl
+          ? (ocrDiv
+            ? `<span style="background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:800;">⚠️ OCR leu ${formatarMoeda(l.total_liquido)} de ${formatarMoeda(l.total_pdf_declarado)}</span>`
+            : `<span style="background:#dcfce7;color:#166534;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;">✓ 100% PDF</span>`)
+          : '';
+        const borderCor = compDivergente || ocrDiv ? '#ef4444' : (l.eh_solar ? '#fde68a' : '#e2e8f0');
         const bgCor = compDivergente ? '#fef2f2' : (l.eh_solar ? '#fffbeb' : '#ffffff');
         const colabsBol = ehBol ? (l.colaboradores || []) : [];
         return `
@@ -25047,6 +25060,7 @@
             <label style="display:flex;align-items:center;gap:8px;cursor:pointer;flex-wrap:wrap;" onclick="event.stopPropagation()">
               <input type="checkbox" class="dp-zip-chk" data-idx="${idx}" data-comp-div="${compDivergente ? '1' : '0'}" data-comp-esp="${escapeHtml(compPredominante)}" ${marcarPadrao ? 'checked' : ''}>
               <span>${escapeHtml(tituloLinha)} ${l.eh_solar ? '<span style="background:#fef3c7;color:#92400e;padding:1px 6px;border-radius:4px;font-size:10px;">SOLAR</span>' : ''}</span>
+              ${badgeOcrHtml}
               ${compDivergente ? `<span style="background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:800;">⚠️ Comp. ${escapeHtml(l.competencia)} (divergente!)</span>` : ''}
               ${(!wsAtual.ehSolarOuSubBpo && l.eh_solar) ? '<span style="background:#fef3c7;color:#92400e;padding:1px 6px;border-radius:4px;font-size:10px;">Outra empresa (desmarcado)</span>' : ''}
               <span style="font-weight:500;color:#64748b;font-size:11px;">(${escapeHtml(subLinha)})</span>

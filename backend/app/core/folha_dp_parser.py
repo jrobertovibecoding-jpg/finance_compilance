@@ -26,13 +26,76 @@ from pypdf import PdfReader
 
 from .colaboradores_filial import resolver_filial_colaborador
 
-_OCR_PAGE_CACHE: dict[tuple[str, int], str] = {}
+_OCR_PAGE_CACHE: dict[tuple[str, int, str], str] = {}
 
 
-def _ocr_pagina_pdf(pdf_bytes: bytes, page_idx: int) -> str:
-    """Executa OCR (PyMuPDF + Tesseract) em página escaneada sem camada de texto, com cache em memória."""
+def _preparar_img_ocr(pix, modo: str = "suave"):
+    from PIL import Image, ImageDraw, ImageFilter, ImageOps
+
+    img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples).convert("L")
+    # Remove faixas pretas de borda do CamScanner sem cortar o texto útil
+    w, h = img.size
+    draw = ImageDraw.Draw(img)
+    pad = max(6, int(min(w, h) * 0.008))
+    draw.rectangle([0, 0, w, pad], fill=255)
+    draw.rectangle([0, h - pad, w, h], fill=255)
+    draw.rectangle([0, 0, pad, h], fill=255)
+    draw.rectangle([w - pad, 0, w, h], fill=255)
+
+    img = ImageOps.autocontrast(img, cutoff=1)
+    if modo == "binario":
+        img = img.filter(ImageFilter.SHARPEN)
+        img = img.point(lambda p: 255 if p > 185 else 0)
+    else:
+        img = img.filter(ImageFilter.SHARPEN)
+    return img
+
+
+def _reconstruir_linhas_tesseract_data(pytesseract_mod, img, lang_kw: dict, psm: int) -> str:
+    """Reconstrói linhas perfeitamente horizontais pela coordenada Y das palavras do Tesseract."""
+    from pytesseract import Output
+
+    data = pytesseract_mod.image_to_data(img, config=f"--psm {psm}", output_type=Output.DICT, **lang_kw)
+    palavras: list[tuple[int, int, int, str]] = []
+    n = len(data.get("text", []))
+    for i in range(n):
+        txt = str(data["text"][i] or "").strip()
+        if not txt:
+            continue
+        x = int(data["left"][i])
+        y = int(data["top"][i])
+        h = max(8, int(data["height"][i]))
+        palavras.append((y, h, x, txt))
+    if not palavras:
+        return ""
+
+    alturas = sorted(p[1] for p in palavras)
+    h_med = alturas[len(alturas) // 2]
+    tol_y = max(10, int(h_med * 0.72))
+
+    palavras.sort(key=lambda p: (p[0], p[2]))
+    linhas_box: list[list[tuple[int, int, int, str]]] = []
+    y_ref = -9999
+    for p in palavras:
+        y_centro = p[0] + p[1] // 2
+        if not linhas_box or abs(y_centro - y_ref) > tol_y:
+            linhas_box.append([p])
+            y_ref = y_centro
+        else:
+            linhas_box[-1].append(p)
+            y_ref = sum(it[0] + it[1] // 2 for it in linhas_box[-1]) // len(linhas_box[-1])
+
+    linhas_txt: list[str] = []
+    for grupo in linhas_box:
+        grupo.sort(key=lambda p: p[2])
+        linhas_txt.append(" ".join(p[3] for p in grupo))
+    return "\n".join(linhas_txt)
+
+
+def _ocr_pagina_pdf(pdf_bytes: bytes, page_idx: int, modo_cfg: str = "psm4_data") -> str:
+    """Executa OCR (PyMuPDF 300 DPI + Tesseract) em página escaneada, com reconstrução por linha Y."""
     digest = hashlib.sha256(pdf_bytes).hexdigest()
-    key = (digest, page_idx)
+    key = (digest, page_idx, modo_cfg)
     if key in _OCR_PAGE_CACHE:
         return _OCR_PAGE_CACHE[key]
 
@@ -40,31 +103,39 @@ def _ocr_pagina_pdf(pdf_bytes: bytes, page_idx: int) -> str:
     try:
         import fitz  # PyMuPDF
         import pytesseract
-        from PIL import Image, ImageOps
 
         if not shutil.which("tesseract"):
             return ""
         doc = fitz.open(stream=pdf_bytes, filetype="pdf")
         if 0 <= page_idx < len(doc):
             page = doc[page_idx]
-            pix = page.get_pixmap(dpi=250)
-            img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
-            img = ImageOps.autocontrast(img.convert("L"))
+            pix = page.get_pixmap(dpi=300)
+            img_modo = "binario" if "bin" in modo_cfg else "suave"
+            img = _preparar_img_ocr(pix, modo=img_modo)
+            lang_kw: dict[str, str] = {"lang": "por"}
             try:
-                texto = pytesseract.image_to_string(img, lang="por", config="--psm 6") or ""
+                if "data" in modo_cfg:
+                    psm = 6 if "psm6" in modo_cfg else 4
+                    texto = _reconstruir_linhas_tesseract_data(pytesseract, img, lang_kw, psm)
+                else:
+                    psm = 4 if "psm4" in modo_cfg else 6
+                    texto = pytesseract.image_to_string(img, config=f"--psm {psm}", **lang_kw) or ""
             except Exception:
-                texto = pytesseract.image_to_string(img, config="--psm 6") or ""
+                try:
+                    texto = pytesseract.image_to_string(img, config="--psm 6") or ""
+                except Exception:
+                    texto = ""
         doc.close()
     except Exception:
         texto = ""
 
-    if len(_OCR_PAGE_CACHE) > 256:
+    if len(_OCR_PAGE_CACHE) > 512:
         _OCR_PAGE_CACHE.clear()
     _OCR_PAGE_CACHE[key] = texto
     return texto
 
 
-def _extrair_texto_paginas_pdf(pdf_bytes: bytes, layout: bool = False) -> list[str]:
+def _extrair_texto_paginas_pdf(pdf_bytes: bytes, layout: bool = False, modo_ocr: str = "psm4_data") -> list[str]:
     """Extrai texto por página via pypdf; páginas sem texto (CamScanner/imagem) caem em OCR."""
     reader = PdfReader(io.BytesIO(pdf_bytes))
     paginas: list[str] = []
@@ -74,7 +145,7 @@ def _extrair_texto_paginas_pdf(pdf_bytes: bytes, layout: bool = False) -> list[s
         except Exception:
             txt = (p.extract_text() or "")
         if len(txt.strip()) < 30:
-            ocr_txt = _ocr_pagina_pdf(pdf_bytes, idx)
+            ocr_txt = _ocr_pagina_pdf(pdf_bytes, idx, modo_cfg=modo_ocr)
             if ocr_txt.strip():
                 txt = ocr_txt
         paginas.append(txt)
@@ -215,7 +286,7 @@ def parse_extrato_mensal_pdf(pdf_bytes: bytes, filename: str = "") -> dict[str, 
 
 
 def _normalizar_valor_ocr_br(s: str) -> float:
-    """Converte strings monetárias tolerando pequenas trocas de vírgula/ponto do OCR (ex: 2.049.51 -> 2049.51)."""
+    """Converte strings monetárias tolerando espaços/trocas de vírgula/ponto do OCR (ex: '2.049.51', '544, 44', '1145,26')."""
     t = re.sub(r"[^\d,\.]", "", str(s or "").strip())
     if not t:
         return 0.0
@@ -228,49 +299,88 @@ def _normalizar_valor_ocr_br(s: str) -> float:
     return _br_float(t)
 
 
+def _extrair_totais_declarados_liquidos(txt: str) -> tuple[float, int]:
+    """Extrai 'Total da Empresa: X' e 'Empregados: N' de uma página do Relatório de Líquidos."""
+    total_decl = 0.0
+    m_tot = re.search(
+        r"Total\s+da\s+Empresa\s*[:\s\-]*[^\d\n]{0,6}(\d{1,3}(?:[\.\s]\d{3})*[,\.]\d{2}|\d{1,6}[,\.]\d{2})",
+        txt or "",
+        re.IGNORECASE,
+    )
+    if m_tot:
+        total_decl = _normalizar_valor_ocr_br(m_tot.group(1))
+    qtd_decl = 0
+    m_qtd = re.search(r"Empregados\s*:\s*(\d{1,4})", txt or "", re.IGNORECASE)
+    if m_qtd:
+        try:
+            qtd_decl = int(m_qtd.group(1))
+        except Exception:
+            qtd_decl = 0
+    return total_decl, qtd_decl
+
+
+def _limpar_data_fim_ocr(resto: str) -> tuple[str, str]:
+    """Remove data final mesmo com ruído de OCR (ex: '19/12/2026.', '19/12/26', '19-12-2026 |')."""
+    m_dt = re.search(r"(\d{2})[/\-\|](\d{2})[/\-\|](20\d{2})\D*$", resto.strip())
+    if m_dt:
+        return resto[:m_dt.start()].strip(), f"{m_dt.group(3)}-{m_dt.group(2)}-{m_dt.group(1)}"
+    m_dt_curta = re.search(r"(\d{2})[/\-\|](\d{2})[/\-\|](\d{2})\D*$", resto.strip())
+    if m_dt_curta:
+        return resto[:m_dt_curta.start()].strip(), f"20{m_dt_curta.group(3)}-{m_dt_curta.group(2)}-{m_dt_curta.group(1)}"
+    return resto.strip(), ""
+
+
 def _extrair_colabs_relatorio_liquidos(txt: str, ccusto: str) -> tuple[list[dict[str, Any]], str]:
-    """Extrai colaboradores e eventual Data de Pagamento (ISO) de uma página/bloco do Relatório de Líquidos."""
+    """Extrai colaboradores e Data de Pagamento (ISO) de uma página do Relatório de Líquidos, tolerante a OCR."""
     lista: list[dict[str, Any]] = []
     datas_pgto: list[str] = []
+    nao_casadas: list[str] = []
 
-    for ln in txt.splitlines():
+    pat_valor_monetario = re.compile(r"(\d{1,3}(?:\.\d{3})*[,\.]\s*\d{2}|\d{1,6}[,\.]\s*\d{2})")
+    ignorar_up = (
+        "TOTAL DA EMPRESA", "EMPREGADOS:", "ESTAGIÁRIOS:", "ESTAGIARIOS:", "CONTRIBUINTES:",
+        "RELAÇÃO GERAL", "RELACAO GERAL", "DATA DE PAGAMENTO", "NOME DO EMPREGADO",
+        "SALVADOR,", "LAURO DE FREITAS,", "CAMSCANNER", "EMPRESA:", "CÁLCULO:", "CALCULO:",
+        "COMPETÊNCIA:", "COMPETENCIA:", "PÁGINA:", "PAGINA:", "EMISSÃO:", "EMISSAO:", "HORAS:",
+    )
+
+    for ln in (txt or "").splitlines():
         ln_s = ln.strip()
         if not ln_s:
             continue
         up_s = ln_s.upper()
-        if any(k in up_s for k in ("TOTAL DA EMPRESA", "EMPREGADOS:", "ESTAGIÁRIOS:", "ESTAGIARIOS:", "CONTRIBUINTES:", "RELAÇÃO GERAL", "RELACAO GERAL")):
+        if any(k in up_s for k in ignorar_up) or re.match(r"^\(.*centavos\)$", up_s):
             continue
 
+        # 1) Linha completa começando com código numérico (ou 1-3 chars ruidosos de OCR antes do nome em caixa alta/mista)
         m_head = re.match(
-            r"^\s*\d{1,4}[\.\-\)]?\s+([A-Za-zÁÀÃÂÉÊÍÓÔÕÚÇáàãâéêíóôõúç][A-Za-zÁÀÃÂÉÊÍÓÔÕÚÇáàãâéêíóôõúç\s\.\-'/]{3,}?)(?=\s+\d|\s+[A-Za-z0-9\.\-]*\d)",
+            r"^\s*(?:\d{1,4}|[A-Za-z0-9/\|]{1,3}(?=\s+[A-ZÁÀÃÂÉÊÍÓÔÕÚÇ]{2,}))[\.\-\)]?\s+([A-Za-zÁÀÃÂÉÊÍÓÔÕÚÇáàãâéêíóôõúç][A-Za-zÁÀÃÂÉÊÍÓÔÕÚÇáàãâéêíóôõúç\s\.\-'/]{3,}?)(?=\s+\d|\s+[A-Za-z0-9\.\-]*\d)",
             ln_s,
         )
+        # 2) Linha sem código no início, mas com Nome (>=2 palavras) + valor monetário no fim
         if not m_head:
+            m_head = re.match(
+                r"^\s*([A-ZÁÀÃÂÉÊÍÓÔÕÚÇ][A-Za-zÁÀÃÂÉÊÍÓÔÕÚÇáàãâéêíóôõúç\.\-'/]+(?:\s+[A-Za-zÁÀÃÂÉÊÍÓÔÕÚÇáàãâéêíóôõúç\.\-'/]+)+)(?=\s+\d{1,3}(?:[\.\d]*)[,\.]\s*\d{2}|\s+\d{6,})",
+                ln_s,
+            )
+
+        if not m_head:
+            nao_casadas.append(ln_s)
             continue
-        nome = re.sub(r"\s+", " ", m_head.group(1)).strip(" /-").upper()
-        if any(k in nome for k in ("TOTAL", "EMPREGADOS", "ESTAGIARIO", "CONTRIBUINTE")):
+
+        nome = re.sub(r"\s+", " ", m_head.group(1)).strip(" /-|.").upper()
+        if len(nome) < 5 or any(k in nome for k in ("TOTAL", "EMPREGADOS", "ESTAGIARIO", "CONTRIBUINTE", "RESPONSAVEL", "RESPONSÁVEL")):
             continue
 
         resto = ln_s[m_head.end():]
-        m_dt_fim = re.search(r"\b(\d{2})/(\d{2})/(20\d{2})\s*$", resto)
-        if m_dt_fim:
-            datas_pgto.append(f"{m_dt_fim.group(3)}-{m_dt_fim.group(2)}-{m_dt_fim.group(1)}")
-        resto_sem_dt = re.sub(r"\s*\d{2}/\d{2}/20\d{2}\s*$", "", resto).strip()
+        resto_sem_dt, dt_iso = _limpar_data_fim_ocr(resto)
+        if dt_iso:
+            datas_pgto.append(dt_iso)
 
-        m_sp = re.search(r"(?:^|\s)(\d{1,3}(?:[\.\s]\d{3})*[,\.]\d{2})\s*$", resto_sem_dt)
-        if m_sp:
-            val_str = m_sp.group(1)
-        else:
-            m_dot = re.search(r"(\d[\.\s]\d{3}[,\.]\d{2})\s*$", resto_sem_dt)
-            if m_dot:
-                val_str = m_dot.group(1)
-            else:
-                m_nodot = re.search(r"(\d{3}[,\.]\d{2})\s*$", resto_sem_dt) or re.search(r"(\d{1,2}[,\.]\d{2})\s*$", resto_sem_dt)
-                val_str = m_nodot.group(1) if m_nodot else ""
-        if not val_str:
-            continue
-        liq = _normalizar_valor_ocr_br(val_str)
-        if liq > 0:
+        # Remove tokens longos de Identidade (>= 7 dígitos seguidos sem vírgula) antes de pegar o valor monetário
+        candidatos_val = pat_valor_monetario.findall(resto_sem_dt)
+        liq = _normalizar_valor_ocr_br(candidatos_val[-1]) if candidatos_val else 0.0
+        if 0 < liq < 500000:
             lista.append({
                 "nome": nome,
                 "cpf": "",
@@ -280,37 +390,34 @@ def _extrair_colabs_relatorio_liquidos(txt: str, ccusto: str) -> tuple[list[dict
                 "liquido": liq,
                 "fgts": 0.0,
             })
+        else:
+            nao_casadas.append(ln_s)
 
-    if not lista:
-        em_bloco = False
+    # Fallback multi-linha apenas nas linhas que não casaram acima (ex: nome numa linha, valor na próxima)
+    if nao_casadas:
+        vistos_nomes = {c["nome"] for c in lista}
         nome_pend = ""
-        for ln in txt.splitlines():
-            ln_s = ln.strip()
-            if not ln_s:
-                continue
+        for ln_s in nao_casadas:
             up_s = ln_s.upper()
             if up_s.startswith("EMPREGADOS") and ":" not in up_s:
-                em_bloco = True
                 continue
-            if any(k in up_s for k in ("TOTAL DA EMPRESA", "EMPREGADOS:", "SALVADOR,", "LAURO DE FREITAS,")):
-                em_bloco = False
-                nome_pend = ""
-                continue
-            if not em_bloco:
-                continue
-            m_nome_so = re.match(r"^(?:\d{1,4}[\.\-\)]?\s+)?([A-Za-zÁÀÃÂÉÊÍÓÔÕÚÇáàãâéêíóôõúç][A-Za-zÁÀÃÂÉÊÍÓÔÕÚÇáàãâéêíóôõúç\s\.\-'/]{5,})$", ln_s)
-            if m_nome_so and not any(k in up_s for k in ("CODIGO", "CÓDIGO", "NOME", "IDENTIDADE", "VALOR", "DATA")):
-                nome_pend = re.sub(r"\s+", " ", m_nome_so.group(1)).strip(" /-").upper()
+            m_nome_so = re.match(
+                r"^(?:\d{1,4}[\.\-\)]?\s+)?([A-Za-zÁÀÃÂÉÊÍÓÔÕÚÇáàãâéêíóôõúç][A-Za-zÁÀÃÂÉÊÍÓÔÕÚÇáàãâéêíóôõúç\s\.\-'/]{5,})$",
+                ln_s,
+            )
+            if m_nome_so and not any(k in up_s for k in ("CODIGO", "CÓDIGO", "NOME", "IDENTIDADE", "VALOR", "DATA", "EMPRESA", "RESPONSAVEL")):
+                cand_n = re.sub(r"\s+", " ", m_nome_so.group(1)).strip(" /-|.").upper()
+                if " " in cand_n:
+                    nome_pend = cand_n
                 continue
             if nome_pend:
-                m_dt_fim = re.search(r"\b(\d{2})/(\d{2})/(20\d{2})\s*$", ln_s)
-                if m_dt_fim:
-                    datas_pgto.append(f"{m_dt_fim.group(3)}-{m_dt_fim.group(2)}-{m_dt_fim.group(1)}")
-                ln_sem_dt = re.sub(r"\s*\d{2}/\d{2}/20\d{2}\s*$", "", ln_s)
-                vals_m = re.findall(r"(?<!\d)\d{1,3}(?:\.\d{3})*[,\.]\d{2}(?!\d)", ln_sem_dt)
+                ln_sem_dt, dt_iso = _limpar_data_fim_ocr(ln_s)
+                if dt_iso:
+                    datas_pgto.append(dt_iso)
+                vals_m = pat_valor_monetario.findall(ln_sem_dt)
                 if vals_m:
                     liq = _normalizar_valor_ocr_br(vals_m[-1])
-                    if liq > 0:
+                    if 0 < liq < 500000 and nome_pend not in vistos_nomes:
                         lista.append({
                             "nome": nome_pend,
                             "cpf": "",
@@ -320,6 +427,7 @@ def _extrair_colabs_relatorio_liquidos(txt: str, ccusto: str) -> tuple[list[dict
                             "liquido": liq,
                             "fgts": 0.0,
                         })
+                        vistos_nomes.add(nome_pend)
                     nome_pend = ""
 
     venc_iso = max(set(datas_pgto), key=datas_pgto.count) if datas_pgto else ""
@@ -348,59 +456,153 @@ def _extrair_cabecalho_liquidos(txt: str, filename: str) -> dict[str, Any]:
     }
 
 
+def _eh_relatorio_liquidos_valido(txt: str, filename: str = "") -> bool:
+    """Evita confundir boletos, reversões Ticket, Movimentos sindicais ou faturas SOC com Relatório de Líquidos."""
+    up = _sem_acento_up(txt)
+    if not up:
+        return False
+    if any(k in up for k in ("REVERSAO DE SALDO", "RELATORIO DE PEDIDOS", "VT FUNCION", "SISTEMA.SOC.COM.BR", "AVALIACAO CLINICA OCUPACIONAL", "TOTAL DO EMPREGADO")):
+        return False
+    if "MOVIMENTOS" in up and "RELACAO GERAL" not in up and "LIQUIDO" not in up:
+        return False
+    if re.search(r"\d{5}[\.\s]?\d{5}\s+\d{5}[\.\s]?\d{6}\s+\d{5}[\.\s]?\d{6}", txt or ""):
+        return False
+    if any(k in up for k in ("RELACAO GERAL", "LIQUIDOS", "DATA DE PAGAMENTO", "IDENTIDADE", "EMPREGADOS:")):
+        return True
+    if "liquido" in _sem_acento_up(filename).lower() and ("EMPREGADOS" in up or "CALCULO:" in up):
+        return True
+    return False
+
+
 def parse_relatorio_liquidos_paginas(pdf_bytes: bytes, filename: str = "") -> list[dict[str, Any]]:
-    """Lê 'Relação Geral dos Líquidos' (inclusive PDF multi-página / multi-CNPJ escaneado com OCR)."""
-    paginas_raw = _extrair_texto_paginas_pdf(pdf_bytes, layout=False)
-    paginas_layout = _extrair_texto_paginas_pdf(pdf_bytes, layout=True)
+    """Lê 'Relação Geral dos Líquidos' (inclusive PDF multi-página / multi-CNPJ escaneado com OCR e conferência de Total)."""
+    reader = PdfReader(io.BytesIO(pdf_bytes))
+    num_paginas = len(reader.pages)
 
     lotes_por_filial: dict[str, dict[str, Any]] = {}
     ordem_filiais: list[str] = []
     ultimo_meta: dict[str, Any] = _extrair_cabecalho_liquidos("", filename)
 
-    for idx, txt_raw in enumerate(paginas_raw):
-        txt_lay = paginas_layout[idx] if idx < len(paginas_layout) else txt_raw
-        meta = _extrair_cabecalho_liquidos(txt_raw or txt_lay, filename)
-        if not meta["cnpj"] and ultimo_meta.get("cnpj"):
-            meta = {**ultimo_meta, **meta, "cnpj": ultimo_meta["cnpj"], "filial": ultimo_meta["filial"], "ccusto": ultimo_meta["ccusto"], "eh_solar": ultimo_meta["eh_solar"]}
+    for idx in range(num_paginas):
+        page = reader.pages[idx]
+        try:
+            txt_lay_nat = page.extract_text(extraction_mode="layout") or ""
+        except Exception:
+            txt_lay_nat = ""
+        txt_raw_nat = page.extract_text() or ""
+
+        candidatos_txt: list[str] = []
+        if len((txt_lay_nat or txt_raw_nat).strip()) >= 30:
+            candidatos_txt = [t for t in (txt_lay_nat, txt_raw_nat) if t.strip()]
         else:
-            ultimo_meta = meta
+            # Tenta primeiro PSM 4 com Y-clustering (melhor p/ tabelas). Se divergir do "Total da Empresa", tenta outros modos OCR.
+            candidatos_txt = []
 
-        colabs, venc_iso = _extrair_colabs_relatorio_liquidos(txt_lay, meta["ccusto"])
-        if not colabs:
-            colabs, venc_iso2 = _extrair_colabs_relatorio_liquidos(txt_raw, meta["ccusto"])
-            venc_iso = venc_iso or venc_iso2
+        melhor_colabs: list[dict[str, Any]] = []
+        melhor_venc = ""
+        melhor_meta = ultimo_meta
+        melhor_total_decl = 0.0
+        melhor_qtd_decl = 0
+        melhor_score: tuple[float, int] | None = None
 
-        if not colabs:
+        modos_ocr = ["psm4_data", "psm6_data", "psm4_bin_data", "psm6_raw"] if not candidatos_txt else ["nativo"]
+        for modo in modos_ocr:
+            if modo == "nativo":
+                textos_try = candidatos_txt
+            else:
+                t_ocr = _ocr_pagina_pdf(pdf_bytes, idx, modo_cfg=modo)
+                if not t_ocr.strip():
+                    continue
+                textos_try = [t_ocr]
+
+            for txt_try in textos_try:
+                if not _eh_relatorio_liquidos_valido(txt_try, filename):
+                    continue
+                meta = _extrair_cabecalho_liquidos(txt_try, filename)
+                if not meta["cnpj"] and ultimo_meta.get("cnpj"):
+                    meta = {
+                        **ultimo_meta,
+                        **meta,
+                        "cnpj": ultimo_meta["cnpj"],
+                        "filial": ultimo_meta["filial"],
+                        "ccusto": ultimo_meta["ccusto"],
+                        "eh_solar": ultimo_meta["eh_solar"],
+                    }
+                colabs, venc_iso = _extrair_colabs_relatorio_liquidos(txt_try, meta["ccusto"])
+                tot_decl, qtd_decl = _extrair_totais_declarados_liquidos(txt_try)
+                soma_col = round(sum(c["liquido"] for c in colabs), 2)
+
+                if tot_decl > 0:
+                    diff = round(abs(tot_decl - soma_col), 2)
+                    # Penaliza fortemente leitura acima ou abaixo do Total da Empresa
+                    score = (diff, -len(colabs))
+                else:
+                    score = (999999.0 if not colabs else 100.0, -len(colabs))
+
+                if melhor_score is None or score < melhor_score:
+                    melhor_score = score
+                    melhor_colabs = colabs
+                    melhor_venc = venc_iso
+                    melhor_meta = meta
+                    melhor_total_decl = tot_decl
+                    melhor_qtd_decl = qtd_decl
+
+                if tot_decl > 0 and round(abs(tot_decl - soma_col), 2) < 0.05 and (qtd_decl == 0 or len(colabs) == qtd_decl):
+                    break
+            if melhor_total_decl > 0 and melhor_score and melhor_score[0] < 0.05 and (melhor_qtd_decl == 0 or len(melhor_colabs) == melhor_qtd_decl):
+                break
+
+        if melhor_meta.get("cnpj"):
+            ultimo_meta = melhor_meta
+
+        if not melhor_colabs:
             continue
 
-        chave_fil = meta["filial"]
+        chave_fil = melhor_meta["filial"]
         if chave_fil not in lotes_por_filial:
             ordem_filiais.append(chave_fil)
             lotes_por_filial[chave_fil] = {
                 "arquivo": filename,
                 "tipo_pdf": "RELATORIO_LIQUIDOS",
-                "filial": meta["filial"],
-                "ccusto": meta["ccusto"],
-                "eh_solar": meta["eh_solar"],
-                "cnpj": meta["cnpj"],
-                "competencia": meta["competencia"],
-                "vencimento": venc_iso,
+                "filial": melhor_meta["filial"],
+                "ccusto": melhor_meta["ccusto"],
+                "eh_solar": melhor_meta["eh_solar"],
+                "cnpj": melhor_meta["cnpj"],
+                "competencia": melhor_meta["competencia"],
+                "vencimento": melhor_venc,
                 "colaboradores": [],
                 "total_liquido": 0.0,
+                "total_pdf_declarado": 0.0,
+                "qtd_pdf_declarado": 0,
+                "ocr_conferido": True,
                 "total_fgts": 0.0,
             }
-            if meta["eh_13"]:
+            if melhor_meta["eh_13"]:
                 lotes_por_filial[chave_fil]["categoria"] = "21416 - 13º Salário"
 
         lote = lotes_por_filial[chave_fil]
-        lote["colaboradores"].extend(colabs)
-        if venc_iso and not lote.get("vencimento"):
-            lote["vencimento"] = venc_iso
-        if meta["competencia"] and not lote.get("competencia"):
-            lote["competencia"] = meta["competencia"]
-        if meta["eh_13"]:
+        lote["colaboradores"].extend(melhor_colabs)
+        if melhor_venc and not lote.get("vencimento"):
+            lote["vencimento"] = melhor_venc
+        if melhor_meta["competencia"] and not lote.get("competencia"):
+            lote["competencia"] = melhor_meta["competencia"]
+        if melhor_meta["eh_13"]:
             lote["categoria"] = "21416 - 13º Salário"
+        if melhor_total_decl > 0:
+            lote["total_pdf_declarado"] = round(float(lote.get("total_pdf_declarado") or 0) + melhor_total_decl, 2)
+        if melhor_qtd_decl > 0:
+            lote["qtd_pdf_declarado"] = int(lote.get("qtd_pdf_declarado") or 0) + melhor_qtd_decl
         lote["total_liquido"] = round(sum(c["liquido"] for c in lote["colaboradores"]), 2)
+        if lote["total_pdf_declarado"] > 0:
+            lote["ocr_conferido"] = abs(lote["total_liquido"] - lote["total_pdf_declarado"]) < 0.05
+
+    # Propaga competência predominante para páginas cujo cabeçalho estava borrado (ex: Barra)
+    comps = [lt["competencia"] for lt in lotes_por_filial.values() if lt.get("competencia")]
+    if comps:
+        comp_predom = max(set(comps), key=comps.count)
+        for lt in lotes_por_filial.values():
+            if not lt.get("competencia"):
+                lt["competencia"] = comp_predom
 
     return [lotes_por_filial[k] for k in ordem_filiais]
 

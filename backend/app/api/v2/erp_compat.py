@@ -4421,7 +4421,9 @@ def _buscar_forn_colaborador(
     by_nome: dict[str, Fornecedor],
     lista_norm: list[tuple[str, list[str], Fornecedor]],
 ) -> Optional[Fornecedor]:
-    """Busca colaborador por CPF, nome exato ou prefixo/subconjunto de tokens (ex.: 'LUANA SILVEIRA' <-> 'LUANA SILVEIRA SANTOS')."""
+    """Busca colaborador por CPF, nome exato, prefixo/truncamento (30 chars Domínio) ou fuzzy OCR (ex.: THALANE <-> THAIANE)."""
+    import difflib
+
     if cpf and cpf in by_doc:
         f_doc = by_doc[cpf]
         if (f_doc.dados_banco or "").strip() or (f_doc.pix_chave or "").strip():
@@ -4431,16 +4433,42 @@ def _buscar_forn_colaborador(
         f_ex = by_nome[kn]
         if (f_ex.dados_banco or "").strip() or (f_ex.pix_chave or "").strip():
             return f_ex
+
     toks = kn.split()
     if len(toks) >= 2 and len(kn) >= 10:
         tok_set = set(toks)
         for k_norm, k_toks, f in lista_norm:
             if len(k_toks) < 2 or len(k_norm) < 10:
                 continue
+            # Prefixo com espaço ou corte no meio de palavra (Domínio corta em 30 caracteres: FONSE -> FONSECA, PINHEI -> PINHEIRO)
             if kn.startswith(k_norm + " ") or k_norm.startswith(kn + " "):
+                return f
+            if min(len(kn), len(k_norm)) >= 14 and toks[0] == k_toks[0] and (kn.startswith(k_norm) or k_norm.startswith(kn)):
                 return f
             if k_toks[0] == toks[0] and (set(k_toks).issubset(tok_set) or tok_set.issubset(set(k_toks))):
                 return f
+            # Todos os tokens iniciais iguais + último token truncado/ruidoso (ex: MONALISA CARVALHO SOUSA RT <-> ROSA)
+            n_comum = min(len(toks), len(k_toks)) - 1
+            if n_comum >= 2 and toks[:n_comum] == k_toks[:n_comum]:
+                ult_a, ult_b = toks[n_comum], k_toks[n_comum]
+                if ult_a.startswith(ult_b) or ult_b.startswith(ult_a) or (len(" ".join(toks[:n_comum])) >= 14 and min(len(ult_a), len(ult_b)) <= 3):
+                    return f
+
+        # Fuzzy similarity para erros simples de OCR (ex: THALANE ALVES SANTOS <-> THAIANE ALVES SANTOS)
+        melhor_f = None
+        melhor_ratio = 0.0
+        for k_norm, k_toks, f in lista_norm:
+            if len(k_toks) < 2 or min(len(kn), len(k_norm)) < 12:
+                continue
+            if toks[0][:2] != k_toks[0][:2]:
+                continue
+            ratio = difflib.SequenceMatcher(None, kn, k_norm).ratio()
+            if ratio >= 0.88 and ratio > melhor_ratio:
+                melhor_ratio = ratio
+                melhor_f = f
+        if melhor_f is not None:
+            return melhor_f
+
     if cpf and cpf in by_doc:
         return by_doc[cpf]
     return by_nome.get(kn) if kn else None
@@ -4499,7 +4527,14 @@ def _carregar_candidatos_remessa(
     candidatos = []
     for t in titulos_db:
         itens_colab = folha_itens_map.get(t.id, [])
-        eh_lote_folha_cc = bool(itens_colab) and not (t.cod_barras or "").strip() and "FOLHA" in (t.forma_pgto or "").upper()
+        fav_up = (t.favorecido_nome or "").upper()
+        eh_operadora_ext = any(op in fav_up for op in ("TICKET", "SALVADOR", "TRANSCARD", "METROPASSE", "SST MAIS", "RIOMED", "SINDICATO", "SINDECOLF", "CAIXA ECONOMICA"))
+        eh_lote_folha_cc = (
+            bool(itens_colab)
+            and not (t.cod_barras or "").strip()
+            and not eh_operadora_ext
+            and ("FOLHA" in (t.forma_pgto or "").upper() or (t.tipo_documento or "").upper() in ("FOLHA", "FOLHA_LOTE", "DOMINGO_FERIADO", "FERIAS", "RESCISAO"))
+        )
         if eh_lote_folha_cc:
             for it in itens_colab:
                 cpf_it = limpar_documento(it.codigo_produto or "")

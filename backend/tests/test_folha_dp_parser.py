@@ -162,7 +162,7 @@ def test_parse_relatorio_liquidos_multipagina_13_e_ocr_fallback(monkeypatch):
     c_scan.showPage()
     c_scan.save()
     pdf_scan = buf_scan.getvalue()
-    monkeypatch.setattr(folha_dp_parser, "_ocr_pagina_pdf", lambda b, idx: paginas_ocr[idx])
+    monkeypatch.setattr(folha_dp_parser, "_ocr_pagina_pdf", lambda b, idx, **kw: paginas_ocr[idx])
 
     lotes = parse_pacote_folha_dp(pdf_scan, "Relacao_Liquidos_13.pdf")
     assert len(lotes) == 2
@@ -178,3 +178,64 @@ def test_parse_relatorio_liquidos_multipagina_13_e_ocr_fallback(monkeypatch):
     assert solar["filial"] == "SOLAR - Adm"
     assert solar["total_liquido"] == 1608.20
     assert any("OLIVEIR" in c["nome"] for c in solar["colaboradores"])
+
+
+def test_ocr_ruidoso_resiliente_e_match_colaborador_truncado(monkeypatch):
+    from app.api.v2.erp_compat import _buscar_forn_colaborador, _indexar_fornecedores
+    from app.core import folha_dp_parser
+    from app.db.models import Fornecedor
+
+    # Simula linhas difíceis de OCR (código trocado S0/2/, data com ponto no fim, espaço na vírgula, sem ponto de milhar, nome sem código)
+    paginas_ruidosas = [
+        "\n".join([
+            "Empresa: LALUA COMERCIO DE MODAS LTDA",
+            "CNPJ: 10.436.619/0002-88",
+            "Cálculo: 13o. Integral",
+            "RELAÇÃO GERAL DOS LÍQUIDOS",
+            "SO CINDIA SANTOS SILVA 1556732899 1145,26 19/12/2026.",
+            "51 GABRIELA ALBUQUERQUE DE OLIVI 0701694548 1.067, 88 19/12/2026",
+            "Total da Empresa: 2.213,14",
+        ]),
+        "\n".join([
+            "Empresa: LALUA COMERCIO DE MODAS LTDA Matriz",
+            "CNPJ: 10.436.619/0001-05",
+            "Cálculo: 13o. Integral",
+            "Competência: 12/2026",
+            "RELAÇÃO GERAL DOS LÍQUIDOS",
+            "24 ADRIANA SOARES OLIVEIRA SANTO 01333579535 333,70 19/12/2026",
+            "RUTH FERREIRA SANTOS 1.428.25 19/12/2026|",
+            "Total da Empresa: 1.761,95",
+        ]),
+    ]
+    buf_scan = io.BytesIO()
+    c_scan = canvas.Canvas(buf_scan)
+    c_scan.showPage()
+    c_scan.showPage()
+    c_scan.save()
+    monkeypatch.setattr(folha_dp_parser, "_ocr_pagina_pdf", lambda b, idx, modo_cfg="psm4_data": paginas_ruidosas[idx])
+
+    lotes = parse_pacote_folha_dp(buf_scan.getvalue(), "FOLHA 13.pdf")
+    barra = next(l for l in lotes if l["filial"] == "LALUA - Barra")
+    assert barra["total_liquido"] == 2213.14
+    assert barra["ocr_conferido"] is True
+    # Competência propagada da página 2 para Barra que veio sem competência legível no topo
+    assert barra["competencia"] == "12/2026"
+
+    matriz = next(l for l in lotes if l["filial"] == "LALUA - Matriz")
+    assert matriz["total_liquido"] == 1761.95
+    assert matriz["ocr_conferido"] is True
+
+    # Testa match de nomes truncados em 30 chars (Domínio) e erros leves de OCR no CNAB/Folha
+    forns = [
+        Fornecedor(id="1", tenant_id="t", razao_social="TIFANY CASAES GUEDES DA FONSECA", tipo="COLABORADOR", dados_banco="ag: 0334 c/c: 11111-1"),
+        Fornecedor(id="2", tenant_id="t", razao_social="BARBARA LUCIA DE SOUSA FONSECA", tipo="COLABORADOR", dados_banco="ag: 0334 c/c: 22222-2"),
+        Fornecedor(id="3", tenant_id="t", razao_social="MONALISA CARVALHO DE SOUSA ROSA", tipo="COLABORADOR", dados_banco="ag: 0334 c/c: 33333-3"),
+        Fornecedor(id="4", tenant_id="t", razao_social="SOFIA DE ALMEIDA SANTOS PINHEIRO", tipo="COLABORADOR", dados_banco="ag: 0334 c/c: 44444-4"),
+        Fornecedor(id="5", tenant_id="t", razao_social="THAIANE ALVES SANTOS", tipo="COLABORADOR", dados_banco="ag: 0334 c/c: 55555-5"),
+    ]
+    _, by_doc, by_nome, lista_norm = _indexar_fornecedores(forns)
+    assert _buscar_forn_colaborador("TIFANY CASAES GUEDES DA FONSE", "", by_doc, by_nome, lista_norm).id == "1"
+    assert _buscar_forn_colaborador("BARBARA LUCIA DE SOUSA FONSEC", "", by_doc, by_nome, lista_norm).id == "2"
+    assert _buscar_forn_colaborador("MONALISA CARVALHO DE SOUSA RT", "", by_doc, by_nome, lista_norm).id == "3"
+    assert _buscar_forn_colaborador("SOFIA DE ALMEIDA SANTOS PINHEI", "", by_doc, by_nome, lista_norm).id == "4"
+    assert _buscar_forn_colaborador("THALANE ALVES SANTOS", "", by_doc, by_nome, lista_norm).id == "5"
