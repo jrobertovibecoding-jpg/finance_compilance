@@ -152,7 +152,7 @@ def criar_plano_conta(
 @router.get("/contas-bancarias")
 def listar_contas_bancarias(
     empresa_id: Optional[str] = Query(None),
-    ctx: TenantContext = Depends(get_tenant_context),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONTADOR_LEITURA")),
     db: Session = Depends(get_db),
 ):
     q = db.query(ContaBancaria).filter(ContaBancaria.tenant_id == ctx.tenant_id, ContaBancaria.ativo.is_(True))

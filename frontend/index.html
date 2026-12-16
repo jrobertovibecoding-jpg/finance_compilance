@@ -14833,7 +14833,7 @@
 
     if (isBackendOnline) {
       try {
-        const resp = await apiFetch(`${API_BASE}/gravar-documento`, {
+        let resp = await apiFetch(`${API_BASE}/gravar-documento`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
@@ -14841,7 +14841,24 @@
 
         if (!resp.ok) {
           const errData = await resp.json().catch(() => ({}));
-          throw new Error(errData.detail || 'Erro ao gravar documento no backend');
+          const detDup = String(errData.detail || '');
+          if (resp.status === 409 && detDup.startsWith('DUPLICIDADE')) {
+            if (!confirm(`${detDup}\n\nSe for uma nota diferente (ex.: outra série com o mesmo número), clique em OK para gravar mesmo assim. Caso contrário, Cancelar.`)) {
+              return;
+            }
+            payload.forcar_duplicidade = true;
+            resp = await apiFetch(`${API_BASE}/gravar-documento`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
+            });
+            if (!resp.ok) {
+              const err2 = await resp.json().catch(() => ({}));
+              throw new Error(err2.detail || 'Erro ao gravar documento no backend');
+            }
+          } else {
+            throw new Error(errData.detail || 'Erro ao gravar documento no backend');
+          }
         }
 
         const resData = await resp.json();

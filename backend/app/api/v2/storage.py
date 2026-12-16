@@ -83,7 +83,7 @@ def presign_upload(
 @router.get("/storage/{anexo_id}/presign-download")
 def presign_download(
     anexo_id: str,
-    ctx: TenantContext = Depends(get_tenant_context),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONTADOR_LEITURA")),
     db: Session = Depends(get_db),
 ):
     anexo = (

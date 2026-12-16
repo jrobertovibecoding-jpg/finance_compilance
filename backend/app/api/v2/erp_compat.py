@@ -157,6 +157,86 @@ class DocumentoCompatEntrada(BaseModel):
     itens: Optional[List[ItemNFCompatItem]] = []
     parcelas: Optional[List[ParcelaCompatItem]] = []
     rateios: Optional[List[RateioCompatItem]] = []
+    forcar_duplicidade: Optional[bool] = False
+
+
+_TIPOS_DOC_FISCAL_UNICOS = ("NFE", "NFSE", "CTE")
+
+
+def _checar_duplicidade_documento(db: Session, tenant_id: str, doc: "DocumentoCompatEntrada") -> None:
+    """Bloqueia NF-e/NFS-e/CT-e duplicada (mesmo CNPJ + mesmo número) e boleto/linha digitável já lançada.
+
+    Ignora títulos cancelados/reprovados. Pode ser liberado conscientemente com
+    `forcar_duplicidade=True` (ex.: séries diferentes com mesmo número).
+    """
+    # 1. Bloqueio de linha digitável / código de barras duplicado (qualquer tipo de documento)
+    linhas_candidatas: list[str] = []
+    if doc.linha_dig:
+        dig = re.sub(r"\D+", "", doc.linha_dig)
+        if len(dig) >= 36 and not doc.linha_dig.strip().startswith("000201"):
+            linhas_candidatas.append(dig)
+    for p in (doc.parcelas or []):
+        if p.linha_dig and not p.linha_dig.strip().startswith("000201"):
+            dig_p = re.sub(r"\D+", "", p.linha_dig)
+            if len(dig_p) >= 36:
+                linhas_candidatas.append(dig_p)
+
+    if linhas_candidatas:
+        ativos_com_barras = (
+            db.query(Titulo)
+            .filter(
+                Titulo.tenant_id == tenant_id,
+                Titulo.tipo_movimento == "PAGAR",
+                Titulo.cod_barras.isnot(None),
+                Titulo.cod_barras != "",
+                ~Titulo.status.in_(["CANCELADO", "REPROVADO"]),
+            )
+            .all()
+        )
+        mapa_barras = {
+            re.sub(r"\D+", "", t.cod_barras or ""): t
+            for t in ativos_com_barras
+            if len(re.sub(r"\D+", "", t.cod_barras or "")) >= 36
+        }
+        for dig_cand in linhas_candidatas:
+            dup_b = mapa_barras.get(dig_cand)
+            if dup_b:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"DUPLICIDADE: esta linha digitável / código de barras já está lançada no documento "
+                        f"{dup_b.numero_documento} ({dup_b.favorecido_nome}, venc. {dup_b.dt_vencimento.strftime('%d/%m/%Y')}, status {dup_b.status})."
+                    ),
+                )
+
+    # 2. Bloqueio de documento fiscal (NF-e / NFS-e / CT-e) por CNPJ + número
+    if (doc.tipo_doc or "").strip().upper() not in _TIPOS_DOC_FISCAL_UNICOS:
+        return
+    cnpj_limpo = limpar_documento(doc.cnpj) if doc.cnpj else ""
+    numero = (doc.numero_doc or "").strip()
+    if not cnpj_limpo or not numero:
+        return
+    existente = (
+        db.query(Titulo)
+        .filter(
+            Titulo.tenant_id == tenant_id,
+            Titulo.tipo_movimento == "PAGAR",
+            Titulo.favorecido_doc == cnpj_limpo,
+            Titulo.tipo_documento.in_(_TIPOS_DOC_FISCAL_UNICOS),
+            ~Titulo.status.in_(["CANCELADO", "REPROVADO"]),
+            or_(Titulo.numero_documento == numero, Titulo.numero_documento.like(f"{numero} (%")),
+        )
+        .order_by(Titulo.criado_em.asc())
+        .first()
+    )
+    if existente:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"DUPLICIDADE: o documento {numero} de {existente.favorecido_nome} já está lançado "
+                f"(vencimento {existente.dt_vencimento.strftime('%d/%m/%Y')}, status {existente.status})."
+            ),
+        )
 
 
 class TituloCompatEdicao(BaseModel):
@@ -972,6 +1052,9 @@ def compat_gravar_documento(
 ):
     if doc.cnpj and doc.cnpj.strip() and not validar_documento(doc.cnpj):
         raise HTTPException(status_code=422, detail=f"CNPJ/CPF inválido: {doc.cnpj}")
+
+    if not doc.forcar_duplicidade:
+        _checar_duplicidade_documento(db, ctx.tenant_id, doc)
 
     emp = _resolver_empresa_padrao(db, ctx.tenant_id)
     ccusto_obj, plano_obj = _resolver_plano_e_ccusto(db, ctx.tenant_id, emp.id, doc.ccusto)
@@ -3454,7 +3537,7 @@ def _supabase_storage_cfg() -> tuple[str, str, str]:
 @router.get("/titulos/{id_ref}/anexos")
 def compat_listar_anexos_titulo(
     id_ref: str,
-    ctx: TenantContext = Depends(get_tenant_context),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONTADOR_LEITURA")),
     db: Session = Depends(get_db),
 ):
     _, raw_id = _strip_ref_id(id_ref)
@@ -4202,7 +4285,7 @@ def compat_exportar_fechamento_zip(
 @router.get("/anexos/{anexo_id}/download")
 def compat_download_anexo(
     anexo_id: str,
-    ctx: TenantContext = Depends(get_tenant_context),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONTADOR_LEITURA")),
     db: Session = Depends(get_db),
 ):
     anexo = (
@@ -4518,7 +4601,7 @@ def _resolver_conta_remessa(
 
 @router.get("/contas-bancarias")
 def compat_listar_contas_bancarias(
-    ctx: TenantContext = Depends(get_tenant_context),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONTADOR_LEITURA")),
     db: Session = Depends(get_db),
 ):
     emp = _resolver_empresa_padrao(db, ctx.tenant_id)

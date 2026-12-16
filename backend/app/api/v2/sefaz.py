@@ -84,7 +84,7 @@ class SefazIdsRequest(BaseModel):
 
 @router.get("/certificado")
 def obter_certificado_a1(
-    ctx: TenantContext = Depends(get_tenant_context),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
     db: Session = Depends(get_db),
 ):
     cert = (
@@ -494,7 +494,7 @@ def listar_documentos_sefaz(
     data_ini: Optional[str] = Query(None),
     data_fim: Optional[str] = Query(None),
     busca: Optional[str] = Query(None),
-    ctx: TenantContext = Depends(get_tenant_context),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONTADOR_LEITURA")),
     db: Session = Depends(get_db),
 ):
     q = db.query(SefazDocumentoDFe).filter(SefazDocumentoDFe.tenant_id == ctx.tenant_id)

@@ -582,7 +582,7 @@ async def importar_ofx_v2(
 def listar_transacoes_conciliacao_v2(
     conta_bancaria_id: Optional[str] = Query(None),
     conciliado: Optional[bool] = Query(None),
-    ctx: TenantContext = Depends(get_tenant_context),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONTADOR_LEITURA")),
     db: Session = Depends(get_db),
 ):
     q = db.query(ExtratoTransacao).filter(ExtratoTransacao.tenant_id == ctx.tenant_id)

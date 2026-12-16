@@ -102,7 +102,7 @@ def dre_por_centro_custo(
     ano: int = Query(..., ge=2020, le=2100),
     mes: int = Query(..., ge=1, le=12),
     empresa_id: Optional[str] = Query(None),
-    ctx: TenantContext = Depends(get_tenant_context),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONTADOR_LEITURA")),
     db: Session = Depends(get_db),
 ):
     """
@@ -209,6 +209,17 @@ def listar_audit_logs_v2(
             for log in logs
         ],
     }
+
+
+@router.get("/audit-logs/verificar-integridade")
+def verificar_integridade_audit_logs_v2(
+    limit: int = Query(500, ge=1, le=5000),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "CONTADOR_LEITURA")),
+    db: Session = Depends(get_db),
+):
+    from .deps import verificar_cadeia_audit_v2
+
+    return {"success": True, **verificar_cadeia_audit_v2(db, ctx.tenant_id, limit=limit)}
 
 
 class DreReceitaItemIn(BaseModel):
@@ -439,7 +450,7 @@ def dre_gerencial_cfo(
     regime: str = Query(default="COMPETENCIA"),
     empresa_id: Optional[str] = Query(default=None),
     centro_custo_id: Optional[str] = Query(default=None),
-    ctx: TenantContext = Depends(get_tenant_context),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONTADOR_LEITURA")),
     db: Session = Depends(get_db),
 ):
     dre = _carregar_dre_gerencial_db(db, ctx.tenant_id, ano, mes, regime, empresa_id, centro_custo_id)
@@ -454,7 +465,7 @@ def exportar_dre_gerencial_cfo(
     empresa_id: Optional[str] = Query(default=None),
     centro_custo_id: Optional[str] = Query(default=None),
     formato: str = Query(default="xlsx", pattern="^(xlsx|html)$"),
-    ctx: TenantContext = Depends(get_tenant_context),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONTADOR_LEITURA")),
     db: Session = Depends(get_db),
 ):
     dre = _carregar_dre_gerencial_db(db, ctx.tenant_id, ano, mes, regime, empresa_id, centro_custo_id)
@@ -473,7 +484,7 @@ def exportar_dre_gerencial_cfo(
 def listar_dre_receitas(
     ano: int = Query(..., ge=2020, le=2100),
     mes: Optional[int] = Query(default=None, ge=1, le=12),
-    ctx: TenantContext = Depends(get_tenant_context),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONTADOR_LEITURA")),
     db: Session = Depends(get_db),
 ):
     q = db.query(DreReceitaMensal).filter(DreReceitaMensal.tenant_id == ctx.tenant_id)

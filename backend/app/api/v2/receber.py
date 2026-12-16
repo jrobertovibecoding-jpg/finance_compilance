@@ -69,7 +69,7 @@ def listar_recebiveis(
     status: Optional[str] = Query(default=None),  # ABERTO | PAGO | TODOS
     busca: Optional[str] = Query(default=None),
     canal: Optional[str] = Query(default=None),
-    ctx: TenantContext = Depends(get_tenant_context),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONTADOR_LEITURA")),
     db: Session = Depends(get_db),
 ):
     hoje = date.today()
@@ -376,7 +376,7 @@ def antecipar_recebiveis(
 def fluxo_caixa_diario(
     dias: int = Query(default=30, ge=7, le=180),
     saldo_inicial: Optional[float] = Query(default=None),
-    ctx: TenantContext = Depends(get_tenant_context),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONTADOR_LEITURA")),
     db: Session = Depends(get_db),
 ):
     """Projeção real de Fluxo de Caixa Diário: Saldo Inicial + Entradas (CR) − Saídas (CP) = Saldo Acumulado."""

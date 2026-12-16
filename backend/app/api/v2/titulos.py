@@ -1,3 +1,5 @@
+import os
+import re
 from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 from typing import List, Optional
@@ -9,12 +11,14 @@ from sqlalchemy.orm import Session
 
 from ...core.auth_v2 import TenantContext, get_tenant_context, require_v2_roles
 from ...core.itau_sispag import filtrar_titulos_cnab_validos, gerar_cnab240_sispag_itau
-from ...core.validators import validar_documento
+from ...core.validators import limpar_documento, validar_documento
 from ...db.models import (
+    AuditLog,
     Titulo,
     TituloAprovacao,
     TituloImposto,
     TituloRateio,
+    UsuarioTenantRole,
 )
 from ...db.session import get_db
 from .deps import (
@@ -57,6 +61,64 @@ class TituloV2CreateRequest(BaseModel):
     cod_barras: Optional[str] = None
     descricao: Optional[str] = None
     impostos: List[ImpostoV2Item] = []
+    forcar_duplicidade: bool = False
+
+
+_TIPOS_DOC_UNICOS_V2 = ("NFE", "NFSE", "CTE")
+
+
+def _obter_alcada_diretor_max() -> Decimal:
+    raw = os.getenv("ALCADA_DIRETOR_MAX", "50000.00").strip()
+    try:
+        return Decimal(raw)
+    except Exception:
+        return Decimal("50000.00")
+
+
+def _checar_duplicidade_v2(db: Session, tenant_id: str, req: TituloV2CreateRequest) -> None:
+    if (req.tipo_movimento or "PAGAR").strip().upper() != "PAGAR":
+        return
+    if req.cod_barras:
+        dig = re.sub(r"\D+", "", req.cod_barras)
+        if len(dig) >= 36:
+            ativos = (
+                db.query(Titulo)
+                .filter(
+                    Titulo.tenant_id == tenant_id,
+                    Titulo.tipo_movimento == "PAGAR",
+                    Titulo.cod_barras.isnot(None),
+                    Titulo.cod_barras != "",
+                    ~Titulo.status.in_(["CANCELADO", "REPROVADO"]),
+                )
+                .all()
+            )
+            for t in ativos:
+                if re.sub(r"\D+", "", t.cod_barras or "") == dig:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"DUPLICIDADE: linha digitável já lançada no documento {t.numero_documento} ({t.favorecido_nome}).",
+                    )
+    tipo_u = (req.tipo_documento or "").strip().upper()
+    cnpj_limpo = limpar_documento(req.favorecido_doc) if req.favorecido_doc else ""
+    numero = (req.numero_documento or "").strip()
+    if tipo_u in _TIPOS_DOC_UNICOS_V2 and cnpj_limpo and numero:
+        existente = (
+            db.query(Titulo)
+            .filter(
+                Titulo.tenant_id == tenant_id,
+                Titulo.tipo_movimento == "PAGAR",
+                Titulo.tipo_documento.in_(_TIPOS_DOC_UNICOS_V2),
+                ~Titulo.status.in_(["CANCELADO", "REPROVADO"]),
+                or_(Titulo.numero_documento == numero, Titulo.numero_documento.like(f"{numero} (%")),
+            )
+            .all()
+        )
+        for ex in existente:
+            if limpar_documento(ex.favorecido_doc or "") == cnpj_limpo:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"DUPLICIDADE: o documento {numero} de {ex.favorecido_nome} já está lançado (status {ex.status}).",
+                )
 
 
 class TituloV2UpdateRequest(BaseModel):
@@ -195,6 +257,9 @@ def criar_titulo_v2(
 
     if req.valor_bruto <= Decimal("0.00"):
         raise HTTPException(status_code=422, detail="Valor bruto deve ser maior que zero.")
+
+    if not req.forcar_duplicidade:
+        _checar_duplicidade_v2(db, ctx.tenant_id, req)
 
     bruto = to_dec(req.valor_bruto)
     tot_ret = sum((to_dec(imp.valor) for imp in req.impostos if imp.valor > 0), Decimal("0.00"))
@@ -550,6 +615,49 @@ def aprovar_titulo(
     if titulo.conciliado or titulo.status in ("PAGO", "CONCILIADO"):
         raise HTTPException(status_code=409, detail="Título já está liquidado.")
 
+    # 1. Alçada de aprovação por valor (DIRETOR_APROVADOR até ALCADA_DIRETOR_MAX; acima, apenas OWNER)
+    alcada_dir = _obter_alcada_diretor_max()
+    valor_ref = to_dec(titulo.valor_bruto)
+    if ctx.role == "DIRETOR_APROVADOR" and valor_ref > alcada_dir:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                f"ALCADA_EXCEDIDA: títulos acima de R$ {alcada_dir:,.2f} exigem aprovação de OWNER "
+                f"(valor do título: R$ {valor_ref:,.2f})."
+            ),
+        )
+
+    # 2. Segregação de funções (SoD): quem lançou o título não aprova quando há outro aprovador ativo
+    auto_aprov_unico = False
+    log_criacao = (
+        db.query(AuditLog)
+        .filter(
+            AuditLog.tenant_id == ctx.tenant_id,
+            AuditLog.entidade == "titulos",
+            AuditLog.entidade_id == titulo.id,
+            AuditLog.acao.in_(["CRIAR_TITULO_V2", "GRAVAR_DOCUMENTO_ERP"]),
+        )
+        .order_by(AuditLog.criado_em.asc())
+        .first()
+    )
+    if log_criacao and log_criacao.usuario_id and log_criacao.usuario_id == ctx.usuario.id:
+        outros_aprovadores = (
+            db.query(UsuarioTenantRole)
+            .filter(
+                UsuarioTenantRole.tenant_id == ctx.tenant_id,
+                UsuarioTenantRole.ativo.is_(True),
+                UsuarioTenantRole.role.in_(["OWNER", "DIRETOR_APROVADOR"]),
+                UsuarioTenantRole.usuario_id != ctx.usuario.id,
+            )
+            .count()
+        )
+        if outros_aprovadores > 0:
+            raise HTTPException(
+                status_code=403,
+                detail="SEGREGACAO_FUNCOES: quem lançou o título não pode aprová-lo quando há outro aprovador ativo no workspace.",
+            )
+        auto_aprov_unico = True
+
     antes = titulo.status
     titulo.status = "APROVADO"
     aprov = TituloAprovacao(
@@ -569,7 +677,13 @@ def aprovar_titulo(
         "titulos",
         titulo.id,
         dados_antes={"status": antes},
-        dados_depois={"status": "APROVADO", "canal": aprov.canal},
+        dados_depois={
+            "status": "APROVADO",
+            "canal": aprov.canal,
+            "valor_bruto": str(valor_ref),
+            "role_aprovador": ctx.role,
+            "auto_aprovacao_unico_aprovador": auto_aprov_unico,
+        },
         ip=extrair_ip(request),
     )
     db.commit()

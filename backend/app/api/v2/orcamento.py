@@ -200,7 +200,7 @@ def obter_painel_orcamento(
     gestor: Optional[str] = Query(default=None),
     empresa_id: Optional[str] = Query(default=None),
     centro_custo_id: Optional[str] = Query(default=None),
-    ctx: TenantContext = Depends(get_tenant_context),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONTADOR_LEITURA")),
     db: Session = Depends(get_db),
 ):
     dados = _carregar_painel_completo(db, ctx.tenant_id, ano, mes, modo, gestor, empresa_id, centro_custo_id)
@@ -217,7 +217,7 @@ def drilldown_orcamento(
     modo: str = Query(default="PREVISTO", pattern="^(PREVISTO|REALIZADO)$"),
     empresa_id: Optional[str] = Query(default=None),
     centro_custo_id: Optional[str] = Query(default=None),
-    ctx: TenantContext = Depends(get_tenant_context),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONTADOR_LEITURA")),
     db: Session = Depends(get_db),
 ):
     lancs = _coletar_lancamentos_orcamento(db, ctx.tenant_id, ano, empresa_id, centro_custo_id)
@@ -372,7 +372,7 @@ def exportar_orcamento_xlsx(
     gestor: Optional[str] = Query(default=None),
     empresa_id: Optional[str] = Query(default=None),
     centro_custo_id: Optional[str] = Query(default=None),
-    ctx: TenantContext = Depends(get_tenant_context),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONTADOR_LEITURA")),
     db: Session = Depends(get_db),
 ):
     dados = _carregar_painel_completo(db, ctx.tenant_id, ano, mes, modo, gestor, empresa_id, centro_custo_id)

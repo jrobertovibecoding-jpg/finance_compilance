@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 from decimal import Decimal, ROUND_HALF_UP
@@ -35,6 +36,30 @@ def to_dec(val) -> Decimal:
     return Decimal(str(val or "0")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
+def _calcular_hash_audit(
+    prev_hash: str,
+    tenant_id: str,
+    usuario_id: Optional[str],
+    acao: str,
+    entidade: str,
+    entidade_id: str,
+    dados_antes: Optional[dict],
+    payload_depois: dict,
+) -> str:
+    base = {
+        "prev": prev_hash,
+        "tenant_id": tenant_id,
+        "usuario_id": usuario_id or "",
+        "acao": acao,
+        "entidade": entidade,
+        "entidade_id": entidade_id,
+        "dados_antes": dados_antes,
+        "dados_depois": payload_depois,
+    }
+    raw = json.dumps(base, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
 def registrar_audit_v2(
     db: Session,
     tenant_id: str,
@@ -46,19 +71,98 @@ def registrar_audit_v2(
     dados_depois: Optional[dict] = None,
     ip: str = "",
 ) -> None:
+    acao_limpa = str(acao or "")[:60]
+    entidade_limpa = str(entidade or "")[:60]
+    entidade_id_limpo = str(entidade_id or "")[:64]
+    usuario_id = usuario.id if usuario else None
+
+    ultimo = (
+        db.query(AuditLog)
+        .filter(AuditLog.tenant_id == tenant_id)
+        .order_by(AuditLog.criado_em.desc(), AuditLog.id.desc())
+        .first()
+    )
+    prev_hash = "GENESIS"
+    if ultimo and isinstance(ultimo.dados_depois, dict):
+        integ = ultimo.dados_depois.get("_integrity")
+        if isinstance(integ, dict) and integ.get("sha256"):
+            prev_hash = str(integ["sha256"])
+
+    payload_sem_hash = dict(dados_depois) if isinstance(dados_depois, dict) else ({"valor": dados_depois} if dados_depois is not None else {})
+    payload_sem_hash.pop("_integrity", None)
+    sha = _calcular_hash_audit(
+        prev_hash,
+        tenant_id,
+        usuario_id,
+        acao_limpa,
+        entidade_limpa,
+        entidade_id_limpo,
+        dados_antes,
+        payload_sem_hash,
+    )
+    payload_final = {**payload_sem_hash, "_integrity": {"prev": prev_hash, "sha256": sha}}
+
     db.add(
         AuditLog(
             tenant_id=tenant_id,
-            usuario_id=usuario.id if usuario else None,
+            usuario_id=usuario_id,
             usuario_email=(usuario.email or "")[:180] if usuario and usuario.email else None,
-            acao=str(acao or "")[:60],
-            entidade=str(entidade or "")[:60],
-            entidade_id=str(entidade_id or "")[:64],
+            acao=acao_limpa,
+            entidade=entidade_limpa,
+            entidade_id=entidade_id_limpo,
             dados_antes=dados_antes,
-            dados_depois=dados_depois,
+            dados_depois=payload_final,
             ip_origem=(ip or "")[:64],
         )
     )
+
+
+def verificar_cadeia_audit_v2(db: Session, tenant_id: str, limit: int = 500) -> dict:
+    """Verifica a integridade da cadeia SHA-256 nos logs de auditoria v2 do tenant."""
+    logs = (
+        db.query(AuditLog)
+        .filter(AuditLog.tenant_id == tenant_id)
+        .order_by(AuditLog.criado_em.asc(), AuditLog.id.asc())
+        .limit(limit)
+        .all()
+    )
+    verificados = 0
+    legados_sem_hash = 0
+    inconsistencias: list[dict] = []
+    esperado_prev: Optional[str] = None
+
+    for log in logs:
+        if not isinstance(log.dados_depois, dict) or not isinstance(log.dados_depois.get("_integrity"), dict):
+            legados_sem_hash += 1
+            continue
+        integ = log.dados_depois["_integrity"]
+        prev_gravado = str(integ.get("prev") or "")
+        sha_gravado = str(integ.get("sha256") or "")
+        payload_sem_hash = {k: v for k, v in log.dados_depois.items() if k != "_integrity"}
+        sha_calc = _calcular_hash_audit(
+            prev_gravado,
+            log.tenant_id,
+            log.usuario_id,
+            log.acao,
+            log.entidade,
+            log.entidade_id,
+            log.dados_antes,
+            payload_sem_hash,
+        )
+        if sha_calc != sha_gravado:
+            inconsistencias.append({"log_id": log.id, "motivo": "HASH_ADULTERADO"})
+        elif esperado_prev is not None and prev_gravado != esperado_prev:
+            inconsistencias.append({"log_id": log.id, "motivo": "CADEIA_QUEBRADA"})
+        esperado_prev = sha_gravado
+        verificados += 1
+
+    return {
+        "integro": len(inconsistencias) == 0,
+        "total_analisados": len(logs),
+        "verificados_com_hash": verificados,
+        "legados_sem_hash": legados_sem_hash,
+        "inconsistencias": inconsistencias,
+    }
 
 
 def obter_empresa_tenant(db: Session, tenant_id: str, empresa_id: str) -> Empresa:
