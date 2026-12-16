@@ -1,19 +1,49 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+import csv
+import io
+import re
+from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ...core.auth_v2 import TenantContext, get_tenant_context, require_v2_roles
-from ...db.models import CentroCusto, ContaBancaria, Empresa, PlanoConta, Titulo
+from ...db.models import CentroCusto, ContaBancaria, Empresa, ExtratoTransacao, PlanoConta, Titulo
 from ...db.session import get_db
 from .deps import extrair_ip, registrar_audit_v2, to_dec
 
 router = APIRouter(prefix="/receber", tags=["Contas a Receber & Fluxo de Caixa Diário"])
+
+# Tabela de referência MDR contratado (%) por (CANAL, FORMA) para Auditoria Automática de Taxas
+MDR_BENCHMARK_PADRAO: dict[tuple[str, str], Decimal] = {
+    ("GETNET", "CARTAO_CREDITO"): Decimal("2.49"),
+    ("GETNET", "CARTAO_DEBITO"): Decimal("1.19"),
+    ("PAGARME", "CARTAO_CREDITO"): Decimal("2.99"),
+    ("PAGARME", "CARTAO_DEBITO"): Decimal("1.49"),
+    ("STONE", "CARTAO_CREDITO"): Decimal("2.39"),
+    ("STONE", "CARTAO_DEBITO"): Decimal("1.09"),
+    ("REDE", "CARTAO_CREDITO"): Decimal("2.49"),
+    ("REDE", "CARTAO_DEBITO"): Decimal("1.19"),
+    ("CIELO", "CARTAO_CREDITO"): Decimal("2.59"),
+    ("CIELO", "CARTAO_DEBITO"): Decimal("1.25"),
+    ("ECOMMERCE", "CARTAO_CREDITO"): Decimal("3.19"),
+    ("LOJA", "PIX"): Decimal("0.00"),
+    ("LOJA", "DINHEIRO"): Decimal("0.00"),
+    ("ATACADO", "BOLETO"): Decimal("1.50"),
+}
+
+# Matriz de PDD (Provisão para Devedores Duvidosos) por faixa de atraso
+PDD_MATRIZ: list[tuple[str, str, int, Optional[int], Decimal]] = [
+    ("A_VENCER", "A Vencer (Em Dia)", -999999, 0, Decimal("0.00")),
+    ("1_30", "1 a 30 dias em atraso", 1, 30, Decimal("0.05")),
+    ("31_60", "31 a 60 dias em atraso", 31, 60, Decimal("0.20")),
+    ("61_90", "61 a 90 dias em atraso", 61, 90, Decimal("0.50")),
+    ("90_MAIS", "Acima de 90 dias", 91, None, Decimal("1.00")),
+]
 
 
 class LancarRecebivelIn(BaseModel):
@@ -465,4 +495,605 @@ def fluxo_caixa_diario(
             "dias_negativos": dias_negativos,
         },
         "linhas": linhas,
+    }
+
+
+# ---------------------------------------------------------------------------
+# ONDA 1: AUDITORIA DE ADQUIRENTES (MDR), AGING/PDD, SIMULADOR, IMPORTAÇÃO & OFX
+# ---------------------------------------------------------------------------
+
+def _parse_valor_br(raw: Any) -> Decimal:
+    if raw is None:
+        return Decimal("0.00")
+    if isinstance(raw, (int, float, Decimal)):
+        return Decimal(str(raw)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    s = str(raw).strip()
+    if not s:
+        return Decimal("0.00")
+    s = re.sub(r"[R$\s%]", "", s)
+    if "," in s and "." in s:
+        if s.rfind(",") > s.rfind("."):
+            s = s.replace(".", "").replace(",", ".")
+        else:
+            s = s.replace(",", "")
+    elif "," in s:
+        s = s.replace(",", ".")
+    try:
+        return Decimal(s).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    except Exception:
+        return Decimal("0.00")
+
+
+def _parse_data_flex(raw: Any) -> Optional[date]:
+    if raw is None:
+        return None
+    if isinstance(raw, datetime):
+        return raw.date()
+    if isinstance(raw, date):
+        return raw
+    s = str(raw).strip()[:10]
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%Y/%m/%d"):
+        try:
+            return datetime.strptime(s, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def _norm_col(name: Any) -> str:
+    s = str(name or "").strip().lower()
+    for a, b in (("á", "a"), ("à", "a"), ("ã", "a"), ("â", "a"), ("é", "e"), ("ê", "e"), ("í", "i"), ("ó", "o"), ("ô", "o"), ("õ", "o"), ("ú", "u"), ("ç", "c")):
+        s = s.replace(a, b)
+    return re.sub(r"[^a-z0-9]+", "_", s).strip("_")
+
+
+def _detectar_forma(txt: str) -> str:
+    u = (txt or "").upper()
+    if "DEB" in u:
+        return "CARTAO_DEBITO"
+    if "PIX" in u:
+        return "PIX"
+    if "BOL" in u:
+        return "BOLETO"
+    if "DIN" in u:
+        return "DINHEIRO"
+    return "CARTAO_CREDITO"
+
+
+@router.post("/importar-adquirente")
+async def importar_extrato_adquirente(
+    request: Request,
+    arquivo: UploadFile = File(...),
+    canal_padrao: str = Form("GETNET"),
+    centro_custo_id: Optional[str] = Form(None),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    """Importa agenda/extrato de recebíveis CSV ou Excel (Getnet, Pagar.me, Stone, Rede, Cielo, Olist/Vnda) com dedup."""
+    emp = db.query(Empresa).filter(Empresa.tenant_id == ctx.tenant_id, Empresa.ativo.is_(True)).first()
+    if not emp:
+        raise HTTPException(status_code=400, detail="Nenhuma empresa ativa encontrada.")
+    pc_id = _obter_ou_criar_pc_receita(db, ctx.tenant_id)
+
+    raw_bytes = await arquivo.read()
+    nome_arq = (arquivo.filename or "").lower()
+    linhas_dict: list[dict[str, Any]] = []
+
+    if nome_arq.endswith((".xlsx", ".xlsm")):
+        try:
+            import openpyxl
+            wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True, read_only=True)
+            ws = wb.active
+            rows_iter = list(ws.iter_rows(values_only=True))
+            if len(rows_iter) >= 2:
+                headers = [_norm_col(h) for h in rows_iter[0]]
+                for row in rows_iter[1:]:
+                    if not any(v is not None and str(v).strip() for v in row):
+                        continue
+                    linhas_dict.append({headers[i]: row[i] for i in range(min(len(headers), len(row)))})
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=f"Falha ao ler Excel do adquirente: {exc}")
+    else:
+        texto = ""
+        for enc in ("utf-8-sig", "latin-1", "cp1252"):
+            try:
+                texto = raw_bytes.decode(enc)
+                break
+            except UnicodeDecodeError:
+                continue
+        if not texto.strip():
+            raise HTTPException(status_code=422, detail="Arquivo vazio ou codificação inválida.")
+        primeira_linha = texto.splitlines()[0]
+        delim = ";" if primeira_linha.count(";") >= primeira_linha.count(",") else ","
+        reader = csv.DictReader(io.StringIO(texto), delimiter=delim)
+        for row in reader:
+            norm_row = {_norm_col(k): v for k, v in row.items() if k is not None}
+            if any(str(v or "").strip() for v in norm_row.values()):
+                linhas_dict.append(norm_row)
+
+    if not linhas_dict:
+        raise HTTPException(status_code=422, detail="Nenhuma linha válida encontrada no arquivo enviado.")
+
+    def _pegar(r: dict[str, Any], *chaves: str) -> Any:
+        for c in chaves:
+            if c in r and r[c] not in (None, ""):
+                return r[c]
+        for k, v in r.items():
+            if v not in (None, "") and any(c in k for c in chaves):
+                return v
+        return None
+
+    existentes = {
+        (t.numero_documento or "", t.dt_vencimento.isoformat(), str(to_dec(t.valor_liquido)))
+        for t in db.query(Titulo)
+        .filter(Titulo.tenant_id == ctx.tenant_id, Titulo.tipo_movimento == "RECEBER")
+        .all()
+    }
+
+    canal_u = (canal_padrao or "GETNET").strip().upper()[:40]
+    importados = 0
+    duplicados = 0
+    tot_bruto = Decimal("0.00")
+    tot_taxas = Decimal("0.00")
+    tot_liq = Decimal("0.00")
+    primeiro_id = ""
+
+    for idx, r in enumerate(linhas_dict, start=1):
+        dt_venc = _parse_data_flex(_pegar(r, "data_prevista", "vencimento", "data_pagamento", "data_credito", "previsao", "data_repasse"))
+        dt_emi = _parse_data_flex(_pegar(r, "data_venda", "data_transacao", "emissao", "data_pedido")) or dt_venc or date.today()
+        if not dt_venc:
+            dt_venc = dt_emi
+
+        v_bruto = abs(_parse_valor_br(_pegar(r, "valor_bruto", "bruto", "valor_venda", "valor_original", "valor")))
+        v_taxa = abs(_parse_valor_br(_pegar(r, "taxa", "mdr", "desconto", "comissao", "tarifa", "desagio")))
+        v_liq_raw = _pegar(r, "valor_liquido", "liquido", "valor_repasse", "valor_receber")
+        v_liq = abs(_parse_valor_br(v_liq_raw)) if v_liq_raw not in (None, "") else max(Decimal("0.00"), v_bruto - v_taxa)
+        if v_bruto <= 0 and v_liq > 0:
+            v_bruto = v_liq + v_taxa
+        if v_bruto <= 0:
+            continue
+        if v_taxa <= 0 and v_bruto > v_liq:
+            v_taxa = (v_bruto - v_liq).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+        nsu = str(_pegar(r, "nsu", "tid", "documento", "pedido", "codigo_transacao", "autorizacao", "id") or f"{canal_u}-{dt_venc.strftime('%Y%m%d')}-{idx}").strip()[:60]
+        cliente = str(_pegar(r, "estabelecimento", "loja", "cliente", "bandeira", "adquirente") or f"{canal_u} RECEBIVEIS").strip()[:200]
+        forma = _detectar_forma(str(_pegar(r, "modalidade", "forma", "produto", "tipo_pagamento", "bandeira") or "CARTAO_CREDITO"))
+        parcela_txt = str(_pegar(r, "parcela", "parcelas") or "").strip()
+        num_doc = f"{nsu} ({parcela_txt})"[:60] if parcela_txt and "(" not in nsu else nsu
+
+        chave_dedup = (num_doc, dt_venc.isoformat(), str(v_liq))
+        if chave_dedup in existentes:
+            duplicados += 1
+            continue
+        existentes.add(chave_dedup)
+
+        tit = Titulo(
+            tenant_id=ctx.tenant_id,
+            empresa_id=emp.id,
+            plano_conta_id=pc_id,
+            centro_custo_id=centro_custo_id or None,
+            tipo_movimento="RECEBER",
+            tipo_documento="RECEBIVEL",
+            numero_documento=num_doc,
+            favorecido_nome=cliente,
+            dt_emissao=dt_emi,
+            dt_vencimento=dt_venc,
+            valor_bruto=v_bruto,
+            desconto=v_taxa,
+            valor_liquido=v_liq,
+            forma_pgto=forma,
+            cod_operacao=canal_u,
+            descricao=f"Importado {canal_u} • {forma}"[:300],
+            observacao=f"Arquivo: {arquivo.filename or 'extrato'}"[:500],
+            status="APROVADO",
+        )
+        db.add(tit)
+        db.flush()
+        if not primeiro_id:
+            primeiro_id = tit.id
+        importados += 1
+        tot_bruto += v_bruto
+        tot_taxas += v_taxa
+        tot_liq += v_liq
+
+    resumo = {
+        "canal": canal_u,
+        "qtd_importados": importados,
+        "qtd_duplicados_ignorados": duplicados,
+        "total_bruto": float(tot_bruto),
+        "total_taxas": float(tot_taxas),
+        "total_liquido": float(tot_liq),
+    }
+    if importados > 0:
+        registrar_audit_v2(
+            db, ctx.tenant_id, ctx.usuario, "IMPORTAR_ADQUIRENTE", "titulos", primeiro_id, dados_depois=resumo, ip=extrair_ip(request)
+        )
+    db.commit()
+    return {"success": True, **resumo}
+
+
+@router.get("/auditoria-adquirentes")
+def auditoria_adquirentes_mdr(
+    tolerancia_pct: float = Query(default=0.15, ge=0.0, le=5.0),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONTADOR_LEITURA")),
+    db: Session = Depends(get_db),
+):
+    """Auditoria de Taxa Efetiva (MDR) por Adquirente/Canal + DSO e Prazo Médio de Recebimento (PMR)."""
+    rows = (
+        db.query(Titulo)
+        .filter(
+            Titulo.tenant_id == ctx.tenant_id,
+            Titulo.tipo_movimento == "RECEBER",
+            Titulo.status != "REPROVADO",
+        )
+        .all()
+    )
+
+    grupos: dict[tuple[str, str], dict[str, Any]] = {}
+    tot_bruto_geral = Decimal("0.00")
+    tot_taxas_geral = Decimal("0.00")
+    tot_excesso_geral = Decimal("0.00")
+    soma_dias_pond = Decimal("0.00")
+    soma_base_pmr = Decimal("0.00")
+    aberto_total = Decimal("0.00")
+
+    for t in rows:
+        canal = (t.cod_operacao or "LOJA").strip().upper()
+        forma = (t.forma_pgto or "PIX").strip().upper()
+        b = to_dec(t.valor_bruto)
+        d = to_dec(t.desconto)
+        l = to_dec(t.valor_liquido)
+        is_pago = bool(t.conciliado) or t.status in ("PAGO", "CONCILIADO")
+
+        tot_bruto_geral += b
+        tot_taxas_geral += d
+        if not is_pago:
+            aberto_total += l
+
+        if t.dt_emissao and t.dt_vencimento:
+            prazo_d = max(0, (t.dt_vencimento - t.dt_emissao).days)
+            soma_dias_pond += Decimal(prazo_d) * b
+            soma_base_pmr += b
+
+        chave = (canal, forma)
+        g = grupos.setdefault(chave, {
+            "canal": canal,
+            "forma_pgto": forma,
+            "qtd_titulos": 0,
+            "volume_bruto": Decimal("0.00"),
+            "total_taxas": Decimal("0.00"),
+            "volume_liquido": Decimal("0.00"),
+            "em_aberto": Decimal("0.00"),
+        })
+        g["qtd_titulos"] += 1
+        g["volume_bruto"] += b
+        g["total_taxas"] += d
+        g["volume_liquido"] += l
+        if not is_pago:
+            g["em_aberto"] += l
+
+    itens_auditoria = []
+    alertas_mdr = 0
+    tol = Decimal(str(tolerancia_pct))
+
+    for (canal, forma), g in sorted(grupos.items(), key=lambda x: x[1]["volume_bruto"], reverse=True):
+        bruto = g["volume_bruto"]
+        taxas = g["total_taxas"]
+        taxa_efetiva = ((taxas / bruto) * Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if bruto > 0 else Decimal("0.00")
+        mdr_ref = MDR_BENCHMARK_PADRAO.get((canal, forma), Decimal("2.50") if "CARTAO" in forma else Decimal("0.00"))
+        desvio = (taxa_efetiva - mdr_ref).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        alerta = desvio > tol
+        excesso_rs = (bruto * desvio / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if alerta else Decimal("0.00")
+        if alerta:
+            alertas_mdr += 1
+            tot_excesso_geral += excesso_rs
+
+        itens_auditoria.append({
+            "canal": canal,
+            "forma_pgto": forma,
+            "qtd_titulos": g["qtd_titulos"],
+            "volume_bruto": float(bruto),
+            "total_taxas": float(taxas),
+            "volume_liquido": float(g["volume_liquido"]),
+            "em_aberto": float(g["em_aberto"]),
+            "taxa_efetiva_pct": float(taxa_efetiva),
+            "mdr_contratado_pct": float(mdr_ref),
+            "desvio_pct": float(desvio),
+            "excesso_cobrado_rs": float(excesso_rs),
+            "status_auditoria": "ALERTA_TAXA" if alerta else "OK",
+        })
+
+    taxa_media_geral = ((tot_taxas_geral / tot_bruto_geral) * Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if tot_bruto_geral > 0 else Decimal("0.00")
+    pmr_dias = float((soma_dias_pond / soma_base_pmr).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)) if soma_base_pmr > 0 else 0.0
+    dso_dias = float(((aberto_total / tot_bruto_geral) * Decimal("30")).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)) if tot_bruto_geral > 0 else 0.0
+
+    return {
+        "success": True,
+        "resumo": {
+            "volume_bruto_total": float(tot_bruto_geral),
+            "total_taxas_mdr": float(tot_taxas_geral),
+            "taxa_efetiva_media_pct": float(taxa_media_geral),
+            "excesso_total_estimado_rs": float(tot_excesso_geral),
+            "qtd_alertas_mdr": alertas_mdr,
+            "pmr_dias": pmr_dias,
+            "dso_estimado_dias": dso_dias,
+        },
+        "adquirentes": itens_auditoria,
+    }
+
+
+@router.get("/aging-pdd")
+def aging_inadimplencia_pdd(
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONTADOR_LEITURA")),
+    db: Session = Depends(get_db),
+):
+    """Aging de Contas a Receber (A vencer, 1-30, 31-60, 61-90, 90+ dias) com cálculo automático de PDD."""
+    hoje = date.today()
+    abertos = (
+        db.query(Titulo)
+        .filter(
+            Titulo.tenant_id == ctx.tenant_id,
+            Titulo.tipo_movimento == "RECEBER",
+            Titulo.conciliado.is_(False),
+            Titulo.status.notin_(("PAGO", "CONCILIADO", "REPROVADO", "CANCELADO")),
+        )
+        .order_by(Titulo.dt_vencimento.asc())
+        .all()
+    )
+
+    faixas_map = {
+        cod: {"codigo": cod, "label": lbl, "aliquota_pdd_pct": float(aliq * 100), "qtd": 0, "valor": Decimal("0.00"), "pdd": Decimal("0.00")}
+        for cod, lbl, _, _, aliq in PDD_MATRIZ
+    }
+    devedores: list[dict[str, Any]] = []
+    carteira_total = Decimal("0.00")
+    vencido_total = Decimal("0.00")
+    pdd_total = Decimal("0.00")
+
+    for t in abertos:
+        v = to_dec(t.valor_liquido)
+        dias_atraso = (hoje - t.dt_vencimento).days
+        carteira_total += v
+        if dias_atraso > 0:
+            vencido_total += v
+
+        faixa_cod = "A_VENCER"
+        aliq_pdd = Decimal("0.00")
+        for cod, _, d_min, d_max, aliq in PDD_MATRIZ:
+            if dias_atraso >= d_min and (d_max is None or dias_atraso <= d_max):
+                faixa_cod = cod
+                aliq_pdd = aliq
+                break
+
+        pdd_t = (v * aliq_pdd).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        pdd_total += pdd_t
+        faixas_map[faixa_cod]["qtd"] += 1
+        faixas_map[faixa_cod]["valor"] += v
+        faixas_map[faixa_cod]["pdd"] += pdd_t
+
+        if dias_atraso > 0:
+            devedores.append({
+                "id": t.id,
+                "cliente_nome": t.favorecido_nome,
+                "numero_documento": t.numero_documento,
+                "canal_origem": t.cod_operacao or "LOJA",
+                "dt_vencimento": t.dt_vencimento.isoformat(),
+                "dias_atraso": dias_atraso,
+                "valor_liquido": float(v),
+                "faixa": faixa_cod,
+                "pdd_estimada": float(pdd_t),
+            })
+
+    faixas_out = []
+    for cod, _, _, _, _ in PDD_MATRIZ:
+        f = faixas_map[cod]
+        pct_cart = float((f["valor"] / carteira_total * Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)) if carteira_total > 0 else 0.0
+        faixas_out.append({
+            "codigo": f["codigo"],
+            "label": f["label"],
+            "aliquota_pdd_pct": f["aliquota_pdd_pct"],
+            "qtd": f["qtd"],
+            "valor": float(f["valor"]),
+            "pct_carteira": pct_cart,
+            "pdd": float(f["pdd"]),
+        })
+
+    taxa_inad = float((vencido_total / carteira_total * Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)) if carteira_total > 0 else 0.0
+    return {
+        "success": True,
+        "resumo": {
+            "carteira_aberta": float(carteira_total),
+            "total_vencido": float(vencido_total),
+            "taxa_inadimplencia_pct": taxa_inad,
+            "pdd_total": float(pdd_total),
+            "qtd_vencidos": len(devedores),
+        },
+        "faixas": faixas_out,
+        "vencidos": sorted(devedores, key=lambda x: x["dias_atraso"], reverse=True)[:100],
+    }
+
+
+class SimularAntecipacaoIn(BaseModel):
+    titulo_ids: List[str] = Field(..., min_length=1)
+    data_credito: str = Field(..., min_length=8, max_length=10)
+    taxa_antecipacao_pct: Decimal = Field(..., ge=0, le=50)
+    cdi_mensal_ref_pct: Decimal = Field(default=Decimal("1.15"), ge=0, le=10)
+
+
+@router.post("/simular-antecipacao")
+def simular_antecipacao_recebiveis(
+    body: SimularAntecipacaoIn,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONTADOR_LEITURA")),
+    db: Session = Depends(get_db),
+):
+    """Simula antecipação calculando CET % a.m., % a.a. e comparativo com CDI sem alterar o banco."""
+    try:
+        dt_cred = date.fromisoformat(body.data_credito[:10])
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Data de crédito inválida.")
+
+    rows = (
+        db.query(Titulo)
+        .filter(
+            Titulo.tenant_id == ctx.tenant_id,
+            Titulo.tipo_movimento == "RECEBER",
+            Titulo.status.notin_(("PAGO", "CONCILIADO", "REPROVADO")),
+            Titulo.id.in_(body.titulo_ids),
+        )
+        .all()
+    )
+    if not rows:
+        raise HTTPException(status_code=404, detail="Nenhum recebível em aberto encontrado para simulação.")
+
+    taxa = to_dec(body.taxa_antecipacao_pct)
+    tot_atual = Decimal("0.00")
+    tot_desagio = Decimal("0.00")
+    tot_liquido = Decimal("0.00")
+    soma_dias_pond = Decimal("0.00")
+    itens = []
+
+    for t in rows:
+        liq = to_dec(t.valor_liquido)
+        dias_ant = max(1, (t.dt_vencimento - dt_cred).days)
+        desagio = (liq * taxa / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        liq_pos = max(Decimal("0.00"), liq - desagio)
+        cet_mes = ((taxa / Decimal(dias_ant)) * Decimal("30")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        tot_atual += liq
+        tot_desagio += desagio
+        tot_liquido += liq_pos
+        soma_dias_pond += Decimal(dias_ant) * liq
+        itens.append({
+            "id": t.id,
+            "numero_documento": t.numero_documento,
+            "cliente_nome": t.favorecido_nome,
+            "dt_vencimento": t.dt_vencimento.isoformat(),
+            "dias_antecipados": dias_ant,
+            "valor_atual": float(liq),
+            "desagio_rs": float(desagio),
+            "valor_creditar": float(liq_pos),
+            "cet_mensal_pct": float(cet_mes),
+        })
+
+    dias_medios = float((soma_dias_pond / tot_atual).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)) if tot_atual > 0 else 1.0
+    cet_mensal_medio = float(((taxa / Decimal(str(max(dias_medios, 1.0)))) * Decimal("30")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+    cet_anual_aprox = round(((1 + cet_mensal_medio / 100.0) ** 12 - 1) * 100.0, 2)
+    cdi_ref = float(body.cdi_mensal_ref_pct)
+    if cet_mensal_medio <= cdi_ref * 1.4:
+        recomendacao = "FAVORAVEL"
+    elif cet_mensal_medio <= cdi_ref * 2.2:
+        recomendacao = "ATENCAO"
+    else:
+        recomendacao = "CARO"
+
+    return {
+        "success": True,
+        "resumo": {
+            "qtd_titulos": len(itens),
+            "data_credito": dt_cred.isoformat(),
+            "dias_medios_antecipados": dias_medios,
+            "total_atual": float(tot_atual),
+            "total_desagio": float(tot_desagio),
+            "total_creditar": float(tot_liquido),
+            "taxa_aplicada_pct": float(taxa),
+            "cet_mensal_pct": cet_mensal_medio,
+            "cet_anual_pct": cet_anual_aprox,
+            "cdi_mensal_ref_pct": cdi_ref,
+            "recomendacao": recomendacao,
+        },
+        "itens": itens,
+    }
+
+
+class ConciliarOfxReceberIn(BaseModel):
+    aplicar: bool = False
+    tolerancia_valor: Decimal = Field(default=Decimal("0.10"), ge=0, le=50)
+    tolerancia_dias: int = Field(default=3, ge=0, le=15)
+
+
+@router.post("/conciliar-ofx")
+def conciliar_recebiveis_com_ofx(
+    body: ConciliarOfxReceberIn,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    """Cruza recebíveis em aberto com créditos não conciliados do extrato OFX (prévia ou baixa automática)."""
+    abertos = (
+        db.query(Titulo)
+        .filter(
+            Titulo.tenant_id == ctx.tenant_id,
+            Titulo.tipo_movimento == "RECEBER",
+            Titulo.conciliado.is_(False),
+            Titulo.status.notin_(("PAGO", "CONCILIADO", "REPROVADO", "CANCELADO")),
+        )
+        .all()
+    )
+    creditos = (
+        db.query(ExtratoTransacao)
+        .filter(
+            ExtratoTransacao.tenant_id == ctx.tenant_id,
+            ExtratoTransacao.conciliado.is_(False),
+            ExtratoTransacao.tipo.in_(("CREDIT", "CREDITO")),
+        )
+        .all()
+    )
+
+    usados_tx: set[str] = set()
+    matches: list[dict[str, Any]] = []
+    tol_v = to_dec(body.tolerancia_valor)
+    tol_d = int(body.tolerancia_dias)
+
+    for tit in abertos:
+        v_tit = to_dec(tit.valor_liquido)
+        melhor_tx = None
+        menor_diff = None
+        for tx in creditos:
+            if tx.id in usados_tx:
+                continue
+            v_tx = abs(to_dec(tx.valor))
+            diff_v = abs(v_tx - v_tit)
+            diff_d = abs((tx.data_movimento - tit.dt_vencimento).days)
+            if diff_v <= tol_v and diff_d <= tol_d:
+                score = (diff_v, diff_d)
+                if menor_diff is None or score < menor_diff:
+                    menor_diff = score
+                    melhor_tx = tx
+        if melhor_tx:
+            usados_tx.add(melhor_tx.id)
+            matches.append({
+                "titulo_id": tit.id,
+                "numero_documento": tit.numero_documento,
+                "cliente_nome": tit.favorecido_nome,
+                "valor_titulo": float(v_tit),
+                "extrato_id": melhor_tx.id,
+                "data_extrato": melhor_tx.data_movimento.isoformat(),
+                "valor_extrato": float(abs(to_dec(melhor_tx.valor))),
+                "memo_extrato": melhor_tx.memo or "",
+            })
+            if body.aplicar:
+                tit.status = "CONCILIADO"
+                tit.conciliado = True
+                tit.dt_pagamento = melhor_tx.data_movimento
+                tit.valor_pago = abs(to_dec(melhor_tx.valor))
+                melhor_tx.conciliado = True
+
+    if body.aplicar and matches:
+        registrar_audit_v2(
+            db,
+            ctx.tenant_id,
+            ctx.usuario,
+            "CONCILIAR_RECEBIVEIS_OFX",
+            "titulos",
+            matches[0]["titulo_id"],
+            dados_depois={"qtd_conciliados": len(matches)},
+            ip=extrair_ip(request),
+        )
+        db.commit()
+
+    return {
+        "success": True,
+        "aplicado": body.aplicar,
+        "qtd_matches": len(matches),
+        "total_conciliado": round(sum(m["valor_extrato"] for m in matches), 2),
+        "matches": matches,
     }

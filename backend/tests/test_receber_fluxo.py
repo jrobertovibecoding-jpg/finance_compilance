@@ -74,3 +74,77 @@ def test_fluxo_completo_contas_a_receber_antecipacao_isolamento_cp_e_dfc(client)
     assert res["total_entradas"] == 2886.0
     assert res["saldo_final_projetado"] == 12886.0
     assert res["dias_negativos"] == 0
+
+
+def test_onda1_importacao_adquirente_auditoria_mdr_aging_pdd_e_simulador(client):
+    reg = client.post(
+        "/api/v2/auth/register-tenant",
+        json={
+            "nome_empresa": "BOAH ONDA1 RECEBER",
+            "cnpj": "10436619000105",
+            "is_bpo_partner": False,
+            "admin_nome": "Roberto CFO",
+            "admin_email": "roberto.onda1@boah.com.br",
+            "admin_senha": "SenhaEnterprise@2026",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+    hoje = date.today()
+    dt_fut = (hoje + timedelta(days=30)).isoformat()
+    dt_atraso = (hoje - timedelta(days=45)).isoformat()
+
+    # 1. Importar CSV de adquirente (Getnet com MDR 4.00% acima do benchmark 2.49% -> deve gerar ALERTA_TAXA)
+    csv_body = (
+        "Data Venda;Data Prevista;Estabelecimento;NSU;Modalidade;Valor Bruto;Taxa;Valor Liquido\n"
+        f"{hoje.isoformat()};{dt_fut};GETNET BARRA;NSU-100;CREDITO;1000,00;40,00;960,00\n"
+        f"{dt_atraso};{dt_atraso};ATACADO CLIENTE X;BOL-200;BOLETO;2000,00;0,00;2000,00\n"
+    ).encode("utf-8")
+
+    r_imp = client.post(
+        "/api/v2/receber/importar-adquirente",
+        headers=headers,
+        data={"canal_padrao": "GETNET"},
+        files={"arquivo": ("extrato_getnet.csv", csv_body, "text/csv")},
+    )
+    assert r_imp.status_code == 200, r_imp.text
+    assert r_imp.json()["qtd_importados"] == 2
+    assert r_imp.json()["qtd_duplicados_ignorados"] == 0
+
+    # Reimportação do mesmo CSV deve ignorar 100% como duplicados
+    r_imp2 = client.post(
+        "/api/v2/receber/importar-adquirente",
+        headers=headers,
+        data={"canal_padrao": "GETNET"},
+        files={"arquivo": ("extrato_getnet.csv", csv_body, "text/csv")},
+    )
+    assert r_imp2.status_code == 200, r_imp2.text
+    assert r_imp2.json()["qtd_importados"] == 0
+    assert r_imp2.json()["qtd_duplicados_ignorados"] == 2
+
+    # 2. Auditoria MDR por Adquirente
+    r_aud = client.get("/api/v2/receber/auditoria-adquirentes", headers=headers)
+    assert r_aud.status_code == 200, r_aud.text
+    aud = r_aud.json()
+    assert aud["resumo"]["qtd_alertas_mdr"] >= 1
+    assert aud["resumo"]["excesso_total_estimado_rs"] > 0
+
+    # 3. Aging & PDD (título de R$ 2.000 com 45 dias de atraso -> faixa 31_60 -> PDD 20% = R$ 400)
+    r_ag = client.get("/api/v2/receber/aging-pdd", headers=headers)
+    assert r_ag.status_code == 200, r_ag.text
+    ag = r_ag.json()
+    assert ag["resumo"]["total_vencido"] == 2000.0
+    assert ag["resumo"]["pdd_total"] == 400.0
+    assert len(ag["vencidos"]) == 1
+
+    # 4. Simulador de Antecipação (CET % a.m. sem alterar títulos)
+    tits = client.get("/api/v2/receber/titulos?status=ABERTO", headers=headers).json()["titulos"]
+    tit_fut = [t for t in tits if t["numero_documento"] == "NSU-100"][0]
+    r_sim = client.post(
+        "/api/v2/receber/simular-antecipacao",
+        headers=headers,
+        json={"titulo_ids": [tit_fut["id"]], "data_credito": hoje.isoformat(), "taxa_antecipacao_pct": 2.0},
+    )
+    assert r_sim.status_code == 200, r_sim.text
+    assert r_sim.json()["resumo"]["cet_mensal_pct"] == 2.0
+    assert r_sim.json()["resumo"]["recomendacao"] == "ATENCAO"
