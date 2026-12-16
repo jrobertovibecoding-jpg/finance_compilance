@@ -13,9 +13,11 @@ Extrai por filial/empresa:
 
 from __future__ import annotations
 
+import hashlib
 import io
 import os
 import re
+import shutil
 import unicodedata
 import zipfile
 from typing import Any
@@ -23,6 +25,64 @@ from typing import Any
 from pypdf import PdfReader
 
 from .colaboradores_filial import resolver_filial_colaborador
+
+_OCR_PAGE_CACHE: dict[tuple[str, int], str] = {}
+
+
+def _ocr_pagina_pdf(pdf_bytes: bytes, page_idx: int) -> str:
+    """Executa OCR (PyMuPDF + Tesseract) em página escaneada sem camada de texto, com cache em memória."""
+    digest = hashlib.sha256(pdf_bytes).hexdigest()
+    key = (digest, page_idx)
+    if key in _OCR_PAGE_CACHE:
+        return _OCR_PAGE_CACHE[key]
+
+    texto = ""
+    try:
+        import fitz  # PyMuPDF
+        import pytesseract
+        from PIL import Image, ImageOps
+
+        if not shutil.which("tesseract"):
+            return ""
+        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+        if 0 <= page_idx < len(doc):
+            page = doc[page_idx]
+            pix = page.get_pixmap(dpi=250)
+            img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+            img = ImageOps.autocontrast(img.convert("L"))
+            try:
+                texto = pytesseract.image_to_string(img, lang="por", config="--psm 6") or ""
+            except Exception:
+                texto = pytesseract.image_to_string(img, config="--psm 6") or ""
+        doc.close()
+    except Exception:
+        texto = ""
+
+    if len(_OCR_PAGE_CACHE) > 256:
+        _OCR_PAGE_CACHE.clear()
+    _OCR_PAGE_CACHE[key] = texto
+    return texto
+
+
+def _extrair_texto_paginas_pdf(pdf_bytes: bytes, layout: bool = False) -> list[str]:
+    """Extrai texto por página via pypdf; páginas sem texto (CamScanner/imagem) caem em OCR."""
+    reader = PdfReader(io.BytesIO(pdf_bytes))
+    paginas: list[str] = []
+    for idx, p in enumerate(reader.pages):
+        try:
+            txt = (p.extract_text(extraction_mode="layout") if layout else p.extract_text()) or ""
+        except Exception:
+            txt = (p.extract_text() or "")
+        if len(txt.strip()) < 30:
+            ocr_txt = _ocr_pagina_pdf(pdf_bytes, idx)
+            if ocr_txt.strip():
+                txt = ocr_txt
+        paginas.append(txt)
+    return paginas
+
+
+def _extrair_texto_pdf(pdf_bytes: bytes, layout: bool = False) -> str:
+    return "\n".join(_extrair_texto_paginas_pdf(pdf_bytes, layout=layout))
 
 
 FILIAL_POR_CNPJ = {
@@ -67,8 +127,7 @@ def _inferir_filial_nome_arquivo(filename: str, cnpj: str) -> tuple[str, str]:
 
 
 def parse_extrato_mensal_pdf(pdf_bytes: bytes, filename: str = "") -> dict[str, Any]:
-    reader = PdfReader(io.BytesIO(pdf_bytes))
-    texto_full = "\n".join((p.extract_text() or "") for p in reader.pages)
+    texto_full = _extrair_texto_pdf(pdf_bytes)
 
     m_comp = re.search(r"Todos\s*\n\s*(\d{2}/\d{4})", texto_full) or re.search(r"Compet[êe]ncia:\s*(\d{2}/\d{4})", texto_full) or re.search(r"(?<!\d/)(\d{2}/20\d{2})", texto_full)
     competencia = m_comp.group(1) if m_comp else ""
@@ -155,86 +214,82 @@ def parse_extrato_mensal_pdf(pdf_bytes: bytes, filename: str = "") -> dict[str, 
     }
 
 
-def parse_relatorio_liquidos_pdf(pdf_bytes: bytes, filename: str = "") -> dict[str, Any]:
-    reader = PdfReader(io.BytesIO(pdf_bytes))
-    texto_full = "\n".join((p.extract_text() or "") for p in reader.pages)
+def _normalizar_valor_ocr_br(s: str) -> float:
+    """Converte strings monetárias tolerando pequenas trocas de vírgula/ponto do OCR (ex: 2.049.51 -> 2049.51)."""
+    t = re.sub(r"[^\d,\.]", "", str(s or "").strip())
+    if not t:
+        return 0.0
+    if "," in t:
+        return _br_float(t)
+    m_dec = re.match(r"^([\d\.]+)\.(\d{2})$", t)
+    if m_dec:
+        inteiro = m_dec.group(1).replace(".", "")
+        return round(float(f"{inteiro}.{m_dec.group(2)}"), 2)
+    return _br_float(t)
 
-    m_comp = re.search(r"Compet[êe]ncia:\s*(\d{2}/\d{4})", texto_full)
-    competencia = m_comp.group(1) if m_comp else ""
-    m_cnpj = re.search(r"CNPJ:\s*(\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})", texto_full)
-    cnpj = m_cnpj.group(1) if m_cnpj else ""
-    m_calc = re.search(r"C[áa]lculo:\s*([^\r\n]+)", texto_full)
-    calculo = m_calc.group(1).strip() if m_calc else ""
-    eh_13 = "13" in calculo or "13" in filename
 
-    filial_label, ccusto = _inferir_filial_nome_arquivo(filename, cnpj)
-    eh_solar = "solar" in filial_label.lower()
+def _extrair_colabs_relatorio_liquidos(txt: str, ccusto: str) -> tuple[list[dict[str, Any]], str]:
+    """Extrai colaboradores e eventual Data de Pagamento (ISO) de uma página/bloco do Relatório de Líquidos."""
+    lista: list[dict[str, Any]] = []
+    datas_pgto: list[str] = []
 
-    def _extrair_colabs_texto(txt: str) -> list[dict[str, Any]]:
-        lista: list[dict[str, Any]] = []
+    for ln in txt.splitlines():
+        ln_s = ln.strip()
+        if not ln_s:
+            continue
+        up_s = ln_s.upper()
+        if any(k in up_s for k in ("TOTAL DA EMPRESA", "EMPREGADOS:", "ESTAGIÁRIOS:", "ESTAGIARIOS:", "CONTRIBUINTES:", "RELAÇÃO GERAL", "RELACAO GERAL")):
+            continue
+
+        m_head = re.match(
+            r"^\s*\d{1,4}[\.\-\)]?\s+([A-Za-zÁÀÃÂÉÊÍÓÔÕÚÇáàãâéêíóôõúç][A-Za-zÁÀÃÂÉÊÍÓÔÕÚÇáàãâéêíóôõúç\s\.\-'/]{3,}?)(?=\s+\d|\s+[A-Za-z0-9\.\-]*\d)",
+            ln_s,
+        )
+        if not m_head:
+            continue
+        nome = re.sub(r"\s+", " ", m_head.group(1)).strip(" /-").upper()
+        if any(k in nome for k in ("TOTAL", "EMPREGADOS", "ESTAGIARIO", "CONTRIBUINTE")):
+            continue
+
+        resto = ln_s[m_head.end():]
+        m_dt_fim = re.search(r"\b(\d{2})/(\d{2})/(20\d{2})\s*$", resto)
+        if m_dt_fim:
+            datas_pgto.append(f"{m_dt_fim.group(3)}-{m_dt_fim.group(2)}-{m_dt_fim.group(1)}")
+        resto_sem_dt = re.sub(r"\s*\d{2}/\d{2}/20\d{2}\s*$", "", resto).strip()
+
+        m_sp = re.search(r"(?:^|\s)(\d{1,3}(?:[\.\s]\d{3})*[,\.]\d{2})\s*$", resto_sem_dt)
+        if m_sp:
+            val_str = m_sp.group(1)
+        else:
+            m_dot = re.search(r"(\d[\.\s]\d{3}[,\.]\d{2})\s*$", resto_sem_dt)
+            if m_dot:
+                val_str = m_dot.group(1)
+            else:
+                m_nodot = re.search(r"(\d{3}[,\.]\d{2})\s*$", resto_sem_dt) or re.search(r"(\d{1,2}[,\.]\d{2})\s*$", resto_sem_dt)
+                val_str = m_nodot.group(1) if m_nodot else ""
+        if not val_str:
+            continue
+        liq = _normalizar_valor_ocr_br(val_str)
+        if liq > 0:
+            lista.append({
+                "nome": nome,
+                "cpf": "",
+                "filial": ccusto,
+                "proventos": liq,
+                "descontos": 0.0,
+                "liquido": liq,
+                "fgts": 0.0,
+            })
+
+    if not lista:
+        em_bloco = False
+        nome_pend = ""
         for ln in txt.splitlines():
             ln_s = ln.strip()
             if not ln_s:
                 continue
             up_s = ln_s.upper()
-            if any(k in up_s for k in ("TOTAL DA EMPRESA", "EMPREGADOS:", "ESTAGIÁRIOS:", "ESTAGIARIOS:", "CONTRIBUINTES:", "RELAÇÃO GERAL", "RELACAO GERAL")):
-                continue
-            m_head = re.match(
-                r"^\d{1,4}\s+([A-Za-zÁÀÃÂÉÊÍÓÔÕÚÇáàãâéêíóôõúç][A-Za-zÁÀÃÂÉÊÍÓÔÕÚÇáàãâéêíóôõúç\s\.\-\']{3,}?)(?=\s+\d|\s+[A-Za-z0-9\.\-]*\d)",
-                ln_s,
-            )
-            if not m_head:
-                continue
-            nome = re.sub(r"\s+", " ", m_head.group(1)).strip().upper()
-            if any(k in nome for k in ("TOTAL", "EMPREGADOS", "ESTAGIARIO", "CONTRIBUINTE")):
-                continue
-            resto = ln_s[m_head.end():]
-            resto_sem_dt = re.sub(r"\s*\d{2}/\d{2}/\d{4}\s*$", "", resto).strip()
-            m_sp = re.search(r"(?:^|\s)(\d{1,3}(?:\.\d{3})*,\d{2})\s*$", resto_sem_dt)
-            if m_sp:
-                val_str = m_sp.group(1)
-            else:
-                m_dot = re.search(r"(\d\.\d{3},\d{2})\s*$", resto_sem_dt)
-                if m_dot:
-                    val_str = m_dot.group(1)
-                else:
-                    m_nodot = re.search(r"(\d{3},\d{2})\s*$", resto_sem_dt) or re.search(r"(\d{1,2},\d{2})\s*$", resto_sem_dt)
-                    val_str = m_nodot.group(1) if m_nodot else ""
-            if not val_str:
-                continue
-            liq = _br_float(val_str)
-            if liq > 0:
-                lista.append({
-                    "nome": nome,
-                    "cpf": "",
-                    "filial": ccusto,
-                    "proventos": liq,
-                    "descontos": 0.0,
-                    "liquido": liq,
-                    "fgts": 0.0,
-                })
-        return lista
-
-    colaboradores: list[dict[str, Any]] = []
-    try:
-        texto_layout = "\n".join((p.extract_text(extraction_mode="layout") or "") for p in reader.pages)
-        colaboradores = _extrair_colabs_texto(texto_layout)
-    except Exception:
-        pass
-
-    if not colaboradores:
-        colaboradores = _extrair_colabs_texto(texto_full)
-
-    if not colaboradores:
-        # Fallback multi-linha caso o PDF separe código, nome e valor em linhas distintas
-        em_bloco = False
-        nome_pend = ""
-        for ln in texto_full.splitlines():
-            ln_s = ln.strip()
-            if not ln_s:
-                continue
-            up_s = ln_s.upper()
-            if up_s == "EMPREGADOS":
+            if up_s.startswith("EMPREGADOS") and ":" not in up_s:
                 em_bloco = True
                 continue
             if any(k in up_s for k in ("TOTAL DA EMPRESA", "EMPREGADOS:", "SALVADOR,", "LAURO DE FREITAS,")):
@@ -243,16 +298,20 @@ def parse_relatorio_liquidos_pdf(pdf_bytes: bytes, filename: str = "") -> dict[s
                 continue
             if not em_bloco:
                 continue
-            m_nome_so = re.match(r"^(?:\d{1,4}\s+)?([A-Za-zÁÀÃÂÉÊÍÓÔÕÚÇáàãâéêíóôõúç][A-Za-zÁÀÃÂÉÊÍÓÔÕÚÇáàãâéêíóôõúç\s\.\-\']{5,})$", ln_s)
-            if m_nome_so and not any(k in up_s for k in ("CODIGO", "NOME", "IDENTIDADE", "VALOR", "DATA")):
-                nome_pend = re.sub(r"\s+", " ", m_nome_so.group(1)).strip().upper()
+            m_nome_so = re.match(r"^(?:\d{1,4}[\.\-\)]?\s+)?([A-Za-zÁÀÃÂÉÊÍÓÔÕÚÇáàãâéêíóôõúç][A-Za-zÁÀÃÂÉÊÍÓÔÕÚÇáàãâéêíóôõúç\s\.\-'/]{5,})$", ln_s)
+            if m_nome_so and not any(k in up_s for k in ("CODIGO", "CÓDIGO", "NOME", "IDENTIDADE", "VALOR", "DATA")):
+                nome_pend = re.sub(r"\s+", " ", m_nome_so.group(1)).strip(" /-").upper()
                 continue
             if nome_pend:
-                vals_m = re.findall(r"(?<!\d)\d{1,3}(?:\.\d{3})*,\d{2}(?!\d)", ln_s)
+                m_dt_fim = re.search(r"\b(\d{2})/(\d{2})/(20\d{2})\s*$", ln_s)
+                if m_dt_fim:
+                    datas_pgto.append(f"{m_dt_fim.group(3)}-{m_dt_fim.group(2)}-{m_dt_fim.group(1)}")
+                ln_sem_dt = re.sub(r"\s*\d{2}/\d{2}/20\d{2}\s*$", "", ln_s)
+                vals_m = re.findall(r"(?<!\d)\d{1,3}(?:\.\d{3})*[,\.]\d{2}(?!\d)", ln_sem_dt)
                 if vals_m:
-                    liq = _br_float(vals_m[-1])
+                    liq = _normalizar_valor_ocr_br(vals_m[-1])
                     if liq > 0:
-                        colaboradores.append({
+                        lista.append({
                             "nome": nome_pend,
                             "cpf": "",
                             "filial": ccusto,
@@ -263,21 +322,106 @@ def parse_relatorio_liquidos_pdf(pdf_bytes: bytes, filename: str = "") -> dict[s
                         })
                     nome_pend = ""
 
-    res_out = {
-        "arquivo": filename,
-        "tipo_pdf": "RELATORIO_LIQUIDOS",
+    venc_iso = max(set(datas_pgto), key=datas_pgto.count) if datas_pgto else ""
+    return lista, venc_iso
+
+
+def _extrair_cabecalho_liquidos(txt: str, filename: str) -> dict[str, Any]:
+    m_comp = re.search(r"Compet[êe]ncia:\s*(\d{2}/\d{4})", txt, re.IGNORECASE)
+    competencia = m_comp.group(1) if m_comp else ""
+    m_cnpj = re.search(r"(?:CNPJ:\s*)?(\d{2}[\.,]\d{3}[\.,]\d{3}/\d{4}[-\s]?\d{2})", txt, re.IGNORECASE)
+    cnpj = m_cnpj.group(1).replace(",", ".").replace(" ", "") if m_cnpj else ""
+    m_calc = re.search(r"C[áa]lculo:\s*([^\r\n]+)", txt, re.IGNORECASE)
+    calculo = m_calc.group(1).strip() if m_calc else ""
+    eh_13 = ("13" in calculo) or ("13O" in _sem_acento_up(txt)) or ("13º" in txt) or ("13" in filename)
+    filial_label, ccusto = _inferir_filial_nome_arquivo(filename, cnpj)
+    eh_solar = "solar" in filial_label.lower() or "SOLAR SERV" in _sem_acento_up(txt)
+    if eh_solar and ccusto == "Geral":
+        filial_label, ccusto = "SOLAR - Adm", "Solar - Geral"
+    return {
+        "competencia": competencia,
+        "cnpj": cnpj,
+        "eh_13": eh_13,
         "filial": filial_label,
         "ccusto": ccusto,
         "eh_solar": eh_solar,
-        "cnpj": cnpj,
-        "competencia": competencia,
-        "colaboradores": colaboradores,
-        "total_liquido": round(sum(c["liquido"] for c in colaboradores), 2),
+    }
+
+
+def parse_relatorio_liquidos_paginas(pdf_bytes: bytes, filename: str = "") -> list[dict[str, Any]]:
+    """Lê 'Relação Geral dos Líquidos' (inclusive PDF multi-página / multi-CNPJ escaneado com OCR)."""
+    paginas_raw = _extrair_texto_paginas_pdf(pdf_bytes, layout=False)
+    paginas_layout = _extrair_texto_paginas_pdf(pdf_bytes, layout=True)
+
+    lotes_por_filial: dict[str, dict[str, Any]] = {}
+    ordem_filiais: list[str] = []
+    ultimo_meta: dict[str, Any] = _extrair_cabecalho_liquidos("", filename)
+
+    for idx, txt_raw in enumerate(paginas_raw):
+        txt_lay = paginas_layout[idx] if idx < len(paginas_layout) else txt_raw
+        meta = _extrair_cabecalho_liquidos(txt_raw or txt_lay, filename)
+        if not meta["cnpj"] and ultimo_meta.get("cnpj"):
+            meta = {**ultimo_meta, **meta, "cnpj": ultimo_meta["cnpj"], "filial": ultimo_meta["filial"], "ccusto": ultimo_meta["ccusto"], "eh_solar": ultimo_meta["eh_solar"]}
+        else:
+            ultimo_meta = meta
+
+        colabs, venc_iso = _extrair_colabs_relatorio_liquidos(txt_lay, meta["ccusto"])
+        if not colabs:
+            colabs, venc_iso2 = _extrair_colabs_relatorio_liquidos(txt_raw, meta["ccusto"])
+            venc_iso = venc_iso or venc_iso2
+
+        if not colabs:
+            continue
+
+        chave_fil = meta["filial"]
+        if chave_fil not in lotes_por_filial:
+            ordem_filiais.append(chave_fil)
+            lotes_por_filial[chave_fil] = {
+                "arquivo": filename,
+                "tipo_pdf": "RELATORIO_LIQUIDOS",
+                "filial": meta["filial"],
+                "ccusto": meta["ccusto"],
+                "eh_solar": meta["eh_solar"],
+                "cnpj": meta["cnpj"],
+                "competencia": meta["competencia"],
+                "vencimento": venc_iso,
+                "colaboradores": [],
+                "total_liquido": 0.0,
+                "total_fgts": 0.0,
+            }
+            if meta["eh_13"]:
+                lotes_por_filial[chave_fil]["categoria"] = "21416 - 13º Salário"
+
+        lote = lotes_por_filial[chave_fil]
+        lote["colaboradores"].extend(colabs)
+        if venc_iso and not lote.get("vencimento"):
+            lote["vencimento"] = venc_iso
+        if meta["competencia"] and not lote.get("competencia"):
+            lote["competencia"] = meta["competencia"]
+        if meta["eh_13"]:
+            lote["categoria"] = "21416 - 13º Salário"
+        lote["total_liquido"] = round(sum(c["liquido"] for c in lote["colaboradores"]), 2)
+
+    return [lotes_por_filial[k] for k in ordem_filiais]
+
+
+def parse_relatorio_liquidos_pdf(pdf_bytes: bytes, filename: str = "") -> dict[str, Any]:
+    lotes = parse_relatorio_liquidos_paginas(pdf_bytes, filename)
+    if lotes:
+        return lotes[0]
+    return {
+        "arquivo": filename,
+        "tipo_pdf": "RELATORIO_LIQUIDOS",
+        "filial": _inferir_filial_nome_arquivo(filename, "")[0],
+        "ccusto": _inferir_filial_nome_arquivo(filename, "")[1],
+        "eh_solar": "solar" in (filename or "").lower(),
+        "cnpj": "",
+        "competencia": "",
+        "vencimento": "",
+        "colaboradores": [],
+        "total_liquido": 0.0,
         "total_fgts": 0.0,
     }
-    if eh_13:
-        res_out["categoria"] = "21416 - 13º Salário"
-    return res_out
 
 
 def _sem_acento_up(s: str) -> str:
@@ -304,8 +448,7 @@ BENEFICIARIOS_DP_CONHECIDOS = [
 
 def parse_boleto_dp_pdf(pdf_bytes: bytes, filename: str = "") -> dict[str, Any] | None:
     """Extrai dados de boleto de benefício/DP (Ticket, Salvadorcard, Metropasse, SST Mais, Sindicatos, Bem Mais)."""
-    reader = PdfReader(io.BytesIO(pdf_bytes))
-    texto = "\n".join((p.extract_text() or "") for p in reader.pages)
+    texto = _extrair_texto_pdf(pdf_bytes)
     texto_up = texto.upper()
     texto_norm = _sem_acento_up(texto)
 
@@ -452,8 +595,7 @@ def parse_relatorio_movimentos_dp_pdf(pdf_bytes: bytes, filename: str = "") -> d
     Lê relatório 'MOVIMENTOS' do Domínio/DMF (ex.: Taxa Assistencial CCT por empregado)
     contendo empresa pagadora/CNPJ, competência, rubrica e Total do Empregado.
     """
-    reader = PdfReader(io.BytesIO(pdf_bytes))
-    texto = "\n".join((p.extract_text() or "") for p in reader.pages)
+    texto = _extrair_texto_pdf(pdf_bytes)
     if not texto.strip():
         return None
     texto_norm = _sem_acento_up(texto)
@@ -562,8 +704,7 @@ def parse_relatorio_beneficios_pdf(pdf_bytes: bytes, filename: str = "") -> dict
       - Ticket Serviços S.A. ('Relatório de Pedidos')
       - Consórcio Salvador / Metropasse ('VT Funcionário' / 'Pedido de Carga')
     """
-    reader = PdfReader(io.BytesIO(pdf_bytes))
-    texto = "\n".join((p.extract_text() or "") for p in reader.pages)
+    texto = _extrair_texto_pdf(pdf_bytes)
     texto_up = texto.upper()
 
     eh_ticket = "TICKET SERVI" in texto_up and "RELATÓRIO DE PEDIDOS" in texto_up or ("COLABORADORES (" in texto_up and "TICKET" in texto_up)
@@ -659,8 +800,7 @@ def parse_relatorio_beneficios_pdf(pdf_bytes: bytes, filename: str = "") -> dict
 
 def parse_reversao_ticket_pdf(pdf_bytes: bytes, filename: str = "") -> dict[str, Any] | None:
     """Extrai comprovante de Reversão de Saldo Ticket (crédito/estorno abatido de outro pedido)."""
-    reader = PdfReader(io.BytesIO(pdf_bytes))
-    texto = "\n".join((p.extract_text() or "") for p in reader.pages)
+    texto = _extrair_texto_pdf(pdf_bytes)
     texto_up = texto.upper()
     if "REVERSÃO DE SALDO" not in texto_up and "REVERSAO DE SALDO" not in texto_up:
         return None
@@ -715,8 +855,7 @@ def _chave_filial_exames(texto_ou_nome: str) -> str:
 
 def parse_fatura_soc_exames_pdf(pdf_bytes: bytes, filename: str = "") -> dict[str, Any] | None:
     """Lê Relatórios de Fatura do sistema SOC (Exames Clínicos Ocupacionais)."""
-    reader = PdfReader(io.BytesIO(pdf_bytes))
-    texto = "\n".join((p.extract_text() or "") for p in reader.pages)
+    texto = _extrair_texto_pdf(pdf_bytes)
     texto_up = texto.upper()
 
     eh_soc = (
@@ -857,18 +996,20 @@ def parse_pacote_folha_dp(raw_bytes: bytes, filename: str) -> list[dict[str, Any
                 extratos[res["filial"]] = res
                 return
         if "liquido" in low or "líquido" in low:
-            res = parse_relatorio_liquidos_pdf(b, fname)
-            if res["colaboradores"]:
-                liquidos_fb[res["filial"]] = res
+            lotes_liq = parse_relatorio_liquidos_paginas(b, fname)
+            if lotes_liq:
+                for res in lotes_liq:
+                    liquidos_fb[res["filial"]] = res
                 return
         # Tenta Extrato / Líquidos primeiro
         res = parse_extrato_mensal_pdf(b, fname)
         if res["colaboradores"]:
             extratos[res["filial"]] = res
             return
-        res2 = parse_relatorio_liquidos_pdf(b, fname)
-        if res2["colaboradores"]:
-            liquidos_fb[res2["filial"]] = res2
+        lotes_liq2 = parse_relatorio_liquidos_paginas(b, fname)
+        if lotes_liq2:
+            for res2 in lotes_liq2:
+                liquidos_fb[res2["filial"]] = res2
             return
         # Reversão de saldo Ticket (não é boleto a pagar; vira obs_credito no boleto correspondente)
         rev = parse_reversao_ticket_pdf(b, fname)

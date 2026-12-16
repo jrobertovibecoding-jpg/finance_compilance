@@ -10,6 +10,11 @@ WORKDIR /app
 
 RUN groupadd --system appgroup && useradd --system --gid appgroup appuser
 
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    tesseract-ocr \
+    tesseract-ocr-por \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY backend/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 

@@ -24959,6 +24959,16 @@
       if (!resp.ok) throw new Error(data.detail || 'Erro ao ler folha');
 
       _dpZipLotesAtual = data.lotes || [];
+      const catAuto = _dpZipLotesAtual.find(l => l.categoria && l.tipo_pdf !== 'BOLETO_DP')?.categoria;
+      const selCatZip = document.getElementById('dp-zip-categoria');
+      if (catAuto && selCatZip && Array.from(selCatZip.options).some(o => o.value === catAuto)) {
+        selCatZip.value = catAuto;
+      }
+      const vencAuto = _dpZipLotesAtual.find(l => l.vencimento)?.vencimento;
+      const inpVencZip = document.getElementById('dp-zip-vencimento');
+      if (vencAuto && inpVencZip) {
+        inpVencZip.value = vencAuto;
+      }
       renderizarPreviewFolhaDP();
       document.getElementById('btn-gravar-dp-zip').style.display = _dpZipLotesAtual.length > 0 ? 'inline-flex' : 'none';
       if (st) st.textContent = `✅ ${_dpZipLotesAtual.length} filial(is)/empresa(s) lidas de ${file.name}.`;

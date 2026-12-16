@@ -126,3 +126,55 @@ def test_parse_reversao_ticket_e_pacote_misto_zip():
     assert fat_barra["arquivo_nf"] == "NF-14.651 BARRA.pdf"
     assert fat_barra["vencimento"] == "2026-12-11"
     assert len(fat_barra["colaboradores"]) == 3
+
+
+def test_parse_relatorio_liquidos_multipagina_13_e_ocr_fallback(monkeypatch):
+    from app.core import folha_dp_parser
+
+    # Simula 2 páginas de 'Relação Geral dos Líquidos' (13º Integral 12/2026) vindas de OCR
+    paginas_ocr = [
+        "\n".join([
+            "Empresa: LALUA COMERCIO DE MODAS LTDA",
+            "CNPJ: 10.436.619/0003-69",
+            "Cálculo: 13o. Integral",
+            "Competência: 12/2026",
+            "RELAÇÃO GERAL DOS LÍQUIDOS",
+            "29 BEATRIZ PASSOS MAGALHÃES 04743978580 140,30 19/12/2026",
+            "23 EDILENE GONCALVES DOS SANTOS 1361344679 2.049,51 19/12/2026",
+            "Total da Empresa: 2.189,81",
+        ]),
+        "\n".join([
+            "Empresa: SOLAR SERVICOS DE APOIO ADMINISTRATIVO L",
+            "CNPJ: 26.607.445/0001-28",
+            "Cálculo: 13o. Integral",
+            "Competência: 12/2026",
+            "RELAÇÃO GERAL DOS LÍQUIDOS",
+            "1 ANA CRISTINA DOS SANTOS DE ME 837,68 19/12/2026",
+            "24 DAISY MAIRA CERQUEIRA OLIVEIR/ 06519786002 770,52 19/12/2026",
+            "Total da Empresa: 1.608,20",
+        ]),
+    ]
+
+    # PDF em branco com 2 páginas (simula PDF escaneado sem texto)
+    buf_scan = io.BytesIO()
+    c_scan = canvas.Canvas(buf_scan)
+    c_scan.showPage()
+    c_scan.showPage()
+    c_scan.save()
+    pdf_scan = buf_scan.getvalue()
+    monkeypatch.setattr(folha_dp_parser, "_ocr_pagina_pdf", lambda b, idx: paginas_ocr[idx])
+
+    lotes = parse_pacote_folha_dp(pdf_scan, "Relacao_Liquidos_13.pdf")
+    assert len(lotes) == 2
+
+    paseo = next(l for l in lotes if l["filial"] == "LALUA - Paseo")
+    assert paseo["categoria"] == "21416 - 13º Salário"
+    assert paseo["competencia"] == "12/2026"
+    assert paseo["vencimento"] == "2026-12-19"
+    assert paseo["total_liquido"] == 2189.81
+    assert len(paseo["colaboradores"]) == 2
+
+    solar = next(l for l in lotes if l["eh_solar"] is True)
+    assert solar["filial"] == "SOLAR - Adm"
+    assert solar["total_liquido"] == 1608.20
+    assert any("OLIVEIR" in c["nome"] for c in solar["colaboradores"])
