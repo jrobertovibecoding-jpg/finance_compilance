@@ -241,3 +241,68 @@ def test_ocr_ruidoso_resiliente_e_match_colaborador_truncado(monkeypatch):
     assert _buscar_forn_colaborador("SOFIA DE ALMEIDA SANTOS PINHEI", "", by_doc, by_nome, lista_norm).id == "4"
     assert _buscar_forn_colaborador("THALANE ALVES SANTOS", "", by_doc, by_nome, lista_norm).id == "5"
     assert _buscar_forn_colaborador("SOARES OLIVEIRA SANTO", "", by_doc, by_nome, lista_norm).id == "6"
+
+
+def test_desempate_ocr_prefere_nome_limpo_e_bloqueia_total_empresa_como_colab(monkeypatch):
+    from app.core import folha_dp_parser
+
+    # Página 1 (Paseo): modo psm6_limpo falha nas linhas e quase vaza Total da Empresa; psm6_250_limpo acerta os 2 colabs
+    # Página 2 (Horto): modo psm6_limpo lê ruído 'E ISS SN'; psm6_250_limpo lê 'TIFANY CASAES GUEDES DA FONSE'
+    ocr_por_pag_modo = {
+        (0, "psm6_limpo"): "\n".join([
+            "Empresa: LALUA COMERCIO DE MODAS LTDA",
+            "CNPJ: 10.436.619/0003-69",
+            "Competência: 12/2026",
+            "RELAÇÃO GERAL DOS LÍQUIDOS",
+            "SANDRA REGINA BARROSO DE SOU",
+            "Tota1 da Empresa: 6.310,74",
+        ]),
+        (0, "psm6_250_limpo"): "\n".join([
+            "Empresa: LALUA COMERCIO DE MODAS LTDA",
+            "CNPJ: 10.436.619/0003-69",
+            "Competência: 12/2026",
+            "RELAÇÃO GERAL DOS LÍQUIDOS",
+            "29 BEATRIZ PASSOS MAGALHÃES 04743978580 140,30 19/12/2026",
+            "21 SANDRA REGINA BARROSO DE SOU 0491716745 6.170,44 19/12/2026",
+            "Total da Empresa: 6.310,74",
+        ]),
+        (1, "psm6_limpo"): "\n".join([
+            "Empresa: LALUA COMERCIO DE MODAS LTDA FL 6",
+            "CNPJ: 10.436.619/0007-92",
+            "Competência: 12/2026",
+            "RELAÇÃO GERAL DOS LÍQUIDOS",
+            "15 E ISS SN 85904609590 140,30 19/12/2026",
+            "7 VERONICA PINTO DOS SANTOS 541328177 1.985,77 19/12/2026",
+            "Empregados: 2 Total da Empresa: 2.126,07",
+        ]),
+        (1, "psm6_250_limpo"): "\n".join([
+            "Empresa: LALUA COMERCIO DE MODAS LTDA FL 6",
+            "CNPJ: 10.436.619/0007-92",
+            "Competência: 12/2026",
+            "RELAÇÃO GERAL DOS LÍQUIDOS",
+            "15 TIFANY CASAES GUEDES DA FONSE 85904609590 140,30 19/12/2026",
+            "7 VERONICA PINTO DOS SANTOS 541328177 1.985,77 19/12/2026",
+            "Empregados: 2 Total da Empresa: 2.126,07",
+        ]),
+    }
+
+    buf_scan = io.BytesIO()
+    c_scan = canvas.Canvas(buf_scan)
+    c_scan.showPage()
+    c_scan.showPage()
+    c_scan.save()
+    monkeypatch.setattr(
+        folha_dp_parser,
+        "_ocr_pagina_pdf",
+        lambda b, idx, modo_cfg="psm6_limpo": ocr_por_pag_modo.get((idx, modo_cfg), ""),
+    )
+
+    lotes = parse_pacote_folha_dp(buf_scan.getvalue(), "FOLHA 13.pdf")
+    paseo = next(l for l in lotes if l["filial"] == "LALUA - Paseo")
+    assert len(paseo["colaboradores"]) == 2
+    assert paseo["total_liquido"] == 6310.74
+
+    horto = next(l for l in lotes if l["filial"] == "LALUA - Horto")
+    nomes_horto = [c["nome"] for c in horto["colaboradores"]]
+    assert "TIFANY CASAES GUEDES DA FONSE" in nomes_horto
+    assert "E ISS SN" not in nomes_horto
