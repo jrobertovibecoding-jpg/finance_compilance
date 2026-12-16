@@ -157,3 +157,95 @@ def test_alcada_por_valor_e_segregacao_de_funcoes(client):
     a_dir_over = client.post(f"/api/v2/titulos/{tid2}/aprovar", headers=h_dir, json={"canal": "WEB"})
     assert a_dir_over.status_code == 403, a_dir_over.text
     assert "ALCADA_EXCEDIDA" in a_dir_over.json()["detail"]
+
+
+def test_migrar_titulos_entre_workspaces_bpo(client):
+    # Cria BPO owner + segundo workspace cliente BPO
+    r_reg = client.post(
+        "/api/v2/auth/register-tenant",
+        json={
+            "nome_empresa": "LALUA MATRIZ",
+            "cnpj": "10436619000105",
+            "is_bpo_partner": True,
+            "admin_nome": "Roberto BPO",
+            "admin_email": "roberto.bpo.mig@boah.com.br",
+            "admin_senha": "SenhaEnterprise@2026",
+        },
+    )
+    assert r_reg.status_code == 201, r_reg.text
+    h_a = {"Authorization": f"Bearer {r_reg.json()['access_token']}"}
+    ws_a = client.get("/api/v2/workspaces", headers=h_a).json()["workspaces"]
+    tenant_a = ws_a[0]["tenant_id"]
+
+    r_cli = client.post(
+        "/api/v2/auth/register-tenant",
+        json={
+            "nome_empresa": "OUTRO WORKSPACE",
+            "cnpj": "11222333000181",
+            "is_bpo_partner": False,
+            "parent_bpo_tenant_id": tenant_a,
+            "admin_nome": "Admin Outro",
+            "admin_email": "outro.bpo.mig@boah.com.br",
+            "admin_senha": "SenhaEnterprise@2026",
+        },
+    )
+    assert r_cli.status_code == 201, r_cli.text
+    tenant_b = r_cli.json()["tenant"]["id"]
+
+    # Troca para workspace B e lança JOSEFA + JOAO
+    sw_b = client.post("/api/v2/auth/switch-tenant", headers=h_a, json={"target_tenant_id": tenant_b})
+    assert sw_b.status_code == 200, sw_b.text
+    h_b = {"Authorization": f"Bearer {sw_b.json()['access_token']}"}
+
+    hoje = date.today().isoformat()
+    venc = (date.today() + timedelta(days=1)).isoformat()
+    r_jos = client.post(
+        "/api/v2/erp/gravar-documento",
+        headers=h_b,
+        json={
+            "tipo_doc": "RECIBO",
+            "numero_doc": "REC-JOSEFA",
+            "favorecido": "JOSEFA TESTE",
+            "cnpj": "",
+            "data_emissao": hoje,
+            "vencimento": venc,
+            "valor_bruto": 350.00,
+            "forma_pgto": "PIX",
+        },
+    )
+    assert r_jos.status_code == 200, r_jos.text
+    id_josefa = r_jos.json()["nota_id"]
+
+    r_joao = client.post(
+        "/api/v2/erp/gravar-documento",
+        headers=h_b,
+        json={
+            "tipo_doc": "RECIBO",
+            "numero_doc": "REC-JOAO",
+            "favorecido": "JOAO TESTE",
+            "cnpj": "",
+            "data_emissao": hoje,
+            "vencimento": venc,
+            "valor_bruto": 200.00,
+            "forma_pgto": "PIX",
+        },
+    )
+    assert r_joao.status_code == 200, r_joao.text
+
+    # Migra SOMENTE JOSEFA do workspace B para workspace A (LALUA)
+    mig = client.post(
+        "/api/v2/erp/titulos/migrar-workspace",
+        headers=h_b,
+        json={"titulo_ids": [f"NOTA_{id_josefa}"], "destino_tenant_id": tenant_a},
+    )
+    assert mig.status_code == 200, mig.text
+    assert mig.json()["qtd_migrados"] == 1
+
+    # Workspace B ainda tem JOAO e não tem mais JOSEFA
+    tits_b = [t["favorecido"] for t in client.get("/api/v2/erp/titulos", headers=h_b).json()["titulos"]]
+    assert "JOAO TESTE" in tits_b
+    assert "JOSEFA TESTE" not in tits_b
+
+    # Workspace A (LALUA) agora tem JOSEFA intacta
+    tits_a = [t["favorecido"] for t in client.get("/api/v2/erp/titulos", headers=h_a).json()["titulos"]]
+    assert "JOSEFA TESTE" in tits_a

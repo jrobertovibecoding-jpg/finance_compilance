@@ -6281,3 +6281,274 @@ def compat_gravar_domingos_feriados(
         "tipo_dia": tipo_dia,
         "titulos": criados,
     }
+
+
+# ---------------------------------------------------------------------------
+# MIGRAÇÃO SEGURA DE TÍTULOS ENTRE WORKSPACES (RLS-SAFE / ATÔMICA)
+# ---------------------------------------------------------------------------
+
+class MigrarTitulosWorkspaceRequest(BaseModel):
+    titulo_ids: List[str] = Field(..., min_length=1)
+    destino_tenant_id: str = Field(..., min_length=10)
+
+
+@router.post("/titulos/migrar-workspace")
+def compat_migrar_titulos_workspace(
+    req: MigrarTitulosWorkspaceRequest,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    """Migra títulos selecionados (com impostos, itens, rateios e anexos) para outro workspace autorizado, sem redigitar."""
+    from ...db.models import Tenant
+    from ...db.session import set_rls_context
+    from .auth_workspaces import _resolver_role_no_tenant
+
+    destino_id = req.destino_tenant_id.strip()
+    if destino_id == ctx.tenant_id:
+        raise HTTPException(status_code=422, detail="O workspace de destino deve ser diferente do workspace atual.")
+
+    role_dest = _resolver_role_no_tenant(db, ctx.usuario.id, destino_id)
+    if role_dest not in ("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO"):
+        raise HTTPException(status_code=403, detail="Sem permissão de escrita no workspace de destino.")
+
+    tenant_dest = db.query(Tenant).filter(Tenant.id == destino_id).first()
+    if not tenant_dest:
+        raise HTTPException(status_code=404, detail="Workspace de destino não encontrado.")
+    destino_nome = tenant_dest.nome_fantasia
+
+    # Normaliza IDs (aceita NOTA_<uuid> ou <uuid>)
+    raw_ids = []
+    for raw in req.titulo_ids:
+        s = str(raw or "").strip()
+        if s.startswith("NOTA_"):
+            s = s[5:]
+        if s and not s.startswith("IMP_"):
+            raw_ids.append(s)
+    if not raw_ids:
+        raise HTTPException(status_code=422, detail="Selecione ao menos 1 título principal (não guia avulsa) para migrar.")
+
+    titulos_src = (
+        db.query(Titulo)
+        .filter(Titulo.tenant_id == ctx.tenant_id, Titulo.id.in_(raw_ids))
+        .all()
+    )
+    if not titulos_src:
+        raise HTTPException(status_code=404, detail="Nenhum dos títulos selecionados foi encontrado neste workspace.")
+
+    cc_src_map = {c.id: f"{c.codigo} - {c.nome}" for c in db.query(CentroCusto).filter(CentroCusto.tenant_id == ctx.tenant_id).all()}
+    pc_src_map = {p.id: f"{p.codigo} - {p.nome}" for p in db.query(PlanoConta).filter(PlanoConta.tenant_id == ctx.tenant_id).all()}
+
+    pacotes: list[dict] = []
+    origem_ids: list[str] = []
+    for t in titulos_src:
+        origem_ids.append(t.id)
+        imps = [
+            {
+                "tipo": i.tipo,
+                "aliquota": i.aliquota,
+                "valor": i.valor,
+                "dt_vencimento": i.dt_vencimento,
+                "status": i.status,
+                "codigo_receita": i.codigo_receita,
+            }
+            for i in db.query(TituloImposto).filter(TituloImposto.tenant_id == ctx.tenant_id, TituloImposto.titulo_id == t.id).all()
+        ]
+        its = [
+            {
+                "numero_item": it.numero_item,
+                "codigo_produto": it.codigo_produto,
+                "descricao": it.descricao,
+                "ncm": it.ncm,
+                "cfop": it.cfop,
+                "unidade": it.unidade,
+                "quantidade": it.quantidade,
+                "valor_unitario": it.valor_unitario,
+                "valor_total": it.valor_total,
+                "fornecedor_nome": it.fornecedor_nome,
+                "numero_nf": it.numero_nf,
+                "dt_emissao": it.dt_emissao,
+            }
+            for it in db.query(TituloItem).filter(TituloItem.tenant_id == ctx.tenant_id, TituloItem.titulo_id == t.id).all()
+        ]
+        rats = [
+            {
+                "cc_label": cc_src_map.get(r.centro_custo_id or "", ""),
+                "pc_label": pc_src_map.get(r.plano_conta_id or "", ""),
+                "rubrica": r.rubrica,
+                "valor": r.valor,
+                "percentual": r.percentual,
+                "observacao": r.observacao,
+            }
+            for r in db.query(TituloRateio).filter(TituloRateio.tenant_id == ctx.tenant_id, TituloRateio.titulo_id == t.id).all()
+        ]
+        anexos_src = (
+            db.query(DocumentoAnexo)
+            .filter(
+                DocumentoAnexo.tenant_id == ctx.tenant_id,
+                DocumentoAnexo.entidade_tipo == "TITULO",
+                DocumentoAnexo.entidade_id == t.id,
+            )
+            .all()
+        )
+        anxs = [
+            {
+                "nome_arquivo": a.nome_arquivo,
+                "mime_type": a.mime_type,
+                "tamanho_bytes": a.tamanho_bytes,
+                "storage_provider": a.storage_provider,
+                "storage_key": a.storage_key,
+                "sha256": a.sha256,
+            }
+            for a in anexos_src
+        ]
+        pacotes.append({
+            "tipo_movimento": t.tipo_movimento,
+            "tipo_documento": t.tipo_documento,
+            "numero_tx": t.numero_tx,
+            "numero_documento": t.numero_documento,
+            "favorecido_nome": t.favorecido_nome,
+            "favorecido_doc": t.favorecido_doc,
+            "dt_emissao": t.dt_emissao,
+            "dt_vencimento": t.dt_vencimento,
+            "dt_pagamento": t.dt_pagamento,
+            "valor_bruto": t.valor_bruto,
+            "valor_liquido": t.valor_liquido,
+            "valor_pago": t.valor_pago,
+            "juros_multa": t.juros_multa,
+            "desconto": t.desconto,
+            "status": t.status,
+            "forma_pgto": t.forma_pgto,
+            "cod_barras": t.cod_barras,
+            "pix_chave": t.pix_chave,
+            "cod_operacao": t.cod_operacao,
+            "cnae": t.cnae,
+            "item_lc116": t.item_lc116,
+            "descricao": t.descricao,
+            "observacao": t.observacao,
+            "solicitante": t.solicitante,
+            "conciliado": t.conciliado,
+            "cc_label": pc_src_map.get(t.plano_conta_id or "") or cc_src_map.get(t.centro_custo_id or "") or "Geral",
+            "impostos": imps,
+            "itens": its,
+            "rateios": rats,
+            "anexos": anxs,
+        })
+        for a in anexos_src:
+            db.delete(a)
+        db.delete(t)
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "MIGRAR_TITULO_OUT",
+        "titulos",
+        origem_ids[0],
+        dados_antes={"origem_ids": origem_ids},
+        dados_depois={"destino_tenant_id": destino_id, "destino_nome": destino_nome, "qtd": len(pacotes)},
+        ip=extrair_ip(request),
+    )
+    db.flush()
+
+    # Troca contexto RLS para o workspace de destino na mesma transação atômica
+    set_rls_context(db, destino_id)
+    emp_dest = _resolver_empresa_padrao(db, destino_id)
+    novos_ids: list[str] = []
+
+    for p in pacotes:
+        cc_dest, pc_dest = _resolver_plano_e_ccusto(db, destino_id, emp_dest.id, p["cc_label"])
+        forn_dest = _upsert_fornecedor_v2(
+            db=db,
+            tenant_id=destino_id,
+            razao_social=p["favorecido_nome"],
+            cnpj_cpf=p["favorecido_doc"] or "",
+            tipo="PRESTADOR" if p["tipo_documento"] == "NFSE" else "FORNECEDOR",
+            categoria=p["cc_label"],
+            forma_pgto=p["forma_pgto"],
+            cod_operacao=p["cod_operacao"] or "",
+            cnae=p["cnae"] or "",
+            item_lc116=p["item_lc116"] or "",
+        )
+        novo_t = Titulo(
+            tenant_id=destino_id,
+            empresa_id=emp_dest.id,
+            fornecedor_id=forn_dest.id,
+            centro_custo_id=cc_dest.id if cc_dest else None,
+            plano_conta_id=pc_dest.id if pc_dest else None,
+            tipo_movimento=p["tipo_movimento"],
+            tipo_documento=p["tipo_documento"],
+            numero_tx=p["numero_tx"],
+            numero_documento=p["numero_documento"],
+            favorecido_nome=p["favorecido_nome"],
+            favorecido_doc=p["favorecido_doc"],
+            dt_emissao=p["dt_emissao"],
+            dt_vencimento=p["dt_vencimento"],
+            dt_pagamento=p["dt_pagamento"],
+            valor_bruto=p["valor_bruto"],
+            valor_liquido=p["valor_liquido"],
+            valor_pago=p["valor_pago"],
+            juros_multa=p["juros_multa"],
+            desconto=p["desconto"],
+            status=p["status"],
+            forma_pgto=p["forma_pgto"],
+            cod_barras=p["cod_barras"],
+            pix_chave=p["pix_chave"],
+            cod_operacao=p["cod_operacao"],
+            cnae=p["cnae"],
+            item_lc116=p["item_lc116"],
+            descricao=p["descricao"],
+            observacao=p["observacao"],
+            solicitante=p["solicitante"],
+            conciliado=p["conciliado"],
+        )
+        db.add(novo_t)
+        db.flush()
+        novos_ids.append(novo_t.id)
+
+        for imp in p["impostos"]:
+            db.add(TituloImposto(tenant_id=destino_id, titulo_id=novo_t.id, **imp))
+        for it in p["itens"]:
+            db.add(TituloItem(tenant_id=destino_id, titulo_id=novo_t.id, **it))
+        for r in p["rateios"]:
+            cc_r, pc_r = _resolver_plano_e_ccusto(db, destino_id, emp_dest.id, r["pc_label"] or r["cc_label"] or p["cc_label"])
+            db.add(
+                TituloRateio(
+                    tenant_id=destino_id,
+                    titulo_id=novo_t.id,
+                    centro_custo_id=cc_r.id if cc_r else None,
+                    plano_conta_id=pc_r.id if pc_r else None,
+                    rubrica=r["rubrica"],
+                    valor=r["valor"],
+                    percentual=r["percentual"],
+                    observacao=r["observacao"],
+                )
+            )
+        for a in p["anexos"]:
+            db.add(
+                DocumentoAnexo(
+                    tenant_id=destino_id,
+                    entidade_tipo="TITULO",
+                    entidade_id=novo_t.id,
+                    **a,
+                )
+            )
+
+    registrar_audit_v2(
+        db,
+        destino_id,
+        ctx.usuario,
+        "MIGRAR_TITULO_IN",
+        "titulos",
+        novos_ids[0],
+        dados_depois={"origem_tenant_id": ctx.tenant_id, "novos_ids": novos_ids, "qtd": len(novos_ids)},
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    return {
+        "success": True,
+        "qtd_migrados": len(novos_ids),
+        "destino_tenant_id": destino_id,
+        "destino_nome": destino_nome,
+        "novos_ids": novos_ids,
+    }

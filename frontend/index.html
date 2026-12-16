@@ -1585,6 +1585,9 @@
             <button type="button" class="tool-btn" onclick="abrirModalExportarMicrovix('SELECIONADOS')" style="background: #ffffff; border-color: #cbd5e1; color: #0f172a; font-weight: 600; padding: 5px 12px; font-size: 11.5px;">
               <svg class="bimer-svg bimer-svg-xs" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg> Exportar Microvix
             </button>
+            <button type="button" id="btn-migrar-workspace-lote" class="tool-btn" onclick="migrarTitulosSelecionadosWorkspace()" style="background: #ffffff; border-color: #cbd5e1; color: #065f46; font-weight: 600; padding: 5px 12px; font-size: 11.5px;" title="Mover os títulos selecionados para outro Workspace sem excluir nem redigitar">
+              <svg class="bimer-svg bimer-svg-xs" viewBox="0 0 24 24"><polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg> Migrar Workspace
+            </button>
             <button type="button" id="btn-excluir-lote-selecionados" class="tool-btn" onclick="excluirTitulosSelecionados()" style="background: #ffffff; border-color: #fecaca; color: #dc2626; font-weight: 600; padding: 5px 12px; font-size: 11.5px;">
               <svg class="bimer-svg bimer-svg-xs" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg> Excluir Selecionados
             </button>
@@ -8471,6 +8474,55 @@
       cb.checked = checked;
     });
     atualizarBarraLoteSelecionados();
+  }
+
+  async function migrarTitulosSelecionadosWorkspace() {
+    const ids = Array.from(window._titulosSelecionadosIds || []).filter(id => !String(id).startsWith('IMP_'));
+    if (!ids.length) {
+      alert('Selecione ao menos 1 título principal para migrar de workspace.');
+      return;
+    }
+    const selWs = document.getElementById('saas-workspace-select');
+    const atualId = selWs ? selWs.value : '';
+    const outros = selWs
+      ? Array.from(selWs.options).filter(o => o.value && o.value !== atualId).map(o => ({ id: o.value, nome: o.textContent.trim() }))
+      : [];
+    if (!outros.length) {
+      alert('Nenhum outro workspace disponível para migração.');
+      return;
+    }
+
+    let escolhido = outros[0];
+    if (outros.length > 1) {
+      const listaTxt = outros.map((w, idx) => `${idx + 1}. ${w.nome}`).join('\n');
+      const resp = prompt(`Migrar ${ids.length} título(s) para qual Workspace?\nDigite o número:\n\n${listaTxt}`, '1');
+      if (!resp) return;
+      const idx = parseInt(resp, 10) - 1;
+      if (isNaN(idx) || idx < 0 || idx >= outros.length) {
+        alert('Opção inválida.');
+        return;
+      }
+      escolhido = outros[idx];
+    } else {
+      if (!confirm(`Migrar ${ids.length} título(s) selecionado(s) para o workspace "${escolhido.nome}"?\n\nOs dados (impostos, itens, rateios e anexos) serão movidos sem precisar redigitar.`)) {
+        return;
+      }
+    }
+
+    try {
+      const r = await apiFetch(`${API_BASE}/titulos/migrar-workspace`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ titulo_ids: ids, destino_tenant_id: escolhido.id })
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.detail || 'Erro ao migrar títulos');
+      limparSelecaoTitulos();
+      alert(`[SUCESSO] ${d.qtd_migrados} título(s) migrado(s) para "${d.destino_nome}"!\n\nTroque o seletor WORKSPACE no topo para "${d.destino_nome}" para conferir.`);
+      await carregarDadosIniciais();
+    } catch (e) {
+      alert(`Não foi possível migrar: ${e.message}`);
+    }
   }
 
   function limparSelecaoTitulos() {
