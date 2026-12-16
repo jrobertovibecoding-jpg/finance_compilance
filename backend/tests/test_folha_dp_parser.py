@@ -192,7 +192,7 @@ def test_ocr_ruidoso_resiliente_e_match_colaborador_truncado(monkeypatch):
             "CNPJ: 10.436.619/0002-88",
             "Cálculo: 13o. Integral",
             "RELAÇÃO GERAL DOS LÍQUIDOS",
-            "SO CINDIA SANTOS SILVA 1556732899 1145,26 19/12/2026.",
+            "SO CINDIA SANTOS SILVA 1556732899 I.14 5,26 19/12/2026.",
             "51 GABRIELA ALBUQUERQUE DE OLIVI 0701694548 1.067, 88 19/12/2026",
             "Total da Empresa: 2.213,14",
         ]),

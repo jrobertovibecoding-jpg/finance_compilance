@@ -12166,6 +12166,7 @@
     `;
   }
 
+
   function adicionarItemFaltanteRomaneioFaccao() {
     const cod = (prompt('Código / Ref. do item no Romaneio físico que faltou na NF:', '') || '').trim();
     const desc = (prompt('Descrição do item (ex: ENTRETELA, FORRO, BOTÃO...):', '') || '').trim();
@@ -12312,6 +12313,7 @@
       </table>
     `;
   }
+
 
   function alterarConferenciaRomaneioFaccao(idx, campo, valor) {
     const d = _coletarEstadoModalFaccao();
@@ -16248,6 +16250,7 @@
     `;
   }
 
+
   function imprimirFormularioCaixa() {
     const protocolo = (document.getElementById('fcx-protocolo')?.value || 'Caixa').trim().replace(/[^\w\-]+/g, '_');
     imprimirDocumentoLimpo('#form-caixa-documento-imprimir', `Formulario_Caixa_${protocolo}`, 'portrait');
@@ -18956,6 +18959,7 @@
       </div>
     `;
   }
+
 
   // 1. RELATÓRIO A: TÍTULOS A PAGAR POR VENCIMENTO (POSIÇÃO ANALÍTICA & DIÁRIA)
   function _expandirTitulosPorRateio(lista) {
@@ -22485,6 +22489,7 @@
     `;
   }
 
+
   function gerarHtmlRelatorioPendenciasDossie() {
     const { dataIni, dataFim } = obterFiltrosRelatorio();
     const pagos = (titulos || []).filter(t => {
@@ -22616,6 +22621,7 @@
       ` : ''}
     `;
   }
+
 
   function gerarHtmlRelatorioTransferencias() {
     const busca = (document.getElementById('rel-filtro-transf-busca')?.value || '').trim().toUpperCase();
@@ -25090,12 +25096,14 @@
             <table style="width:100%;border-collapse:collapse;font-size:10.5px;">
               <thead><tr style="color:#475569;text-align:left;"><th style="padding:4px;">Colaborador</th><th style="padding:4px;">CPF</th><th style="padding:4px;">Conta Itaú</th><th style="padding:4px;text-align:right;">Líquido</th></tr></thead>
               <tbody>
-                ${(l.colaboradores || []).map(c => `
+                ${(l.colaboradores || []).map((c, cIdx) => `
                   <tr style="border-top:1px solid #e2e8f0;">
                     <td style="padding:4px;font-weight:600;">${escapeHtml(c.nome)}</td>
                     <td style="padding:4px;font-family:monospace;">${escapeHtml(c.cpf || '-')}</td>
                     <td style="padding:4px;">${c.conta_ok ? `<span style="color:#047857;font-weight:600;">${escapeHtml(c.dados_banco)}</span>` : '<span style="color:#b45309;">Sem conta no Itaú</span>'}</td>
-                    <td style="padding:4px;text-align:right;font-weight:700;">${formatarMoeda(c.liquido)}</td>
+                    <td style="padding:4px;text-align:right;font-weight:700;">
+                      <input type="number" step="0.01" min="0" value="${Number(c.liquido || 0).toFixed(2)}" onchange="atualizarValorColabFolhaDP(${idx}, ${cIdx}, this.value)" style="width:98px;padding:3px 6px;border:1px solid #cbd5e1;border-radius:4px;text-align:right;font-weight:700;font-size:11px;color:#0f172a;background:#fff;">
+                    </td>
                   </tr>
                 `).join('')}
               </tbody>
@@ -25105,6 +25113,31 @@
         </details>
       `; }).join('')}
     `;
+  }
+
+
+  function atualizarValorColabFolhaDP(loteIdx, colabIdx, novoValor) {
+    const lote = _dpZipLotesAtual[loteIdx];
+    if (!lote || !Array.isArray(lote.colaboradores) || !lote.colaboradores[colabIdx]) return;
+    const v = Math.max(0, Number(String(novoValor || '0').replace(',', '.')) || 0);
+    lote.colaboradores[colabIdx].liquido = Math.round(v * 100) / 100;
+    lote.colaboradores[colabIdx].proventos = lote.colaboradores[colabIdx].liquido;
+    lote.total_liquido = Math.round(lote.colaboradores.reduce((s, c) => s + Number(c.liquido || 0), 0) * 100) / 100;
+    if (Number(lote.total_pdf_declarado || 0) > 0) {
+      lote.ocr_conferido = Math.abs(lote.total_liquido - Number(lote.total_pdf_declarado)) < 0.05;
+    }
+    const chksEstado = _dpZipLotesAtual.map((_, idx) => {
+      const cb = document.querySelector(`.dp-zip-chk[data-idx="${idx}"]`);
+      return cb ? cb.checked : true;
+    });
+    const abertos = Array.from(document.querySelectorAll('#dp-zip-preview details')).map(d => d.open);
+    renderizarPreviewFolhaDP();
+    document.querySelectorAll('.dp-zip-chk').forEach((cb, idx) => {
+      if (idx < chksEstado.length) cb.checked = chksEstado[idx];
+    });
+    document.querySelectorAll('#dp-zip-preview details').forEach((d, idx) => {
+      if (idx < abertos.length && abertos[idx]) d.open = true;
+    });
   }
 
   async function gravarLotesFolhaDP() {
@@ -26513,6 +26546,7 @@
     `;
   }
 
+
   async function carregarDreSaasV2() {
     const out = document.getElementById('saas-dre-resultado');
     const ano = document.getElementById('saas-dre-ano').value || new Date().getFullYear();
@@ -26537,6 +26571,7 @@
     `;
   }
 
+
   async function carregarAuditLogsSaasV2() {
     const out = document.getElementById('saas-audit-resultado');
     const resp = await apiFetch(`${getApiV2Base()}/audit-logs?limit=25`, { cache: 'no-store' });
@@ -26555,6 +26590,7 @@
       `).join('') || '<div>Nenhum evento registrado.</div>'}
     `;
   }
+
 
   // ==================== INTEGRAÇÃO DIRETA SEFAZ A1 (NF-e & CT-e) ====================
   let _sefazDocsCache = [];

@@ -135,6 +135,41 @@ def _ocr_pagina_pdf(pdf_bytes: bytes, page_idx: int, modo_cfg: str = "psm4_data"
     return texto
 
 
+def _ocr_valores_coluna_400dpi(pdf_bytes: bytes, page_idx: int) -> list[float]:
+    """Lê exclusivamente a coluna de Valor (x=66%..86%) em 400 DPI com whitelist numérica do Tesseract."""
+    try:
+        import fitz
+        import pytesseract
+        from PIL import Image, ImageFilter, ImageOps
+
+        if not shutil.which("tesseract"):
+            return []
+        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+        if not (0 <= page_idx < len(doc)):
+            doc.close()
+            return []
+        page = doc[page_idx]
+        rect = page.rect
+        clip = fitz.Rect(rect.width * 0.65, rect.height * 0.08, rect.width * 0.87, rect.height * 0.55)
+        pix = page.get_pixmap(dpi=400, clip=clip)
+        doc.close()
+        img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples).convert("L")
+        img = ImageOps.autocontrast(img, cutoff=1).filter(ImageFilter.SHARPEN)
+        txt_num = pytesseract.image_to_string(
+            img,
+            config="--psm 6 -c tessedit_char_whitelist=0123456789.,",
+        ) or ""
+        vals: list[float] = []
+        for ln in txt_num.splitlines():
+            for m in re.findall(r"\d{1,3}(?:\.\d{3})*[,\.]\d{2}|\d{1,6}[,\.]\d{2}", ln.replace(" ", "")):
+                v = _normalizar_valor_ocr_br(m)
+                if 0 < v < 500000:
+                    vals.append(v)
+        return vals
+    except Exception:
+        return []
+
+
 def _extrair_texto_paginas_pdf(pdf_bytes: bytes, layout: bool = False, modo_ocr: str = "psm4_data") -> list[str]:
     """Extrai texto por página via pypdf; páginas sem texto (CamScanner/imagem) caem em OCR."""
     reader = PdfReader(io.BytesIO(pdf_bytes))
@@ -286,8 +321,9 @@ def parse_extrato_mensal_pdf(pdf_bytes: bytes, filename: str = "") -> dict[str, 
 
 
 def _normalizar_valor_ocr_br(s: str) -> float:
-    """Converte strings monetárias tolerando espaços/trocas de vírgula/ponto do OCR (ex: '2.049.51', '544, 44', '1145,26')."""
-    t = re.sub(r"[^\d,\.]", "", str(s or "").strip())
+    """Converte strings monetárias tolerando espaços e confusões clássicas de OCR (I/l/|->1, O->0, S->5, B->8)."""
+    trans = str.maketrans({"I": "1", "l": "1", "|": "1", "!": "1", "O": "0", "o": "0", "S": "5", "B": "8"})
+    t = re.sub(r"[^\d,\.]", "", str(s or "").strip().translate(trans))
     if not t:
         return 0.0
     if "," in t:
@@ -297,6 +333,18 @@ def _normalizar_valor_ocr_br(s: str) -> float:
         inteiro = m_dec.group(1).replace(".", "")
         return round(float(f"{inteiro}.{m_dec.group(2)}"), 2)
     return _br_float(t)
+
+
+def _extrair_valores_linha_ocr(resto_sem_dt: str) -> list[str]:
+    """Extrai valores monetários tolerando dígitos de milhar separados ou com letras OCR (ex: 'I.145,26', '1.14 5,26')."""
+    s = str(resto_sem_dt or "").strip()
+    # Junta milhar quebrado por espaço quando seguido de 1-2 dígitos + ,dd (ex: '1.14 5,26' -> '1.145,26')
+    s = re.sub(r"\b([0-9Il\|!]{1,2}\.[0-9Il\|!]{1,3})\s+([0-9Il\|!]{1,2}[,\.]\d{2})\b", r"\1\2", s)
+    s = re.sub(r"\b([0-9Il\|!])\.\s+([0-9Il\|!]{3}[,\.]\d{2})\b", r"\1.\2", s)
+    pat = re.compile(
+        r"(?:^|\s)([0-9Il\|!OSB]{1,3}(?:\.[0-9Il\|!OSB]{3})*[,\.]\s*[0-9Il\|!OSB]{2}|[0-9Il\|!OSB]{1,6}[,\.]\s*[0-9Il\|!OSB]{2})(?=\s|$)"
+    )
+    return pat.findall(s)
 
 
 def _extrair_totais_declarados_liquidos(txt: str) -> tuple[float, int]:
@@ -378,7 +426,7 @@ def _extrair_colabs_relatorio_liquidos(txt: str, ccusto: str) -> tuple[list[dict
             datas_pgto.append(dt_iso)
 
         # Remove tokens longos de Identidade (>= 7 dígitos seguidos sem vírgula) antes de pegar o valor monetário
-        candidatos_val = pat_valor_monetario.findall(resto_sem_dt)
+        candidatos_val = _extrair_valores_linha_ocr(resto_sem_dt) or pat_valor_monetario.findall(resto_sem_dt)
         liq = _normalizar_valor_ocr_br(candidatos_val[-1]) if candidatos_val else 0.0
         if 0 < liq < 500000:
             lista.append({
@@ -557,6 +605,28 @@ def parse_relatorio_liquidos_paginas(pdf_bytes: bytes, filename: str = "") -> li
 
         if not melhor_colabs:
             continue
+
+        # Se ainda houver diferença contra o "Total da Empresa" em página escaneada, refina com crop 400 DPI só da coluna Valor
+        if not candidatos_txt and melhor_total_decl > 0:
+            soma_atual = round(sum(c["liquido"] for c in melhor_colabs), 2)
+            if abs(soma_atual - melhor_total_decl) >= 0.05:
+                vals_crop = _ocr_valores_coluna_400dpi(pdf_bytes, idx)
+                # O crop inclui os valores dos colaboradores e possivelmente o "Total da Empresa" no final
+                if len(vals_crop) == len(melhor_colabs) + 1 and abs(vals_crop[-1] - melhor_total_decl) < 0.05:
+                    vals_crop = vals_crop[:-1]
+                if len(vals_crop) == len(melhor_colabs) and abs(sum(vals_crop) - melhor_total_decl) < 0.05:
+                    for c_it, v_cor in zip(melhor_colabs, vals_crop):
+                        c_it["liquido"] = v_cor
+                        c_it["proventos"] = v_cor
+                elif len(vals_crop) >= len(melhor_colabs):
+                    # Tenta corrigir 1 item com diferença exata (ex: R$ 5,26 -> R$ 1.145,26)
+                    diff_falt = round(melhor_total_decl - soma_atual, 2)
+                    for c_it in melhor_colabs:
+                        alvo_item = round(c_it["liquido"] + diff_falt, 2)
+                        if any(abs(vc - alvo_item) < 0.02 for vc in vals_crop):
+                            c_it["liquido"] = alvo_item
+                            c_it["proventos"] = alvo_item
+                            break
 
         chave_fil = melhor_meta["filial"]
         if chave_fil not in lotes_por_filial:
