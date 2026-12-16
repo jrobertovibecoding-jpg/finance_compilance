@@ -15284,7 +15284,7 @@
         const termosPessoal = [
           'DOMINGO', 'FERIADO', 'FOLHA', 'SALARIO', 'SALÁRIO', 'RESCISAO', 'RESCISÃO',
           'FERIAS', 'FÉRIAS', 'VALE TRANSPORTE', 'SALVADORCARD', 'TRANSCARD', 'METROPASSE',
-          'ALIMENTACAO', 'ALIMENTAÇÃO', 'TICKET SERVICOS', 'FGTS', 'INSS', 'PROLABORE', 'ADIANTAMENTO',
+          'ALIMENTACAO', 'ALIMENTAÇÃO', 'TICKET SERVICOS', 'FGTS', 'INSS', 'IRRF', 'DCTFWEB', 'CONSIGNADO', 'PROLABORE', 'ADIANTAMENTO',
           '13º', 'ESTAGIO', 'ESTÁGIO', 'SINDICATO', 'SINDECOLF', 'SST MAIS', 'EXAMES CLINICOS', 'EXAMES CLÍNICOS',
           '12201', '12202', '12203', '12204', '12205', '12206', '12207', '12208',
           '12209', '12210', '12211', '12212', '12213', '12214', '12215', '2140', '2141', '2142'
@@ -15310,7 +15310,13 @@
 
         if (!isFolhaOuFeriado) return false;
       } else if (filtroTipoTituloAtual === 'imposto') {
-        if (!item.tipo || !item.tipo.startsWith('IMPOSTO_')) return false;
+        const tipoDocImp = String(item.tipo_doc || '').toUpperCase();
+        const blobImp = `${tipoDocImp} ${item.favorecido || ''} ${item.descricao || ''} ${item.numero_doc || ''}`.toUpperCase();
+        const ehGuiaOuTributo =
+          (item.tipo && item.tipo.startsWith('IMPOSTO_')) ||
+          ['GFD', 'DARF', 'GNRE', 'DAM', 'DAS', 'DAE', 'DARE', 'GUIA_TRIBUTO'].includes(tipoDocImp) ||
+          ['FGTS', 'IRRF', 'INSS', 'DARF', 'DCTFWEB', 'CSRF', 'PIS/COFINS', 'GNRE', 'DIFAL'].some(k => blobImp.includes(k));
+        if (!ehGuiaOuTributo) return false;
       }
 
       // 3. Filtros da Agenda Financeira (régua do topo)
