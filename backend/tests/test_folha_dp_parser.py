@@ -232,6 +232,7 @@ def test_ocr_ruidoso_resiliente_e_match_colaborador_truncado(monkeypatch):
         Fornecedor(id="3", tenant_id="t", razao_social="MONALISA CARVALHO DE SOUSA ROSA", tipo="COLABORADOR", dados_banco="ag: 0334 c/c: 33333-3"),
         Fornecedor(id="4", tenant_id="t", razao_social="SOFIA DE ALMEIDA SANTOS PINHEIRO", tipo="COLABORADOR", dados_banco="ag: 0334 c/c: 44444-4"),
         Fornecedor(id="5", tenant_id="t", razao_social="THAIANE ALVES SANTOS", tipo="COLABORADOR", dados_banco="ag: 0334 c/c: 55555-5"),
+        Fornecedor(id="6", tenant_id="t", razao_social="ADRIANA SOARES OLIVEIRA SANTOS", tipo="COLABORADOR", dados_banco="ag: 0334 c/c: 66666-6"),
     ]
     _, by_doc, by_nome, lista_norm = _indexar_fornecedores(forns)
     assert _buscar_forn_colaborador("TIFANY CASAES GUEDES DA FONSE", "", by_doc, by_nome, lista_norm).id == "1"
@@ -239,3 +240,4 @@ def test_ocr_ruidoso_resiliente_e_match_colaborador_truncado(monkeypatch):
     assert _buscar_forn_colaborador("MONALISA CARVALHO DE SOUSA RT", "", by_doc, by_nome, lista_norm).id == "3"
     assert _buscar_forn_colaborador("SOFIA DE ALMEIDA SANTOS PINHEI", "", by_doc, by_nome, lista_norm).id == "4"
     assert _buscar_forn_colaborador("THALANE ALVES SANTOS", "", by_doc, by_nome, lista_norm).id == "5"
+    assert _buscar_forn_colaborador("SOARES OLIVEIRA SANTO", "", by_doc, by_nome, lista_norm).id == "6"

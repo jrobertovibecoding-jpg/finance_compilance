@@ -4454,6 +4454,17 @@ def _buscar_forn_colaborador(
                 if ult_a.startswith(ult_b) or ult_b.startswith(ult_a) or (len(" ".join(toks[:n_comum])) >= 14 and min(len(ult_a), len(ult_b)) <= 3):
                     return f
 
+        # Caso OCR tenha cortado o 1º nome (ex: "SOARES OLIVEIRA SANTO" -> "ADRIANA SOARES OLIVEIRA SANTOS")
+        if len(toks) >= 2 and len(kn) >= 14:
+            candidatos_sufixo = []
+            for k_norm, k_toks, f in lista_norm:
+                if len(k_toks) > len(toks):
+                    sub = k_norm
+                    if kn in sub or (len(toks) >= 2 and all(any(kt.startswith(t) for kt in k_toks) for t in toks)):
+                        candidatos_sufixo.append(f)
+            if len(candidatos_sufixo) == 1:
+                return candidatos_sufixo[0]
+
         # Fuzzy similarity para erros simples de OCR (ex: THALANE ALVES SANTOS <-> THAIANE ALVES SANTOS)
         melhor_f = None
         melhor_ratio = 0.0

@@ -42,12 +42,10 @@ def _preparar_img_ocr(pix, modo: str = "suave"):
     draw.rectangle([0, 0, pad, h], fill=255)
     draw.rectangle([w - pad, 0, w, h], fill=255)
 
-    img = ImageOps.autocontrast(img, cutoff=1)
-    if modo == "binario":
-        img = img.filter(ImageFilter.SHARPEN)
-        img = img.point(lambda p: 255 if p > 185 else 0)
-    else:
-        img = img.filter(ImageFilter.SHARPEN)
+    img = ImageOps.autocontrast(img, cutoff=2)
+    if modo == "suave_contraste":
+        img = ImageOps.autocontrast(img, cutoff=4)
+    img = img.filter(ImageFilter.SHARPEN)
     return img
 
 
@@ -417,7 +415,11 @@ def _extrair_colabs_relatorio_liquidos(txt: str, ccusto: str) -> tuple[list[dict
             continue
 
         nome = re.sub(r"\s+", " ", m_head.group(1)).strip(" /-|.").upper()
-        if len(nome) < 5 or any(k in nome for k in ("TOTAL", "EMPREGADOS", "ESTAGIARIO", "CONTRIBUINTE", "RESPONSAVEL", "RESPONSÁVEL")):
+        palavras_nome = [w for w in nome.split() if len(w) >= 3]
+        if len(nome) < 6 or not any(len(w) >= 4 for w in nome.split()) or len(palavras_nome) < 2:
+            nao_casadas.append(ln_s)
+            continue
+        if any(k in nome for k in ("TOTAL", "EMPREGADOS", "ESTAGIARIO", "CONTRIBUINTE", "RESPONSAVEL", "RESPONSÁVEL")):
             continue
 
         resto = ln_s[m_head.end():]
@@ -553,7 +555,7 @@ def parse_relatorio_liquidos_paginas(pdf_bytes: bytes, filename: str = "") -> li
         melhor_qtd_decl = 0
         melhor_score: tuple[float, int] | None = None
 
-        modos_ocr = ["psm4_data", "psm6_data", "psm4_bin_data", "psm6_raw"] if not candidatos_txt else ["nativo"]
+        modos_ocr = ["psm4_data", "psm6_data", "psm6_raw", "psm4_raw"] if not candidatos_txt else ["nativo"]
         for modo in modos_ocr:
             if modo == "nativo":
                 textos_try = candidatos_txt
@@ -580,12 +582,13 @@ def parse_relatorio_liquidos_paginas(pdf_bytes: bytes, filename: str = "") -> li
                 tot_decl, qtd_decl = _extrair_totais_declarados_liquidos(txt_try)
                 soma_col = round(sum(c["liquido"] for c in colabs), 2)
 
+                qtd_lotes_norm = sum(1 for c in colabs if resolver_filial_colaborador(c["nome"], "") != "")
                 if tot_decl > 0:
                     diff = round(abs(tot_decl - soma_col), 2)
-                    # Penaliza fortemente leitura acima ou abaixo do Total da Empresa
-                    score = (diff, -len(colabs))
+                    # Prioriza exatidão contra Total da Empresa e qualidade dos nomes reconhecidos
+                    score = (diff, -qtd_lotes_norm, -len(colabs))
                 else:
-                    score = (999999.0 if not colabs else 100.0, -len(colabs))
+                    score = (999999.0 if not colabs else 100.0, -qtd_lotes_norm, -len(colabs))
 
                 if melhor_score is None or score < melhor_score:
                     melhor_score = score
