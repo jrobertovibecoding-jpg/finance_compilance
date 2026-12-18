@@ -5,6 +5,7 @@
   let _guias = [];
   let _resumo = {};
   let _filtroStatus = "TODOS";
+  let _filtroVencimento = "TODOS";
   let _buscaTexto = "";
   let _origemAtiva = "b2c";
   let _selecionadas = new Set();
@@ -264,9 +265,13 @@
                 <button type="button" class="gnre-tab" data-filtro="LANCADO">Lançadas no CP</button>
                 <button type="button" class="gnre-tab" data-filtro="ERRO">Erros</button>
               </div>
-              <div style="display:flex;gap:6px;align-items:center;">
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
                 <span id="gnre-sel-contador" style="font-size:11px;font-weight:700;color:#0f766e;display:none;"></span>
-                <input type="search" id="gnre-busca-texto" class="gnre-inp" placeholder="Buscar NF-e, cliente, UF, código..." style="width:225px;height:27px;font-size:11px;">
+                <button type="button" id="gnre-btn-limpar-sel" class="gnre-btn" style="display:none;background:#fff;border-color:#cbd5e1;color:#475569;padding:2px 8px;font-size:10.5px;" title="Desmarcar todas as guias selecionadas">Limpar</button>
+                <select id="gnre-filtro-vencimento" class="gnre-inp" style="height:27px;font-size:11px;" title="Filtrar por data de vencimento">
+                  <option value="TODOS">Todos vencimentos</option>
+                </select>
+                <input type="search" id="gnre-busca-texto" class="gnre-inp" placeholder="Buscar NF-e, cliente, UF, código..." style="width:210px;height:27px;font-size:11px;">
               </div>
             </div>
           </div>
@@ -346,6 +351,22 @@
       baixarPacoteGuiasNfs("html");
     });
     document.getElementById("gnre-btn-atualizar").addEventListener("click", carregarGuias);
+    document.getElementById("gnre-btn-limpar-sel").addEventListener("click", function () {
+      _selecionadas.clear();
+      renderTabela();
+    });
+    document.getElementById("gnre-filtro-vencimento").addEventListener("change", function (ev) {
+      _filtroVencimento = ev.target.value || "TODOS";
+      if (_filtroVencimento !== "TODOS") {
+        const permitidos = new Set(
+          _guias.filter((g) => (g.dt_vencimento || "") === _filtroVencimento).map((g) => g.id)
+        );
+        Array.from(_selecionadas).forEach((id) => {
+          if (!permitidos.has(id)) _selecionadas.delete(id);
+        });
+      }
+      renderTabela();
+    });
     document.getElementById("gnre-busca-texto").addEventListener("input", function (ev) {
       _buscaTexto = (ev.target.value || "").trim().toLowerCase();
       renderTabela();
@@ -391,17 +412,42 @@
       const k = b.getAttribute("data-filtro") || "TODOS";
       b.textContent = `${labels[k] || k} (${mapa[k] ?? 0})`;
     });
+
+    const selVenc = document.getElementById("gnre-filtro-vencimento");
+    if (selVenc) {
+      const porData = new Map();
+      _guias.forEach((g) => {
+        const dt = String(g.dt_vencimento || "");
+        if (!dt) return;
+        porData.set(dt, (porData.get(dt) || 0) + 1);
+      });
+      const datasOrd = Array.from(porData.keys()).sort((a, b) => b.localeCompare(a));
+      if (_filtroVencimento !== "TODOS" && !porData.has(_filtroVencimento)) {
+        _filtroVencimento = "TODOS";
+      }
+      selVenc.innerHTML =
+        `<option value="TODOS">Todos vencimentos (${_guias.length})</option>` +
+        datasOrd
+          .map((dt) => `<option value="${escHtml(dt)}">Venc. ${escHtml(dt)} (${porData.get(dt)})</option>`)
+          .join("");
+      selVenc.value = _filtroVencimento;
+    }
   }
 
   function atualizarContadorSelecao() {
     const el = document.getElementById("gnre-sel-contador");
-    if (!el) return;
-    if (_selecionadas.size > 0) {
-      el.style.display = "inline";
-      el.textContent = `${_selecionadas.size} selecionada(s)`;
-    } else {
-      el.style.display = "none";
-      el.textContent = "";
+    const btnLimpar = document.getElementById("gnre-btn-limpar-sel");
+    if (el) {
+      if (_selecionadas.size > 0) {
+        el.style.display = "inline";
+        el.textContent = `${_selecionadas.size} selecionada(s)`;
+      } else {
+        el.style.display = "none";
+        el.textContent = "";
+      }
+    }
+    if (btnLimpar) {
+      btnLimpar.style.display = _selecionadas.size > 0 ? "inline-flex" : "none";
     }
   }
 
@@ -413,6 +459,9 @@
       base = base.filter((g) => ["EMITIDA", "LANCADO"].includes(g.status));
     } else if (_filtroStatus !== "TODOS") {
       base = base.filter((g) => g.status === _filtroStatus);
+    }
+    if (_filtroVencimento !== "TODOS") {
+      base = base.filter((g) => (g.dt_vencimento || "") === _filtroVencimento);
     }
     if (_buscaTexto) {
       base = base.filter((g) => {
@@ -512,6 +561,12 @@
     if (!tbody) return;
     const lista = filtrarLista();
     atualizarContadorSelecao();
+    const chkTodas = document.getElementById("gnre-chk-todas");
+    if (chkTodas) {
+      const marcadasVisiveis = lista.filter((g) => _selecionadas.has(g.id)).length;
+      chkTodas.checked = lista.length > 0 && marcadasVisiveis === lista.length;
+      chkTodas.indeterminate = marcadasVisiveis > 0 && marcadasVisiveis < lista.length;
+    }
     if (!lista.length) {
       tbody.innerHTML = `<tr><td colspan="10" style="text-align:center;padding:24px;color:#64748b;">Nenhuma guia encontrada neste filtro.</td></tr>`;
       return;
@@ -1086,14 +1141,29 @@
     }
   }
 
+  function _resumoVencimentosSelecao(ids) {
+    const idSet = new Set((ids || []).map(String));
+    const porDt = new Map();
+    _guias.forEach((g) => {
+      if (!idSet.has(String(g.id))) return;
+      const dt = g.dt_vencimento || "sem data";
+      porDt.set(dt, (porDt.get(dt) || 0) + 1);
+    });
+    return Array.from(porDt.entries())
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .map(([dt, q]) => `${dt}: ${q}`)
+      .join(" • ");
+  }
+
   async function excluirSelecionadasLote() {
     const ids = Array.from(_selecionadas);
     if (!ids.length) {
       setStatusMsg("Marque ao menos uma guia na tabela para excluir.", "erro");
       return;
     }
+    const resumoDt = _resumoVencimentosSelecao(ids);
     const ok = window.confirm(
-      `Excluir ${ids.length} guia(s) selecionada(s)?\n(Títulos ainda em aberto no Contas a Pagar vinculados a essas guias também serão estornados.)`
+      `Excluir ${ids.length} guia(s) selecionada(s)?${resumoDt ? `\nPor vencimento: ${resumoDt}` : ""}\n\n(Títulos ainda em aberto no Contas a Pagar vinculados a essas guias também serão estornados.)`
     );
     if (!ok) return;
 
@@ -1128,8 +1198,9 @@
       return;
     }
     const dtVenc = document.getElementById("gnre-dt-vencimento")?.value || hojeISO();
+    const resumoDt = _resumoVencimentosSelecao(ids);
     const ok = window.confirm(
-      `Reabrir ${ids.length} guia(s) para nova emissão com vencimento ${dtVenc}?\n\nAs guias/códigos antigos serão limpos, títulos em aberto vinculados no Contas a Pagar serão estornados e você poderá emitir novamente.`
+      `Reabrir ${ids.length} guia(s) para nova emissão com vencimento ${dtVenc}?${resumoDt ? `\nSeleção atual: ${resumoDt}` : ""}\n\nDica: use o filtro "Venc." acima da tabela caso queira selecionar só uma data específica.\nAs guias/códigos antigos serão limpos, títulos em aberto no Contas a Pagar serão estornados e você poderá emitir novamente.`
     );
     if (!ok) return;
 
