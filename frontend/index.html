@@ -3871,7 +3871,7 @@
           <div class="form-field" style="position: relative;">
             <label style="font-size: 11px; font-weight: 700; color: #004b87;">Categoria / Plano de Contas Oficial *</label>
             <div class="bimer-lookup-group">
-              <input type="text" id="edit-categoria" style="font-weight: 600; width: 100%;" autocomplete="off">
+              <input type="text" id="edit-categoria" onchange="aoAlterarCategoriaEdicaoTitulo()" style="font-weight: 600; width: 100%;" autocomplete="off">
               <button type="button" class="bimer-lookup-btn" onclick="abrirBuscaRapida('categoria', 'edicao')" title="Buscar Categoria (F2)"><svg class="bimer-svg bimer-svg-xs" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg> <span style="font-size: 8px;">▼</span></button>
             </div>
           </div>
@@ -7703,6 +7703,7 @@
       if (buscaRapidaTipoAtual === 'categoria') {
         const input = document.getElementById('edit-categoria');
         if (input) input.value = item.rotulo;
+        if (typeof aoAlterarCategoriaEdicaoTitulo === 'function') aoAlterarCategoriaEdicaoTitulo();
         const resp = document.getElementById('edit-solicitante');
         if (resp && (!resp.value || resp.value === 'Compras' || resp.value === 'Financeiro')) {
           resp.value = item.responsavel;
@@ -8096,6 +8097,19 @@
     if (inp && cnpj) inp.value = cnpj;
   }
 
+  function aoAlterarCategoriaEdicaoTitulo() {
+    const novaCat = (document.getElementById('edit-categoria')?.value || '').trim();
+    const elDesc = document.getElementById('edit-descricao');
+    if (!novaCat || !elDesc) return;
+    const descAtual = (elDesc.value || '').trim();
+    // Se a descrição ainda está no padrão automático "21418 - Extras | SOLAR - Adm — 0 beneficiário(s)", atualiza o prefixo da categoria
+    const mAuto = descAtual.match(/^\d{4,5}\s*-\s*[^|•]+(\s*[\|•][\s\S]*)$/);
+    if (mAuto) {
+      const sufixo = mAuto[1].replace(/\s*[—\-]\s*0\s*beneficiário\(s\)/gi, '').trim();
+      elDesc.value = `${novaCat} ${sufixo}`.trim();
+    }
+  }
+
   async function salvarEdicaoTitulo() {
     const id = document.getElementById('edit-titulo-id')?.value;
     if (!id) return;
@@ -8154,7 +8168,13 @@
 
     const payloadAtualizado = {
       ...payload,
-      centro_custo: payload.ccusto || payload.categoria,
+      ...(respJson.numero_doc ? { numero_doc: respJson.numero_doc } : {}),
+      ...(respJson.tipo_doc ? { tipo_doc: respJson.tipo_doc } : {}),
+      ...(respJson.favorecido ? { favorecido: respJson.favorecido } : {}),
+      ...(respJson.ccusto ? { ccusto: respJson.ccusto } : {}),
+      ...(respJson.descricao !== undefined ? { descricao: respJson.descricao } : {}),
+      ...(respJson.historico !== undefined ? { historico: respJson.historico } : {}),
+      centro_custo: respJson.ccusto || payload.ccusto || payload.categoria,
       valor: respJson.valor_liquido !== undefined ? Number(respJson.valor_liquido) : payload.valor,
       valor_bruto: respJson.valor_bruto !== undefined ? Number(respJson.valor_bruto) : payload.valor
     };

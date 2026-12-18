@@ -242,6 +242,7 @@ def _checar_duplicidade_documento(db: Session, tenant_id: str, doc: "DocumentoCo
 
 class TituloCompatEdicao(BaseModel):
     numero_doc: Optional[str] = None
+    tipo_doc: Optional[str] = None
     favorecido: Optional[str] = None
     cnpj: Optional[str] = None
     cod_operacao: Optional[str] = None
@@ -365,30 +366,42 @@ def _resolver_plano_e_ccusto(
 
     prefixo = raw.split("-", 1)[0].strip() if "-" in raw else raw
     nome_parte = raw.split("-", 1)[1].strip() if "-" in raw else raw
-    pc = (
-        db.query(PlanoConta)
-        .filter(
-            PlanoConta.tenant_id == tenant_id,
-            or_(
+    tem_codigo_num = prefixo.isdigit() and len(prefixo) in (4, 5)
+    pc = None
+    if tem_codigo_num:
+        pc = (
+            db.query(PlanoConta)
+            .filter(
+                PlanoConta.tenant_id == tenant_id,
                 PlanoConta.codigo == prefixo,
-                PlanoConta.nome.ilike(raw),
-                PlanoConta.nome.ilike(nome_parte),
-            ),
+            )
+            .first()
         )
-        .first()
-    )
-    if not pc and prefixo.isdigit() and len(prefixo) in (4, 5):
-        pc = PlanoConta(
-            tenant_id=tenant_id,
-            codigo=prefixo[:30],
-            nome=raw[:150],
-            macro_grupo="DESPESAS OPERACIONAIS",
-            tipo="DESPESA",
-            dre_grupo="DESPESAS_OPERACIONAIS",
-            ativo=True,
+        if not pc:
+            pc = PlanoConta(
+                tenant_id=tenant_id,
+                codigo=prefixo[:30],
+                nome=(nome_parte or raw)[:150],
+                macro_grupo="DESPESAS OPERACIONAIS",
+                tipo="DESPESA",
+                dre_grupo="DESPESAS_OPERACIONAIS",
+                ativo=True,
+            )
+            db.add(pc)
+            db.flush()
+    else:
+        pc = (
+            db.query(PlanoConta)
+            .filter(
+                PlanoConta.tenant_id == tenant_id,
+                or_(
+                    PlanoConta.codigo == prefixo,
+                    PlanoConta.nome.ilike(raw),
+                    PlanoConta.nome.ilike(nome_parte),
+                ),
+            )
+            .first()
         )
-        db.add(pc)
-        db.flush()
 
     cod_cc = slugify(prefixo or raw).upper()[:30]
     cc = (
@@ -503,9 +516,13 @@ def _upsert_fornecedor_v2(
         )
 
     if forn:
-        forn.razao_social = razao or forn.razao_social
-        if nome_fantasia:
-            forn.nome_fantasia = nome_fantasia.strip()[:200]
+        eh_emp_grupo_forn = bool(doc_limpo and doc_limpo.startswith(("10436619", "26607445"))) or any(
+            k in (forn.razao_social or "").upper() for k in ("SOLAR SERV", "LALUA COMERCIO", "BOAH")
+        )
+        if not eh_emp_grupo_forn:
+            forn.razao_social = razao or forn.razao_social
+            if nome_fantasia:
+                forn.nome_fantasia = nome_fantasia.strip()[:200]
         if doc_limpo and not forn.cnpj_cpf:
             forn.cnpj_cpf = doc_limpo
         if categoria:
@@ -1407,12 +1424,14 @@ def compat_editar_titulo(
         titulo.cnae = dados.cnae[:40]
     if dados.item_lc116 is not None:
         titulo.item_lc116 = dados.item_lc116[:20]
-    if dados.categoria:
-        titulo.tipo_documento = dados.categoria.strip().upper()[:30]
+    if dados.tipo_doc and dados.tipo_doc.strip():
+        titulo.tipo_documento = dados.tipo_doc.strip().upper()[:30]
     if dados.descricao is not None:
-        titulo.descricao = dados.descricao
+        titulo.descricao = dados.descricao.strip()
     if dados.historico is not None:
-        titulo.observacao = dados.historico
+        titulo.observacao = dados.historico.strip()
+    elif dados.descricao is not None:
+        titulo.observacao = dados.descricao.strip()
     if dados.solicitante is not None:
         titulo.solicitante = dados.solicitante[:120]
     if dados.forma_pgto:
@@ -1421,12 +1440,16 @@ def compat_editar_titulo(
         titulo.cod_barras = dados.linha_dig.strip()[:80]
     if dados.pix_chave is not None:
         titulo.pix_chave = dados.pix_chave.strip() or None
-    if dados.ccusto:
-        cc_obj, pc_obj = _resolver_plano_e_ccusto(db, ctx.tenant_id, titulo.empresa_id, dados.ccusto)
+    cat_ou_cc = (dados.ccusto or dados.categoria or "").strip()
+    cc_resolvido_label = ""
+    if cat_ou_cc:
+        cc_obj, pc_obj = _resolver_plano_e_ccusto(db, ctx.tenant_id, titulo.empresa_id, cat_ou_cc)
         if cc_obj:
             titulo.centro_custo_id = cc_obj.id
+            cc_resolvido_label = cc_obj.nome
         if pc_obj:
             titulo.plano_conta_id = pc_obj.id
+            cc_resolvido_label = f"{pc_obj.codigo} - {pc_obj.nome}"
             # Propaga nova categoria para eventuais rateios do título (reflete em Relatórios, DRE e Orçamento)
             db.query(TituloRateio).filter(
                 TituloRateio.tenant_id == ctx.tenant_id,
@@ -1434,6 +1457,8 @@ def compat_editar_titulo(
             ).update({"plano_conta_id": pc_obj.id}, synchronize_session=False)
         elif cc_obj:
             titulo.plano_conta_id = None
+        if not cc_resolvido_label:
+            cc_resolvido_label = cat_ou_cc
 
     if dados.valor is not None:
         impostos = (
@@ -1478,6 +1503,15 @@ def compat_editar_titulo(
         "message": "Título atualizado com sucesso!",
         "valor_bruto": float(to_dec(titulo.valor_bruto)),
         "valor_liquido": float(to_dec(titulo.valor_liquido)),
+        "numero_doc": titulo.numero_documento or "",
+        "tipo_doc": titulo.tipo_documento or "",
+        "favorecido": titulo.favorecido_nome or "",
+        "cnpj": titulo.favorecido_doc or "",
+        "vencimento": titulo.dt_vencimento.isoformat() if titulo.dt_vencimento else "",
+        "forma_pgto": titulo.forma_pgto or "",
+        "descricao": titulo.descricao or "",
+        "historico": titulo.observacao or "",
+        "ccusto": cc_resolvido_label or (dados.ccusto or dados.categoria or ""),
     }
 
 
@@ -5806,7 +5840,7 @@ def compat_gravar_lotes_pessoal(
         desc_padrao = (
             f"{lote.categoria} | {lote.filial}"
             + (f" ({lote.competencia})" if lote.competencia else "")
-            + f" — {len(colabs_validos)} beneficiário(s)"
+            + (f" — {len(colabs_validos)} beneficiário(s)" if colabs_validos else "")
         )
         if desc_custom:
             desc_final = f"{desc_custom} • {lote.categoria} ({len(colabs_validos)} benef.)"[:300]

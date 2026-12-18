@@ -521,3 +521,92 @@ def test_remessa_mista_bonificacao_e_rescisao_finalidade_automatica(client):
     por_nome = {row[3]: row[5] for row in ws.iter_rows(values_only=True)}
     assert por_nome["CARLA PATRICIA FRANCA ALMEIDA"] == 14
     assert por_nome["CAROLINE MENEZES DOS SANTOS"] == 10
+
+
+def test_editar_titulo_atualiza_historico_e_categoria_sem_corromper_tipo_doc(client):
+    reg = client.post(
+        "/api/v2/auth/register-tenant",
+        json={
+            "nome_empresa": "LALUA EDICAO HIST TEST",
+            "cnpj": "10436619000105",
+            "is_bpo_partner": False,
+            "admin_nome": "Roberto",
+            "admin_email": "edicao_hist@boah.com.br",
+            "admin_senha": "SenhaEnterprise@2026",
+        },
+    ).json()
+    hdr = {"Authorization": f"Bearer {reg['access_token']}"}
+    assert client.post("/api/v2/centros-custo/padronizar-estrutura", headers=hdr).status_code == 200
+
+    # Cadastra empresa Solar como fornecedor no grupo para validar que edição não renomeia razão social do grupo
+    r_solar = client.post(
+        "/api/v2/erp/fornecedores",
+        headers=hdr,
+        json={
+            "razao_social": "SOLAR SERVICOS DE APOIO ADMINISTRATIVO LTDA",
+            "cnpj_cpf": "26607445000128",
+            "tipo": "FORNECEDOR",
+        },
+    )
+    assert r_solar.status_code == 200, r_solar.text
+
+    # Grava título avulso sem colaboradores (valor_total > 0, 0 beneficiários)
+    r_lote = client.post(
+        "/api/v2/erp/pessoal/gravar-lotes",
+        headers=hdr,
+        json={
+            "lotes": [{
+                "filial": "SOLAR - Adm",
+                "categoria": "21418 - Extras",
+                "favorecido": "RE Empréstimos[1]",
+                "cnpj_favorecido": "26607445000128",
+                "numero_doc": "REEmprstimos1",
+                "vencimento": "2026-12-18",
+                "forma_pgto": "Boleto Outros Bancos",
+                "valor_total": 4988.62,
+                "colaboradores": [],
+            }]
+        },
+    )
+    assert r_lote.status_code == 200, r_lote.text
+    tid = r_lote.json()["titulos"][0]["id"]
+
+    tits_ini = client.get("/api/v2/erp/titulos", headers=hdr).json()["titulos"]
+    t_ini = next(t for t in tits_ini if t["db_id"] == tid)
+    assert "0 beneficiário" not in t_ini["descricao"]
+    assert t_ini["tipo_doc"] == "FOLHA_LOTE"
+
+    # Edita categoria e histórico/descrição
+    r_ed = client.post(
+        f"/api/v2/erp/titulos/NOTA_{tid}/editar",
+        headers=hdr,
+        json={
+            "numero_doc": "REEmprstimos1",
+            "vencimento": "2026-12-18",
+            "categoria": "12213 - Extras",
+            "ccusto": "12213 - Extras",
+            "cnpj": "26.607.445/0001-28",
+            "favorecido": "RE Empréstimos[1]",
+            "valor": 4988.62,
+            "forma_pgto": "Boleto Outros Bancos",
+            "descricao": "Empréstimo Consignado Solar — Parcela 1",
+            "historico": "Empréstimo Consignado Solar — Parcela 1",
+        },
+    )
+    assert r_ed.status_code == 200, r_ed.text
+    ed_json = r_ed.json()
+    assert ed_json["descricao"] == "Empréstimo Consignado Solar — Parcela 1"
+    assert ed_json["historico"] == "Empréstimo Consignado Solar — Parcela 1"
+    assert ed_json["tipo_doc"] == "FOLHA_LOTE"
+    assert ed_json["ccusto"].startswith("12213")
+
+    tits_dep = client.get("/api/v2/erp/titulos", headers=hdr).json()["titulos"]
+    t_dep = next(t for t in tits_dep if t["db_id"] == tid)
+    assert t_dep["descricao"] == "Empréstimo Consignado Solar — Parcela 1"
+    assert t_dep["historico"] == "Empréstimo Consignado Solar — Parcela 1"
+    assert t_dep["tipo_doc"] == "FOLHA_LOTE"
+    assert t_dep["ccusto"].startswith("12213")
+
+    forns = client.get("/api/v2/erp/fornecedores", headers=hdr).json()["fornecedores"]
+    solar_forn = next(f for f in forns if f["cnpj_cpf"] == "26607445000128")
+    assert solar_forn["razao_social"] == "SOLAR SERVICOS DE APOIO ADMINISTRATIVO LTDA"
