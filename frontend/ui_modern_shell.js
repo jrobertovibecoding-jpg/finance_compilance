@@ -18,6 +18,8 @@
     cart: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1"></circle><circle cx="20" cy="21" r="1"></circle><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"></path></svg>',
     mail: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>',
     settings: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>',
+    chevLeft: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="11 17 6 12 11 7"></polyline><polyline points="18 17 13 12 18 7"></polyline></svg>',
+    chevRight: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="13 17 18 12 13 7"></polyline><polyline points="6 17 11 12 6 7"></polyline></svg>',
   };
 
   function injetarTemaModerno() {
@@ -26,7 +28,8 @@
     style.id = "jr-modern-saas-theme";
     style.textContent = `
       :root {
-        --jr-sidebar-w: 228px;
+        --jr-sidebar-w: 216px;
+        --jr-sidebar-collapsed-w: 62px;
         --jr-bg: #f8fafc;
         --jr-surface: #ffffff;
         --jr-border: #e2e8f0;
@@ -52,7 +55,7 @@
         background: var(--jr-bg) !important;
       }
 
-      /* SIDEBAR ESCURA PREMIUM (100% ÍCONES SVG LINEARES) */
+      /* SIDEBAR ESCURA PREMIUM RECOLHÍVEL */
       #jr-modern-sidebar {
         width: var(--jr-sidebar-w);
         min-width: var(--jr-sidebar-w);
@@ -64,72 +67,133 @@
         border-right: 1px solid #1e293b;
         z-index: 40;
         user-select: none;
+        transition: width 0.18s ease, min-width 0.18s ease;
+        overflow: hidden;
+      }
+      body.jr-sidebar-collapsed #jr-modern-sidebar {
+        width: var(--jr-sidebar-collapsed-w);
+        min-width: var(--jr-sidebar-collapsed-w);
       }
 
       .jrs-brand {
-        padding: 15px 16px 12px 16px;
+        padding: 11px 12px 10px 12px;
         border-bottom: 1px solid rgba(148, 163, 184, 0.12);
         display: flex;
         align-items: center;
-        gap: 10px;
+        justify-content: space-between;
+        gap: 8px;
+        min-height: 50px;
+      }
+      .jrs-brand-left {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        min-width: 0;
       }
       .jrs-logo-mark {
-        width: 32px;
-        height: 32px;
+        width: 30px;
+        height: 30px;
         border-radius: 8px;
         background: linear-gradient(135deg, #10b981, #047857);
         display: flex;
         align-items: center;
         justify-content: center;
         font-weight: 900;
-        font-size: 12.5px;
+        font-size: 12px;
         color: #ffffff;
-        box-shadow: 0 4px 12px rgba(16, 185, 129, 0.3);
+        box-shadow: 0 3px 10px rgba(16, 185, 129, 0.28);
         flex-shrink: 0;
+        cursor: pointer;
       }
       .jrs-brand-title {
-        font-size: 14px;
+        font-size: 13.5px;
         font-weight: 800;
         color: #ffffff;
         letter-spacing: -0.2px;
         line-height: 1.15;
+        white-space: nowrap;
       }
       .jrs-brand-sub {
-        font-size: 10px;
+        font-size: 9.5px;
         color: #94a3b8;
         font-weight: 500;
+        white-space: nowrap;
+      }
+      #jr-sidebar-toggle {
+        width: 26px;
+        height: 26px;
+        border-radius: 7px;
+        border: 1px solid rgba(148, 163, 184, 0.22);
+        background: rgba(255, 255, 255, 0.05);
+        color: #cbd5e1;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: background 0.14s, color 0.14s, border-color 0.14s;
+      }
+      #jr-sidebar-toggle:hover {
+        background: rgba(16, 185, 129, 0.18);
+        border-color: rgba(16, 185, 129, 0.5);
+        color: #ffffff;
+      }
+      body.jr-sidebar-collapsed .jrs-brand {
+        flex-direction: column;
+        justify-content: center;
+        padding: 10px 6px 8px 6px;
+        gap: 6px;
+      }
+      body.jr-sidebar-collapsed .jrs-brand-info,
+      body.jr-sidebar-collapsed .jrs-sec,
+      body.jr-sidebar-collapsed .jrs-txt {
+        display: none !important;
+      }
+      body.jr-sidebar-collapsed .jrs-nav {
+        padding: 8px 7px 10px 7px;
+      }
+      body.jr-sidebar-collapsed .jrs-item {
+        justify-content: center;
+        padding: 8px 6px;
+      }
+      body.jr-sidebar-collapsed .jrs-item-cta {
+        padding: 8px 6px;
+      }
+      body.jr-sidebar-collapsed .jrs-footer {
+        padding: 8px 7px;
       }
 
       .jrs-nav {
         flex: 1;
         overflow-y: auto;
-        padding: 10px 10px 14px 10px;
+        padding: 8px 9px 10px 9px;
         scrollbar-width: thin;
         scrollbar-color: #334155 transparent;
       }
       .jrs-sec {
-        font-size: 9.5px;
+        font-size: 9px;
         font-weight: 700;
         color: #64748b;
         text-transform: uppercase;
         letter-spacing: 0.75px;
-        padding: 12px 10px 5px 10px;
+        padding: 9px 9px 4px 9px;
       }
       .jrs-item {
         width: 100%;
         display: flex;
         align-items: center;
-        gap: 10px;
-        padding: 8px 10px;
-        margin-bottom: 2px;
+        gap: 9px;
+        padding: 6.5px 9px;
+        margin-bottom: 1.5px;
         border: none;
-        border-radius: 8px;
+        border-radius: 7px;
         background: transparent;
         color: #94a3b8;
-        font-size: 12.5px;
+        font-size: 12px;
         font-weight: 500;
         text-align: left;
         cursor: pointer;
+        white-space: nowrap;
         transition: all 0.14s ease;
       }
       .jrs-item:hover {
@@ -197,12 +261,12 @@
         display: none !important;
       }
 
-      /* TOPBAR ULTRA-LIMPA (FIM DOS BOXES AZUIS/PASTÉIS BIMER) */
+      /* TOPBAR ULTRA-LIMPA & COMPACTA */
       body.jr-modern-active .top-toolbar {
         background: #ffffff !important;
         border-bottom: 1px solid #e2e8f0 !important;
-        padding: 12px 24px !important;
-        min-height: 60px !important;
+        padding: 7px 18px !important;
+        min-height: 50px !important;
         box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03) !important;
       }
       body.jr-modern-active .system-logo,
@@ -212,14 +276,17 @@
       body.jr-modern-active #saas-workspace-wrap {
         background: #f8fafc !important;
         border: 1px solid #e2e8f0 !important;
-        border-radius: 9px !important;
-        height: 34px !important;
-        padding: 0 10px !important;
+        border-radius: 8px !important;
+        height: 31px !important;
+        padding: 0 9px !important;
         gap: 6px !important;
+      }
+      body.jr-modern-active #saas-workspace-select {
+        max-width: 240px !important;
       }
       body.jr-modern-active #saas-workspace-wrap > span {
         color: #64748b !important;
-        font-size: 10px !important;
+        font-size: 9.5px !important;
         letter-spacing: 0.4px !important;
       }
       body.jr-modern-active #saas-workspace-wrap button {
@@ -233,16 +300,16 @@
         border: 1px solid #a7f3d0 !important;
         color: #065f46 !important;
         border-radius: 999px !important;
-        height: 32px !important;
-        padding: 0 12px !important;
-        font-size: 11px !important;
+        height: 30px !important;
+        padding: 0 11px !important;
+        font-size: 10.5px !important;
       }
       body.jr-modern-active #user-session-bar {
         background: #f8fafc !important;
         border: 1px solid #e2e8f0 !important;
         border-radius: 999px !important;
-        height: 34px !important;
-        padding: 0 10px 0 12px !important;
+        height: 31px !important;
+        padding: 0 8px 0 11px !important;
       }
       body.jr-modern-active #user-session-bar > span {
         color: #0f172a !important;
@@ -254,26 +321,26 @@
       #jr-page-heading {
         display: flex;
         flex-direction: column;
-        margin-right: 16px;
+        margin-right: 12px;
       }
       #jr-page-heading h2 {
-        font-size: 18px;
+        font-size: 16px;
         font-weight: 800;
         color: #0f172a;
-        letter-spacing: -0.4px;
+        letter-spacing: -0.35px;
         line-height: 1.15;
       }
       #jr-page-heading span {
-        font-size: 11.5px;
+        font-size: 10.5px;
         color: #64748b;
         font-weight: 500;
         margin-top: 1px;
       }
 
-      /* ÁREA DE CONTEÚDO ESPAÇOSA */
+      /* ÁREA DE CONTEÚDO OTIMIZADA */
       body.jr-modern-active .content-area {
         background: #f1f5f9 !important;
-        padding: 20px 26px 32px 26px !important;
+        padding: 12px 18px 18px 18px !important;
       }
 
       /* CONTAS A PAGAR SEM CAIXÃO EXTERNO BIMER (CARDS FLUTUANTES + TABELA CARD) */
@@ -315,24 +382,24 @@
         clear: both !important;
       }
 
-      /* KPI CARDS DA AGENDA -> CARDS EXECUTIVOS STRIPE / MERCURY */
+      /* KPI CARDS DA AGENDA -> COMPACTOS E EXECUTIVOS */
       body.jr-modern-active #agenda-card-vencidos,
       body.jr-modern-active #agenda-card-hoje,
       body.jr-modern-active #agenda-card-semana,
       body.jr-modern-active #agenda-card-mes {
         background: #ffffff !important;
         border: 1px solid #e2e8f0 !important;
-        border-radius: 14px !important;
-        padding: 16px 20px !important;
-        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05) !important;
+        border-radius: 11px !important;
+        padding: 10px 14px !important;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04) !important;
         transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease !important;
       }
       body.jr-modern-active #agenda-card-vencidos:hover,
       body.jr-modern-active #agenda-card-hoje:hover,
       body.jr-modern-active #agenda-card-semana:hover,
       body.jr-modern-active #agenda-card-mes:hover {
-        transform: translateY(-2px);
-        box-shadow: 0 8px 20px rgba(15, 23, 42, 0.07) !important;
+        transform: translateY(-1px);
+        box-shadow: 0 6px 14px rgba(15, 23, 42, 0.07) !important;
       }
       body.jr-modern-active #agenda-card-vencidos { border-left: 4px solid #dc2626 !important; }
       body.jr-modern-active #agenda-card-hoje { border-left: 4px solid #f59e0b !important; }
@@ -343,11 +410,11 @@
       body.jr-modern-active #agenda-tot-hoje,
       body.jr-modern-active #agenda-tot-semana,
       body.jr-modern-active #agenda-tot-mes {
-        font-size: 22px !important;
+        font-size: 18px !important;
         font-weight: 800 !important;
-        letter-spacing: -0.6px !important;
+        letter-spacing: -0.5px !important;
         font-variant-numeric: tabular-nums !important;
-        margin: 6px 0 4px 0 !important;
+        margin: 3px 0 2px 0 !important;
         line-height: 1.15 !important;
       }
       body.jr-modern-active #agenda-tot-vencidos { color: #dc2626 !important; }
@@ -359,42 +426,42 @@
       body.jr-modern-active #agenda-qtd-hoje,
       body.jr-modern-active #agenda-qtd-semana,
       body.jr-modern-active #agenda-qtd-mes {
-        font-size: 11.5px !important;
+        font-size: 10.5px !important;
         color: #64748b !important;
         font-weight: 500 !important;
       }
 
       /* BARRA DE COMANDOS & SUB-ABAS DO CONTAS A PAGAR */
       body.jr-modern-active #aba-financeiro > fieldset > div:nth-of-type(1) {
-        gap: 14px !important;
-        margin-bottom: 16px !important;
+        gap: 10px !important;
+        margin-bottom: 10px !important;
       }
       body.jr-modern-active #aba-financeiro > fieldset > div:nth-of-type(2) {
         background: #ffffff !important;
         border: 1px solid #e2e8f0 !important;
-        border-radius: 14px !important;
-        padding: 12px 16px !important;
-        margin-bottom: 12px !important;
-        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
-        gap: 12px !important;
+        border-radius: 11px !important;
+        padding: 8px 12px !important;
+        margin-bottom: 8px !important;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03) !important;
+        gap: 8px !important;
       }
       body.jr-modern-active #subtabs-status-titulos {
         background: #f1f5f9 !important;
-        padding: 3px !important;
-        border-radius: 10px !important;
+        padding: 2px !important;
+        border-radius: 8px !important;
       }
       body.jr-modern-active #subtabs-status-titulos button {
-        border-radius: 8px !important;
-        padding: 7px 14px !important;
-        font-size: 12px !important;
+        border-radius: 7px !important;
+        padding: 5px 11px !important;
+        font-size: 11.5px !important;
       }
       body.jr-modern-active #campo-busca-titulos {
-        height: 36px !important;
-        padding: 6px 30px 6px 32px !important;
+        height: 32px !important;
+        padding: 4px 28px 4px 30px !important;
         border: 1px solid #e2e8f0 !important;
-        border-radius: 9px !important;
+        border-radius: 8px !important;
         background: #f8fafc !important;
-        font-size: 12.5px !important;
+        font-size: 12px !important;
       }
       body.jr-modern-active #campo-busca-titulos:focus {
         background: #ffffff !important;
@@ -404,20 +471,20 @@
       body.jr-modern-active #aba-financeiro > fieldset > div:nth-of-type(3) {
         background: #ffffff !important;
         border: 1px solid #e2e8f0 !important;
-        border-radius: 12px !important;
-        padding: 10px 16px !important;
-        margin-bottom: 14px !important;
+        border-radius: 10px !important;
+        padding: 7px 12px !important;
+        margin-bottom: 10px !important;
         box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03) !important;
       }
       body.jr-modern-active #filtro-meio-pgto-titulos,
       body.jr-modern-active #select-classificar-titulos,
       body.jr-modern-active #filtro-venc-ini-titulos,
       body.jr-modern-active #filtro-venc-fim-titulos {
-        height: 32px !important;
+        height: 29px !important;
         border: 1px solid #e2e8f0 !important;
-        border-radius: 8px !important;
-        padding: 4px 10px !important;
-        font-size: 11.5px !important;
+        border-radius: 7px !important;
+        padding: 3px 8px !important;
+        font-size: 11px !important;
         color: #0f172a !important;
         background: #f8fafc !important;
       }
@@ -472,9 +539,9 @@
 
       /* BOTÕES MODERNOS */
       body.jr-modern-active .tool-btn {
-        border-radius: 9px !important;
-        padding: 7px 13px !important;
-        font-size: 12px !important;
+        border-radius: 8px !important;
+        padding: 5.5px 11px !important;
+        font-size: 11.5px !important;
         font-weight: 600 !important;
         border-color: #e2e8f0 !important;
         transition: all 0.14s ease !important;
@@ -491,10 +558,10 @@
         background: #047857 !important;
       }
 
-      /* TABELAS ESTILO STRIPE / LINEAR */
+      /* TABELAS ESTILO STRIPE / LINEAR COMPACTAS */
       body.jr-modern-active .alterdata-grid {
         border: 1px solid #e2e8f0 !important;
-        border-radius: 14px !important;
+        border-radius: 12px !important;
         overflow: hidden !important;
         background: #ffffff !important;
         box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05) !important;
@@ -505,18 +572,18 @@
         border-bottom: 1px solid #e2e8f0 !important;
         border-right: none !important;
         border-left: none !important;
-        font-size: 10.5px !important;
+        font-size: 10px !important;
         font-weight: 700 !important;
         text-transform: uppercase !important;
-        letter-spacing: 0.5px !important;
-        padding: 12px 14px !important;
+        letter-spacing: 0.45px !important;
+        padding: 9px 11px !important;
       }
       body.jr-modern-active .alterdata-grid tbody td {
         border-right: none !important;
         border-left: none !important;
         border-bottom: 1px solid #f1f5f9 !important;
-        padding: 13px 14px !important;
-        font-size: 12.5px !important;
+        padding: 9px 11px !important;
+        font-size: 12px !important;
         vertical-align: middle !important;
       }
       body.jr-modern-active .alterdata-grid tbody tr:hover {
@@ -524,31 +591,31 @@
       }
 
       body.jr-modern-active #subbarra-central-lancamentos {
-        border-radius: 12px !important;
+        border-radius: 10px !important;
         border: 1px solid #e2e8f0 !important;
-        padding: 8px 14px !important;
-        margin-bottom: 14px !important;
+        padding: 7px 12px !important;
+        margin-bottom: 10px !important;
         box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04) !important;
       }
       body.jr-modern-active #box-importar-xml-nf {
         background: linear-gradient(90deg, #f0fdf4, #ffffff) !important;
         border: 1.5px dashed #86efac !important;
-        border-radius: 12px !important;
-        padding: 12px 16px !important;
-        margin-bottom: 16px !important;
+        border-radius: 11px !important;
+        padding: 10px 14px !important;
+        margin-bottom: 12px !important;
       }
       body.jr-modern-active .bottom-bar {
         background: rgba(255, 255, 255, 0.96) !important;
         backdrop-filter: blur(10px) !important;
         border-top: 1px solid #e2e8f0 !important;
-        padding: 10px 26px !important;
+        padding: 7px 20px !important;
         box-shadow: 0 -2px 10px rgba(15, 23, 42, 0.03) !important;
       }
 
       @media (max-width: 980px) {
-        #jr-modern-sidebar { width: 64px; min-width: 64px; }
+        #jr-modern-sidebar { width: 62px; min-width: 62px; }
         #jr-modern-sidebar .jrs-txt, #jr-modern-sidebar .jrs-brand-info, #jr-modern-sidebar .jrs-sec { display: none; }
-        #jr-modern-sidebar .jrs-item { justify-content: center; padding: 10px 6px; }
+        #jr-modern-sidebar .jrs-item { justify-content: center; padding: 8px 6px; }
       }
     `;
     document.head.appendChild(style);
@@ -600,15 +667,31 @@
     }
 
     const I = SVG_ICONS;
+    const isCollapsedInit = (() => {
+      try {
+        return localStorage.getItem("jr_sidebar_collapsed") === "1";
+      } catch (e) {
+        return false;
+      }
+    })();
+    if (isCollapsedInit) {
+      document.body.classList.add("jr-sidebar-collapsed");
+    }
+
     const sidebar = document.createElement("aside");
     sidebar.id = "jr-modern-sidebar";
     sidebar.innerHTML = `
       <div class="jrs-brand">
-        <div class="jrs-logo-mark">JR</div>
-        <div class="jrs-brand-info">
-          <div class="jrs-brand-title">JR FinCloud</div>
-          <div class="jrs-brand-sub">Pagar • Receber • CFO</div>
+        <div class="jrs-brand-left">
+          <div class="jrs-logo-mark" onclick="alternarSidebarModerno()" title="Recolher / expandir barra lateral">JR</div>
+          <div class="jrs-brand-info">
+            <div class="jrs-brand-title">JR FinCloud</div>
+            <div class="jrs-brand-sub">Pagar • Receber • CFO</div>
+          </div>
         </div>
+        <button type="button" id="jr-sidebar-toggle" onclick="alternarSidebarModerno()" title="${isCollapsedInit ? "Expandir barra lateral" : "Recolher barra lateral"}">
+          ${isCollapsedInit ? I.chevRight : I.chevLeft}
+        </button>
       </div>
 
       <nav class="jrs-nav">
@@ -674,6 +757,26 @@
 
     frame.appendChild(sidebar);
     frame.appendChild(mainCol);
+
+    sidebar.querySelectorAll(".jrs-item").forEach((btn) => {
+      const txt = btn.querySelector(".jrs-txt")?.textContent?.trim();
+      if (txt && !btn.getAttribute("title")) btn.setAttribute("title", txt);
+    });
+
+    window.alternarSidebarModerno = function (forcar) {
+      const collapsed = typeof forcar === "boolean"
+        ? forcar
+        : !document.body.classList.contains("jr-sidebar-collapsed");
+      document.body.classList.toggle("jr-sidebar-collapsed", collapsed);
+      try {
+        localStorage.setItem("jr_sidebar_collapsed", collapsed ? "1" : "0");
+      } catch (e) {}
+      const tog = document.getElementById("jr-sidebar-toggle");
+      if (tog) {
+        tog.innerHTML = collapsed ? SVG_ICONS.chevRight : SVG_ICONS.chevLeft;
+        tog.title = collapsed ? "Expandir barra lateral" : "Recolher barra lateral";
+      }
+    };
 
     const badge = mainCol.querySelector(".system-badge");
     if (badge && !document.getElementById("jr-page-heading")) {
