@@ -104,6 +104,8 @@
         <div class="gnre-body">
           <div class="gnre-kpis" id="gnre-kpis"></div>
 
+          <div id="gnre-alerta-fluxo" style="display:none;background:#fffbeb;border:1px solid #fcd34d;color:#92400e;border-radius:6px;padding:8px 11px;font-size:11.5px;font-weight:600;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;"></div>
+
           <div id="gnre-modal-feedback" style="display:none;border:1px solid;border-radius:6px;padding:8px 11px;font-size:12px;font-weight:600;"></div>
 
           <div class="gnre-card">
@@ -317,13 +319,45 @@
     `;
 
     const btnProc = document.getElementById("gnre-btn-consultar-proc");
+    const qtdProc = _guias.filter((g) => g.status === "PROCESSANDO" && g.recibo_lote).length;
     if (btnProc) {
-      const qtdProc = _guias.filter((g) => g.status === "PROCESSANDO" && g.recibo_lote).length;
       if (qtdProc > 0) {
         btnProc.style.display = "inline-flex";
         btnProc.textContent = `🔍 Consultar Processando (${qtdProc})`;
       } else {
         btnProc.style.display = "none";
+      }
+    }
+
+    const qtdPendSefaz = _guias.filter((g) => g.status === "PENDENTE_EMISSAO" && g.uf_favorecida !== "SP").length;
+    const qtdSp = _guias.filter((g) => (g.status === "PENDENTE_EMISSAO" || g.status === "AGUARDANDO_DARE_SP") && g.uf_favorecida === "SP").length;
+    const btnEmitir = document.getElementById("gnre-btn-emitir");
+    if (btnEmitir) {
+      btnEmitir.textContent = qtdPendSefaz > 0
+        ? `⚡ Emitir Pendentes na SEFAZ (${qtdPendSefaz})`
+        : "⚡ Emitir Selecionadas (GNRE / DUA-ES)";
+    }
+    const alertaFluxo = document.getElementById("gnre-alerta-fluxo");
+    if (alertaFluxo) {
+      const msgs = [];
+      if (qtdPendSefaz > 0) msgs.push(`${qtdPendSefaz} guia(s) em Pendente Emissão (clique em "⚡ Emitir Pendentes na SEFAZ" para gerar o código de barras)`);
+      if (qtdProc > 0) msgs.push(`${qtdProc} aguardando retorno na SEFAZ-PE (clique em "🔍 Consultar Processando")`);
+      if (qtdSp > 0) msgs.push(`${qtdSp} de SP (use "📄 Baixar Lote XML SP" → portal DARE-SP → "📎 Importar Retorno DARE-SP")`);
+      if (msgs.length) {
+        alertaFluxo.style.display = "flex";
+        alertaFluxo.innerHTML = `<span>⚠️ <strong>Pendência para imprimir com código de barras:</strong> ${escHtml(msgs.join(" • "))}.</span>`
+          + (qtdPendSefaz > 0 ? `<button type="button" id="gnre-btn-emitir-atalho" class="gnre-btn" style="background:#0f766e;color:#fff;padding:4px 10px;">⚡ Emitir ${qtdPendSefaz} Agora</button>` : "");
+        const bAt = document.getElementById("gnre-btn-emitir-atalho");
+        if (bAt) {
+          bAt.onclick = () => {
+            _guias.filter((g) => g.status === "PENDENTE_EMISSAO" && g.uf_favorecida !== "SP").forEach((g) => _selecionadas.add(g.id));
+            renderTabela();
+            emitirSelecionadas();
+          };
+        }
+      } else {
+        alertaFluxo.style.display = "none";
+        alertaFluxo.innerHTML = "";
       }
     }
   }
@@ -634,13 +668,40 @@
   }
 
   async function baixarPacoteGuiasNfs(formato = "zip", idsOverride = null, tituloLote = "", prefixoArquivo = "") {
-    let ids = Array.isArray(idsOverride) && idsOverride.length ? idsOverride : Array.from(_selecionadas);
+    const manualClick = !(Array.isArray(idsOverride) && idsOverride.length);
+    let ids = manualClick ? Array.from(_selecionadas) : idsOverride;
     if (!ids.length) {
       ids = _guias.filter((g) => ["EMITIDA", "LANCADO"].includes(g.status)).map((g) => g.id);
     }
     if (!ids.length) {
       setStatusMsg("Nenhuma guia emitida/vinculada disponível para gerar o pacote Guias + NFs.", "erro");
       return;
+    }
+
+    let avisoIgnoradas = "";
+    if (manualClick && _guias.length) {
+      const mapaGuias = new Map(_guias.map((g) => [g.id, g]));
+      const idsEmitidas = ids.filter((id) => {
+        const g = mapaGuias.get(id);
+        return g && (["EMITIDA", "LANCADO"].includes(g.status) || Boolean(g.codigo_barras || g.linha_digitavel));
+      });
+      const qtdPendentesSel = ids.length - idsEmitidas.length;
+      if (idsEmitidas.length === 0 && qtdPendentesSel > 0) {
+        const pendSefaz = ids.filter((id) => {
+          const g = mapaGuias.get(id);
+          return g && g.status === "PENDENTE_EMISSAO" && g.uf_favorecida !== "SP";
+        });
+        if (pendSefaz.length > 0 && confirm(`Essas ${qtdPendentesSel} guia(s) selecionada(s) ainda estão PENDENTES de emissão (sem código de barras).\n\nDeseja transmitir agora para a SEFAZ (${pendSefaz.length} GNRE/DUA-ES) antes de gerar as guias para impressão?`)) {
+          await emitirSelecionadas();
+        } else {
+          setStatusMsg(`Geração cancelada: ${qtdPendentesSel} guia(s) selecionada(s) ainda sem código de barras (emita na SEFAZ ou consulte o lote primeiro).`, "erro");
+        }
+        return;
+      }
+      if (qtdPendentesSel > 0) {
+        ids = idsEmitidas;
+        avisoIgnoradas = ` (${qtdPendentesSel} pendente(s) sem código de barras ficaram de fora até emissão)`;
+      }
     }
 
     const fmt = (formato || "zip").toLowerCase();
@@ -686,7 +747,7 @@
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
-      setStatusMsg(`Pacote Guias + NFs (${fmt.toUpperCase()}) gerado para ${ids.length} guia(s)!`, "ok");
+      setStatusMsg(`Pacote Guias + NFs (${fmt.toUpperCase()}) gerado para ${ids.length} guia(s)${avisoIgnoradas}!`, "ok");
     } catch (e) {
       setStatusMsg(`Aviso ao gerar pacote Guias + NFs: ${e.message}`, "erro");
     }
