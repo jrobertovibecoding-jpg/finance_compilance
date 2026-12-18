@@ -621,6 +621,51 @@ def _aplicar_resultado_lote_gnre(
     return emitidas_lote, erros_lote
 
 
+def _consultar_recibo_gnre_grupo(
+    db: Session,
+    ctx: TenantContext,
+    grupo: list[GnreGuia],
+    recibo: str,
+    ambiente: str,
+    pfx_bytes: bytes,
+    senha_cert: str,
+    lancar_automatico: bool,
+    ip: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Consulta um recibo já transmitido na SEFAZ-PE, aplica retorno e persiste no banco."""
+    uf = grupo[0].uf_favorecida
+    try:
+        xml_ret = gnre_engine.consultar_lote_gnre(recibo, pfx_bytes, senha_cert, ambiente=ambiente)
+        resultado = gnre_engine.extrair_resultado_lote_gnre(xml_ret)
+        if resultado.get("em_processamento"):
+            for g in grupo:
+                g.status = "PROCESSANDO"
+                g.mensagem_sefaz = f"Lote {recibo} ainda em processamento na SEFAZ."
+            db.commit()
+            return [], [], [_guia_para_dict(g) for g in grupo]
+
+        em_lote, er_lote = _aplicar_resultado_lote_gnre(
+            db, ctx, grupo, recibo, uf, resultado, lancar_automatico, ip
+        )
+        db.commit()
+        return em_lote, er_lote, []
+    except Exception as exc:
+        erros_exc: list[dict[str, Any]] = []
+        for g in grupo:
+            if g.recibo_lote:
+                g.status = "PROCESSANDO"
+                g.mensagem_sefaz = (
+                    f"Instabilidade SEFAZ ao consultar recibo {g.recibo_lote}: {exc}. "
+                    "Clique em Consultar Processando novamente."
+                )
+            else:
+                g.status = "ERRO"
+                g.mensagem_sefaz = str(exc)
+            erros_exc.append({"guia_id": g.id, "numero_nf": g.numero_nf, "uf": uf, "erro": str(exc)})
+        db.commit()
+        return [], erros_exc, []
+
+
 @router.post("/emitir")
 def emitir_guias_gnre(
     req: EmitirGuiasRequest,
@@ -685,29 +730,17 @@ def emitir_guias_gnre(
         else:
             grupos_gnre.setdefault(g.uf_favorecida, []).append(g)
 
+    if avisos_sp:
+        db.commit()
+
     # 0) Consulta recibos já transmitidos (PROCESSANDO) sem reenviar lote duplicado
     for (recibo_ex, amb_ex), grupo_ex in grupos_consulta_existente.items():
-        uf_ex = grupo_ex[0].uf_favorecida
-        try:
-            xml_ret = gnre_engine.consultar_lote_gnre(recibo_ex, pfx_bytes, senha_cert, ambiente=amb_ex)
-            resultado = gnre_engine.extrair_resultado_lote_gnre(xml_ret)
-            if resultado.get("em_processamento"):
-                for g in grupo_ex:
-                    g.status = "PROCESSANDO"
-                    g.mensagem_sefaz = f"Lote {recibo_ex} ainda em processamento na SEFAZ."
-                    avisos_sp.append(_guia_para_dict(g))
-                continue
-            em_ex, er_ex = _aplicar_resultado_lote_gnre(
-                db, ctx, grupo_ex, recibo_ex, uf_ex, resultado, req.lancar_automatico, ip
-            )
-            emitidas.extend(em_ex)
-            erros.extend(er_ex)
-        except Exception as exc:
-            for g in grupo_ex:
-                # Mantém PROCESSANDO para nunca perder o recibo nem reenviar lote duplicado na SEFAZ
-                g.status = "PROCESSANDO"
-                g.mensagem_sefaz = f"Instabilidade SEFAZ ao consultar recibo {recibo_ex}: {exc}. Clique em Consultar Processando novamente."
-                erros.append({"guia_id": g.id, "numero_nf": g.numero_nf, "uf": uf_ex, "erro": str(exc)})
+        em_ex, er_ex, proc_ex = _consultar_recibo_gnre_grupo(
+            db, ctx, grupo_ex, recibo_ex, amb_ex, pfx_bytes, senha_cert, req.lancar_automatico, ip
+        )
+        emitidas.extend(em_ex)
+        erros.extend(er_ex)
+        avisos_sp.extend(proc_ex)
 
     # 1) DUA-ES (SEFAZ-ES SOAP 1.2)
     for g in guias_es:
@@ -733,10 +766,12 @@ def emitir_guias_gnre(
             if req.lancar_automatico:
                 _lancar_guia_como_titulo(db, ctx.tenant_id, ctx.usuario, g, ip=ip)
 
+            db.commit()
             emitidas.append(_guia_para_dict(g))
         except Exception as exc:
             g.status = "ERRO"
             g.mensagem_sefaz = str(exc)
+            db.commit()
             erros.append({"guia_id": g.id, "numero_nf": g.numero_nf, "uf": g.uf_favorecida, "erro": str(exc)})
 
     # 2) GNRE v2.00 (SEFAZ-PE Webservice Nacional) agrupada por UF
@@ -747,26 +782,32 @@ def emitir_guias_gnre(
             recibo = gnre_engine.enviar_lote_gnre(lista_dicts, dados_emp, pfx_bytes, senha_cert, ambiente=req.ambiente)
             for g in grupo:
                 g.recibo_lote = recibo
+                g.status = "PROCESSANDO"
+                g.mensagem_sefaz = f"Lote {recibo} transmitido à SEFAZ. Aguardando retorno..."
+            # Persiste recibo imediatamente para evitar perda em caso de timeout HTTP/proxy
+            db.commit()
 
             resultado = {"em_processamento": True, "guias": [], "rejeicoes": []}
-            for tentativa in range(6):
+            for tentativa in range(3):
                 xml_ret = gnre_engine.consultar_lote_gnre(recibo, pfx_bytes, senha_cert, ambiente=req.ambiente)
                 resultado = gnre_engine.extrair_resultado_lote_gnre(xml_ret)
                 if not resultado.get("em_processamento"):
                     break
-                if tentativa < 5:
-                    time.sleep(2.0)
+                if tentativa < 2:
+                    time.sleep(1.5)
 
             if resultado.get("em_processamento"):
                 for g in grupo:
                     g.status = "PROCESSANDO"
                     g.mensagem_sefaz = f"Lote {recibo} ainda em processamento na SEFAZ."
                     avisos_sp.append(_guia_para_dict(g))
+                db.commit()
                 continue
 
             em_lote, er_lote = _aplicar_resultado_lote_gnre(
                 db, ctx, grupo, recibo, uf, resultado, req.lancar_automatico, ip
             )
+            db.commit()
             emitidas.extend(em_lote)
             erros.extend(er_lote)
         except Exception as exc:
@@ -778,6 +819,7 @@ def emitir_guias_gnre(
                     g.status = "ERRO"
                     g.mensagem_sefaz = str(exc)
                 erros.append({"guia_id": g.id, "numero_nf": g.numero_nf, "uf": uf, "erro": str(exc)})
+            db.commit()
 
     db.commit()
     return {"emitidas": emitidas, "erros": erros, "avisos": avisos_sp}
@@ -822,32 +864,13 @@ def consultar_processando_gnre(
     ainda_processando: list[dict[str, Any]] = []
 
     for (recibo, ambiente), grupo in por_recibo.items():
-        uf = grupo[0].uf_favorecida
-        try:
-            xml_ret = gnre_engine.consultar_lote_gnre(recibo, pfx_bytes, senha_cert, ambiente=ambiente)
-            resultado = gnre_engine.extrair_resultado_lote_gnre(xml_ret)
-            if resultado.get("em_processamento"):
-                for g in grupo:
-                    g.mensagem_sefaz = f"Lote {recibo} ainda em processamento na SEFAZ."
-                    ainda_processando.append(_guia_para_dict(g))
-                continue
+        em_lote, er_lote, proc_lote = _consultar_recibo_gnre_grupo(
+            db, ctx, grupo, recibo, ambiente, pfx_bytes, senha_cert, req.lancar_automatico, ip
+        )
+        emitidas.extend(em_lote)
+        erros.extend(er_lote)
+        ainda_processando.extend(proc_lote)
 
-            em_lote, er_lote = _aplicar_resultado_lote_gnre(
-                db, ctx, grupo, recibo, uf, resultado, req.lancar_automatico, ip
-            )
-            emitidas.extend(em_lote)
-            erros.extend(er_lote)
-        except Exception as exc:
-            for g in grupo:
-                if g.recibo_lote:
-                    g.status = "PROCESSANDO"
-                    g.mensagem_sefaz = f"Instabilidade SEFAZ ao consultar recibo {g.recibo_lote}: {exc}. Tente consultar novamente."
-                else:
-                    g.status = "ERRO"
-                    g.mensagem_sefaz = str(exc)
-                erros.append({"guia_id": g.id, "numero_nf": g.numero_nf, "uf": uf, "erro": str(exc)})
-
-    db.commit()
     return {
         "emitidas": emitidas,
         "erros": erros,

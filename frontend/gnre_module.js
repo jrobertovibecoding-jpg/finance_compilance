@@ -484,6 +484,67 @@
     }
   }
 
+  function _montarLotesEmissao(ids) {
+    const porId = new Map(_guias.map((g) => [String(g.id), g]));
+    const buckets = new Map();
+    for (const rawId of ids) {
+      const g = porId.get(String(rawId));
+      if (!g) {
+        if (!buckets.has("OUTROS")) buckets.set("OUTROS", []);
+        buckets.get("OUTROS").push(rawId);
+        continue;
+      }
+      if (g.status === "LANCADO" || g.status === "EMITIDA") continue;
+      const uf = String(g.uf_favorecida || "OUTROS").toUpperCase();
+      if (!buckets.has(uf)) buckets.set(uf, []);
+      buckets.get(uf).push(g.id);
+    }
+
+    const lotes = [];
+    for (const [uf, ufIds] of buckets.entries()) {
+      const tamMax = uf === "ES" ? 4 : (uf === "SP" ? 50 : 25);
+      for (let i = 0; i < ufIds.length; i += tamMax) {
+        const fatia = ufIds.slice(i, i + tamMax);
+        lotes.push({ uf, ids: fatia });
+      }
+    }
+    return lotes;
+  }
+
+  async function _lerJsonSeguro(resp) {
+    const txt = await resp.text().catch(() => "");
+    let data = {};
+    try {
+      data = txt ? JSON.parse(txt) : {};
+    } catch (_) {
+      data = {};
+    }
+    if (!resp.ok) {
+      const detalhe =
+        data.detail ||
+        (resp.status === 502 || resp.status === 504
+          ? `Erro HTTP ${resp.status} (instabilidade/timeout na comunicação com a SEFAZ — tente consultar processando)`
+          : `Erro HTTP ${resp.status}`);
+      const err = new Error(detalhe);
+      err.status = resp.status;
+      throw err;
+    }
+    return data;
+  }
+
+  async function _posRetornoLotes(emitidasTotais, lancarAuto, tituloZip) {
+    const qtdOk = emitidasTotais.length;
+    await carregarGuias();
+    if (qtdOk && lancarAuto && typeof window.carregarDadosIniciais === "function") {
+      await window.carregarDadosIniciais();
+    }
+    const baixarAuto = document.getElementById("gnre-chk-baixar-pacote")?.checked;
+    if (qtdOk > 0 && baixarAuto) {
+      const idsOk = emitidasTotais.map((g) => g.id).filter(Boolean);
+      await baixarPacoteGuiasNfs("zip", idsOk, tituloZip);
+    }
+  }
+
   async function emitirSelecionadas() {
     let ids = Array.from(_selecionadas);
     if (!ids.length) {
@@ -496,48 +557,67 @@
       return;
     }
 
+    const lotes = _montarLotesEmissao(ids);
+    if (!lotes.length) {
+      setStatusMsg("As guias selecionadas já foram emitidas.", "info");
+      return;
+    }
+
     const ambiente = document.getElementById("gnre-ambiente").value || "PRODUCAO";
     const dtVenc = document.getElementById("gnre-dt-vencimento").value || hojeISO();
     const lancarAuto = document.getElementById("gnre-chk-lancar-auto").checked;
 
     const btn = document.getElementById("gnre-btn-emitir");
     btn.disabled = true;
-    setStatusMsg(`Transmitindo ${ids.length} guia(s) com Certificado A1 (${ambiente})...`, "info");
+
+    const emitidasTotais = [];
+    const errosTotais = [];
+    const avisosTotais = [];
 
     try {
-      const resp = await reqAuth(`${GNRE_API}/emitir`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          guia_ids: ids,
-          ambiente: ambiente,
-          dt_vencimento: dtVenc,
-          dt_pagamento: dtVenc,
-          lancar_automatico: lancarAuto,
-        }),
-      });
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) throw new Error(data.detail || `Erro HTTP ${resp.status}`);
+      for (let i = 0; i < lotes.length; i++) {
+        const lote = lotes[i];
+        setStatusMsg(
+          `Transmitindo lote ${i + 1}/${lotes.length} (UF ${lote.uf} • ${lote.ids.length} guia(s)) com Certificado A1 (${ambiente})...`,
+          "info"
+        );
+        try {
+          const resp = await reqAuth(`${GNRE_API}/emitir`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              guia_ids: lote.ids,
+              ambiente: ambiente,
+              dt_vencimento: dtVenc,
+              dt_pagamento: dtVenc,
+              lancar_automatico: lancarAuto,
+            }),
+          });
+          const data = await _lerJsonSeguro(resp);
+          emitidasTotais.push(...(data.emitidas || []));
+          errosTotais.push(...(data.erros || []));
+          avisosTotais.push(...(data.avisos || []));
+        } catch (loteErr) {
+          const msg = loteErr?.message || "Falha na transmissão do lote";
+          if (loteErr?.status === 400 && /certificado/i.test(msg)) {
+            throw loteErr;
+          }
+          errosTotais.push({ uf: lote.uf, erro: `${lote.uf}: ${msg}` });
+        }
+      }
 
-      const qtdOk = (data.emitidas || []).length;
-      const qtdErr = (data.erros || []).length;
-      const qtdAv = (data.avisos || []).length;
+      const qtdOk = emitidasTotais.length;
+      const qtdErr = errosTotais.length;
+      const qtdAv = avisosTotais.length;
       const partes = [`${qtdOk} emitida(s)`];
       if (qtdAv) partes.push(`${qtdAv} em fluxo SP / processamento`);
-      if (qtdErr) partes.push(`${qtdErr} com erro (${data.erros[0].erro})`);
-      setStatusMsg(`Retorno SEFAZ: ${partes.join(" • ")}.`, qtdErr && !qtdOk ? "erro" : "ok");
+      if (qtdErr) partes.push(`${qtdErr} com erro (${errosTotais[0].erro})`);
+      setStatusMsg(`Retorno SEFAZ: ${partes.join(" • ")}.`, qtdErr && !qtdOk ? "erro" : (qtdOk ? "ok" : "info"));
 
-      await carregarGuias();
-      if (qtdOk && lancarAuto && typeof window.carregarDadosIniciais === "function") {
-        await window.carregarDadosIniciais();
-      }
-      const baixarAuto = document.getElementById("gnre-chk-baixar-pacote")?.checked;
-      if (qtdOk > 0 && baixarAuto) {
-        const idsOk = (data.emitidas || []).map((g) => g.id).filter(Boolean);
-        await baixarPacoteGuiasNfs("zip", idsOk, "Lote Emissão GNRE / DUA-ES");
-      }
+      await _posRetornoLotes(emitidasTotais, lancarAuto, "Lote Emissão GNRE / DUA-ES");
     } catch (e) {
       setStatusMsg(`Falha ao emitir: ${e.message}`, "erro");
+      await carregarGuias().catch(() => {});
     } finally {
       btn.disabled = false;
     }
@@ -548,45 +628,71 @@
       const g = _guias.find((x) => x.id === id);
       return g && g.status === "PROCESSANDO" && g.recibo_lote;
     });
+    const baseGuias = idsSel.length
+      ? idsSel.map((id) => _guias.find((x) => x.id === id)).filter(Boolean)
+      : _guias.filter((x) => x.status === "PROCESSANDO" && x.recibo_lote);
+
+    const porRecibo = new Map();
+    for (const g of baseGuias) {
+      const rec = String(g.recibo_lote || "");
+      if (!porRecibo.has(rec)) porRecibo.set(rec, []);
+      porRecibo.get(rec).push(g.id);
+    }
+
+    const gruposIds = [];
+    const reciboLists = Array.from(porRecibo.values());
+    for (let i = 0; i < reciboLists.length; i += 2) {
+      gruposIds.push(reciboLists.slice(i, i + 2).flat());
+    }
+    if (!gruposIds.length) {
+      gruposIds.push(idsSel);
+    }
+
     const lancarAuto = document.getElementById("gnre-chk-lancar-auto").checked;
     const btn = document.getElementById("gnre-btn-consultar-proc");
     if (btn) btn.disabled = true;
-    setStatusMsg("Consultando recibos em processamento na SEFAZ-PE (sem reenviar lotes)...", "info");
+
+    const emitidasTotais = [];
+    const errosTotais = [];
+    const procTotais = [];
+    let recibosConsultados = 0;
 
     try {
-      const resp = await reqAuth(`${GNRE_API}/consultar-processando`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          guia_ids: idsSel,
-          lancar_automatico: lancarAuto,
-        }),
-      });
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) throw new Error(data.detail || `Erro HTTP ${resp.status}`);
+      for (let i = 0; i < gruposIds.length; i++) {
+        setStatusMsg(
+          `Consultando recibos em processamento na SEFAZ-PE (${i + 1}/${gruposIds.length})...`,
+          "info"
+        );
+        const resp = await reqAuth(`${GNRE_API}/consultar-processando`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            guia_ids: gruposIds[i],
+            lancar_automatico: lancarAuto,
+          }),
+        });
+        const data = await _lerJsonSeguro(resp);
+        emitidasTotais.push(...(data.emitidas || []));
+        errosTotais.push(...(data.erros || []));
+        procTotais.push(...(data.ainda_processando || []));
+        recibosConsultados += Number(data.recibos_consultados || 0);
+      }
 
-      const qtdOk = (data.emitidas || []).length;
-      const qtdProc = (data.ainda_processando || []).length;
-      const qtdErr = (data.erros || []).length;
+      const qtdOk = emitidasTotais.length;
+      const qtdProc = procTotais.length;
+      const qtdErr = errosTotais.length;
       const partes = [`${qtdOk} emitida(s)`];
       if (qtdProc) partes.push(`${qtdProc} ainda processando na SEFAZ`);
-      if (qtdErr) partes.push(`${qtdErr} com erro (${data.erros[0].erro})`);
+      if (qtdErr) partes.push(`${qtdErr} com erro (${errosTotais[0].erro})`);
       setStatusMsg(
-        `Retorno da consulta SEFAZ (${data.recibos_consultados || 0} lote(s)): ${partes.join(" • ")}.`,
+        `Retorno da consulta SEFAZ (${recibosConsultados} lote(s)): ${partes.join(" • ")}.`,
         qtdErr && !qtdOk ? "erro" : (qtdOk ? "ok" : "info")
       );
 
-      await carregarGuias();
-      if (qtdOk && lancarAuto && typeof window.carregarDadosIniciais === "function") {
-        await window.carregarDadosIniciais();
-      }
-      const baixarAuto = document.getElementById("gnre-chk-baixar-pacote")?.checked;
-      if (qtdOk > 0 && baixarAuto) {
-        const idsOk = (data.emitidas || []).map((g) => g.id).filter(Boolean);
-        await baixarPacoteGuiasNfs("zip", idsOk, "Lote GNRE Consultado SEFAZ");
-      }
+      await _posRetornoLotes(emitidasTotais, lancarAuto, "Lote GNRE Consultado SEFAZ");
     } catch (e) {
       setStatusMsg(`Falha ao consultar lotes em processamento: ${e.message}`, "erro");
+      await carregarGuias().catch(() => {});
     } finally {
       if (btn) btn.disabled = false;
     }

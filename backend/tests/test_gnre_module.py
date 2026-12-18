@@ -1299,6 +1299,113 @@ def test_gnre_consultar_processando_nao_duplica_lote_e_baixa_guias(client, monke
     assert chamadas_consulta == {"26000612298762": 1, "26000612300495": 1}
 
 
+def test_emitir_persiste_recibo_incrementalmente_por_uf(client, monkeypatch):
+    """
+    Garante que o recibo retornado por enviar_lote_gnre seja commitado imediatamente
+    por UF antes mesmo de consultar_lote_gnre, preservando o estado em quedas HTTP/timeout.
+    """
+    from app.api.v2 import gnre as gnre_router
+    from app.db.models import GnreGuia
+    from app.db.session import get_sessionmaker, set_rls_context
+
+    reg = client.post(
+        "/api/v2/auth/register-tenant",
+        json={
+            "nome_empresa": "LALUA Commit Incremental",
+            "cnpj": "10436619000105",
+            "is_bpo_partner": False,
+            "admin_nome": "Roberto Commit",
+            "admin_email": "roberto.commit@boah.com.br",
+            "admin_senha": "SenhaEnterprise@2026",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    reg_json = reg.json()
+    tenant_id = reg_json["tenant"]["id"]
+    headers = {"Authorization": f"Bearer {reg_json['access_token']}"}
+
+    chave_rj = "29261210436619000105550010000070011000007001"
+    chave_mg = "29261210436619000105550010000070021000007002"
+
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("nf_rj.xml", _xml_nfe(chave_rj, "7001", "BA", "RJ", mun_dest="RIO DE JANEIRO", ibge_dest="3304557", v_difal="45.00", v_fcp="0.00"))
+        zf.writestr("nf_mg.xml", _xml_nfe(chave_mg, "7002", "BA", "MG", mun_dest="BELO HORIZONTE", ibge_dest="3106200", v_difal="60.00", v_fcp="0.00"))
+
+    imp = client.post(
+        "/api/v2/gnre/importar-nfe",
+        headers=headers,
+        data={"dt_vencimento": "2026-12-20"},
+        files={"arquivos": ("lote_2ufs.zip", zip_buf.getvalue(), "application/zip")},
+    )
+    assert imp.status_code == 200, imp.text
+    por_uf = {g["uf_favorecida"]: g for g in imp.json()["importadas"]}
+
+    monkeypatch.setattr(gnre_router, "_obter_certificado_a1", lambda db_, tid_: (b"pfx", "123", "A1"))
+
+    def fake_enviar(lista, emp, pfx, senha, ambiente="PRODUCAO"):
+        return f"REC-{lista[0]['uf_favorecida']}-999"
+
+    recibo_ja_commitado: dict[str, str | None] = {"rj": None}
+
+    def fake_consultar(recibo, pfx, senha, ambiente="PRODUCAO"):
+        if recibo == "REC-RJ-999":
+            # Outra sessão lê direto do banco para provar commit incremental imediato
+            s2 = get_sessionmaker()()
+            try:
+                set_rls_context(s2, tenant_id)
+                g_db = s2.query(GnreGuia).filter(GnreGuia.id == por_uf["RJ"]["id"]).first()
+                recibo_ja_commitado["rj"] = g_db.recibo_lote if g_db else None
+            finally:
+                s2.close()
+            raise TimeoutError("Simulacao timeout SEFAZ-PE")
+
+        return f"""<TResultLote_GNRE>
+          <situacaoProcess><codigo>402</codigo></situacaoProcess>
+          <resultado>
+            <guia>
+              <ufFavorecida>MG</ufFavorecida>
+              <situacaoGuia>0</situacaoGuia>
+              <documentoOrigem>7002</documentoOrigem>
+              <codigoBarras>85810000000600000280202612200000000070020001</codigoBarras>
+              <linhaDigitavel>858100000006000002802026122000000000700200010001</linhaDigitavel>
+              <nossoNumero>700299</nossoNumero>
+              <valorGNRE>60.00</valorGNRE>
+              <dataVencimento>2026-12-20</dataVencimento>
+              <chave>{chave_mg}</chave>
+            </guia>
+          </resultado>
+        </TResultLote_GNRE>"""
+
+    monkeypatch.setattr(gnre_engine, "enviar_lote_gnre", fake_enviar)
+    monkeypatch.setattr(gnre_engine, "consultar_lote_gnre", fake_consultar)
+
+    em = client.post(
+        "/api/v2/gnre/emitir",
+        headers=headers,
+        json={
+            "guia_ids": [por_uf["RJ"]["id"], por_uf["MG"]["id"]],
+            "ambiente": "PRODUCAO",
+            "dt_vencimento": "2026-12-20",
+            "lancar_automatico": True,
+        },
+    )
+    assert em.status_code == 200, em.text
+    d_em = em.json()
+    assert recibo_ja_commitado["rj"] == "REC-RJ-999"
+    assert len(d_em["emitidas"]) == 1
+    assert d_em["emitidas"][0]["uf_favorecida"] == "MG"
+    assert d_em["emitidas"][0]["status"] == "LANCADO"
+    assert len(d_em["erros"]) == 1
+    assert d_em["erros"][0]["uf"] == "RJ"
+
+    lista = client.get("/api/v2/gnre/guias", headers=headers).json()["guias"]
+    rj_pos = next(g for g in lista if g["id"] == por_uf["RJ"]["id"])
+    assert rj_pos["recibo_lote"] == "REC-RJ-999"
+    assert rj_pos["status"] == "PROCESSANDO"
+
+
+
 
 
 
