@@ -1060,9 +1060,14 @@
         <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
           <input type="text" id="input-chave-acesso-nfe" maxlength="54" oninput="processarChaveAcessoNFe(this.value)" placeholder="Ou cole a Chave de Acesso (44 dígitos)..." style="width: 265px; padding: 4px 8px; font-size: 11px; font-family: monospace; border: 1px solid #93c5fd; border-radius: 3px; background: #ffffff; color: #090d16;" title="Cole os 44 dígitos da Chave de Acesso da NF-e / NFC-e para preencher tipo, número, série e CNPJ automaticamente">
           <input type="file" id="input-xml-nf" accept=".xml,text/xml,application/xml" multiple style="display: none;" onchange="processarArquivoXMLNF(event)">
+          <input type="file" id="input-mtlog-lote" accept=".pdf,.zip,application/pdf,application/zip" multiple style="display: none;" onchange="processarLoteMTLog(event)">
           <button type="button" class="tool-btn" onclick="document.getElementById('input-xml-nf').click()" style="background: #1d4ed8; color: #ffffff; border-color: #1e40af; font-weight: 700; padding: 4px 11px; font-size: 11px;">
             <svg class="bimer-svg bimer-svg-xs" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><polyline points="9 15 12 12 15 15"></polyline></svg>
             Selecionar XML (1 ou Lote)
+          </button>
+          <button type="button" class="tool-btn" onclick="document.getElementById('input-mtlog-lote').click()" style="background: #0f766e; color: #ffffff; border-color: #115e59; font-weight: 700; padding: 4px 11px; font-size: 11px;" title="Importar em lote o Boleto + Faturas MT-LOG (.pdf ou .zip) com rateio automático por loja/Online">
+            <svg class="bimer-svg bimer-svg-xs" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
+            MT-LOG (Boleto + Faturas)
           </button>
           <button type="button" class="tool-btn" onclick="abrirModalSefazA1()" style="background: #0f172a; color: #ffffff; border-color: #0f172a; font-weight: 600; padding: 5px 12px; font-size: 11.5px;" title="Configurar Certificado Digital A1 e buscar NF-e / CT-e direto da SEFAZ">
             <svg class="bimer-svg bimer-svg-xs" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg> SEFAZ Direto (A1)
@@ -1184,7 +1189,7 @@
           <div style="flex: 2; min-width: 280px; position: relative;">
             <label style="font-size: 11px; font-weight: 700; color: #004b87;">Categoria / Plano de Contas Oficial (Grupos & Categorias) *</label>
             <div class="bimer-lookup-group">
-              <input type="text" id="categoria_rapida_aba1" value="12101 - Tecidos" oninput="autocompletarCategoriaLive(this)" onkeydown="onKeyDownLookupInput(event, 'categoria')" ondblclick="abrirBuscaRapida('categoria')" placeholder="Digite o código (ex: 12101, 21101, 21114) ou nome..." style="font-weight: 600; width: 100%;" autocomplete="off">
+              <input type="text" id="categoria_rapida_aba1" value="12101 - Tecidos" oninput="window._categoriaManualSelecionada = true; autocompletarCategoriaLive(this)" onkeydown="onKeyDownLookupInput(event, 'categoria')" ondblclick="abrirBuscaRapida('categoria')" placeholder="Digite o código (ex: 12101, 21101, 21114) ou nome..." style="font-weight: 600; width: 100%;" autocomplete="off">
               <button type="button" class="bimer-lookup-btn" onclick="abrirBuscaRapida('categoria')" title="Abrir Lista e Busca Rápida de Categorias (F2 ou duplo clique)"><svg class="bimer-svg bimer-svg-xs" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg> <span style="font-size: 8px;">▼</span></button>
             </div>
             <div id="badge-categoria-info" style="font-size: 10px; color: #0369a1; background: #e0f2fe; padding: 2px 6px; border-radius: 3px; border: 1px solid #bae6fd; margin-top: 3px; display: inline-block;">
@@ -1305,12 +1310,14 @@
             </div>
             <select id="unidade_loja_lancamento" onchange="atualizarHistoricoDinamico()">
               <option value="">Matriz / Geral</option>
+              <option value="E-commerce / Boah Online">E-commerce / Boah Online</option>
               <option value="Loja Barra">Loja Barra</option>
               <option value="Loja SDB">Loja SDB</option>
               <option value="Loja Paseo">Loja Paseo</option>
               <option value="Loja Vilas">Loja Vilas</option>
               <option value="Loja Horto">Loja Horto</option>
               <option value="Atelier / Produção">Atelier / Produção</option>
+              <option value="Solar">Solar</option>
             </select>
           </div>
         </div>
@@ -6781,6 +6788,14 @@
     "responsavel": "Financeiro / Administrativo"
   },
   {
+    "codigo": "22702",
+    "nome": "Transferência / Repasse Solar (Entre Empresas)",
+    "rotulo": "22702 - Transferência / Repasse Solar (Entre Empresas)",
+    "macro": "2 - VARIÁVEIS",
+    "grupo": "227 - Transferências Entre Empresas / Repasses",
+    "responsavel": "Financeiro / Administrativo"
+  },
+  {
     "codigo": "22301",
     "nome": "ICMS",
     "rotulo": "22301 - ICMS",
@@ -7611,6 +7626,7 @@
     }
 
     if (buscaRapidaTipoAtual === 'categoria') {
+      window._categoriaManualSelecionada = true;
       const input = document.getElementById('categoria_rapida_aba1');
       if (input) {
         input.value = item.rotulo;
@@ -7641,7 +7657,10 @@
       }
       if (item.categoria) {
         const inputCat = document.getElementById('categoria_rapida_aba1');
-        if (inputCat) {
+        const tipoDocAtual = document.getElementById('tipo_documento')?.value || '';
+        const catAtual = (inputCat?.value || '').trim();
+        const ehMutuoEmRecibo = (tipoDocAtual === 'RECIBO' || tipoDocAtual === 'DESPESA_INTERNA') && /22701|MUTUO|MÚTUO/i.test(item.categoria);
+        if (inputCat && !ehMutuoEmRecibo && !window._categoriaManualSelecionada && (!catAtual || catAtual === '12101 - Tecidos')) {
           inputCat.value = item.categoria;
           autocompletarCategoriaLive(inputCat);
         }
@@ -7721,7 +7740,9 @@
         }
         if (match.categoria) {
           const cat = document.getElementById('categoria_rapida_aba1');
-          if (cat && (!cat.value || cat.value === '12101 - Tecidos')) {
+          const tipoDocAtual = document.getElementById('tipo_documento')?.value || '';
+          const ehMutuoEmRecibo = (tipoDocAtual === 'RECIBO' || tipoDocAtual === 'DESPESA_INTERNA') && /22701|MUTUO|MÚTUO/i.test(match.categoria);
+          if (cat && !ehMutuoEmRecibo && !window._categoriaManualSelecionada && (!cat.value || cat.value === '12101 - Tecidos')) {
             cat.value = match.categoria;
             autocompletarCategoriaLive(cat);
           }
@@ -9790,8 +9811,136 @@
     }
     const inp = document.getElementById('input-xml-nf');
     if (inp) inp.value = '';
+    const inpMt = document.getElementById('input-mtlog-lote');
+    if (inpMt) inpMt.value = '';
     const inpChave = document.getElementById('input-chave-acesso-nfe');
     if (inpChave) inpChave.value = '';
+  }
+
+  async function processarLoteMTLog(event) {
+    const files = Array.from(event?.target?.files || []);
+    if (!files.length) return;
+    if (typeof isBackendOnline !== 'undefined' && !isBackendOnline) {
+      alert('Conecte-se ao servidor para importar os PDFs da MT-LOG.');
+      return;
+    }
+
+    const badge = document.getElementById('badge-xml-importado');
+    if (badge) {
+      badge.style.display = 'flex';
+      badge.innerHTML = '<span>⏳ Lendo Boleto + Faturas MT-LOG e conferindo os totais por unidade...</span>';
+    }
+
+    const fd = new FormData();
+    files.forEach(f => fd.append('files', f, f.name));
+    const catAtual = (document.getElementById('categoria_rapida_aba1')?.value || '').trim();
+    if (catAtual && !/^12101\b/.test(catAtual) && !/22201\b/.test(catAtual)) {
+      fd.append('categoria_lojas', catAtual);
+    }
+
+    try {
+      const resp = await apiFetch(`${API_BASE}/lancar-despesa/parse-mtlog`, {
+        method: 'POST',
+        body: fd,
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(data.detail || `Erro HTTP ${resp.status}`);
+      }
+
+      const d = data.documento || {};
+      const conc = data.conciliacao || {};
+      const faturas = data.faturas || [];
+
+      const elTipo = document.getElementById('tipo_documento');
+      if (elTipo) {
+        elTipo.value = d.tipo_doc || 'FATURA';
+        if (typeof ajustarTipoDocumento === 'function') ajustarTipoDocumento();
+      }
+      const setVal = (id, v) => {
+        const el = document.getElementById(id);
+        if (el && v !== undefined && v !== null && String(v) !== '') el.value = v;
+      };
+      setVal('numero_doc', d.numero_doc);
+      setVal('razao_favorecido', d.favorecido);
+      setVal('cnpj_favorecido', d.cnpj);
+      setVal('data_emissao', d.data_emissao);
+      setVal('data_entrada', d.data_entrada || d.data_emissao);
+      setVal('vencimento_principal', d.vencimento);
+      setVal('valor_bruto', d.valor_bruto ? Number(d.valor_bruto).toFixed(2) : '');
+      setVal('linha_digitavel', d.linha_dig);
+      setVal('descricao_detalhada', d.descricao);
+
+      const selForma = document.getElementById('forma_pagamento');
+      if (selForma && d.forma_pgto) {
+        for (const opt of selForma.options) {
+          if (opt.value.toLowerCase() === String(d.forma_pgto).toLowerCase()) {
+            selForma.value = opt.value;
+            break;
+          }
+        }
+      }
+      const elUnid = document.getElementById('unidade_loja_lancamento');
+      if (elUnid && d.loja_principal) {
+        elUnid.value = d.loja_principal;
+      }
+      if (d.categoria_principal) {
+        window._categoriaManualSelecionada = true;
+        const elCat = document.getElementById('categoria_rapida_aba1');
+        if (elCat) {
+          elCat.value = d.categoria_principal;
+          if (typeof autocompletarCategoriaLive === 'function') autocompletarCategoriaLive(elCat);
+        }
+      }
+
+      window.rateioLancamentoAtual = Array.isArray(d.rateios)
+        ? d.rateios.map(r => ({
+            loja: r.loja || 'Matriz / Geral',
+            categoria: r.categoria || d.categoria_principal || '21301 - Combustíveis Motoboy',
+            rubrica: r.rubrica || r.unidade || '',
+            observacao: r.observacao || '',
+            percentual: Number(r.percentual || 0),
+            valor: Number(r.valor || 0),
+          }))
+        : [];
+      if (typeof atualizarBadgeRateioBtn === 'function') atualizarBadgeRateioBtn();
+      if (typeof processarLinhaDigitavelLive === 'function' && d.linha_dig) processarLinhaDigitavelLive();
+      if (typeof recalcularValores === 'function') recalcularValores();
+      if (typeof checarDuplicidadeLive === 'function') checarDuplicidadeLive();
+      if (typeof atualizarHistoricoDinamico === 'function') atualizarHistoricoDinamico();
+
+      if (badge) {
+        const statusConf = conc.bateu_exato
+          ? `<span style="background:#dcfce7;color:#166534;padding:1px 6px;border-radius:3px;font-weight:800;">✓ 100% Conferido (${conc.qtd_faturas} faturas = ${formatarMoeda(conc.valor_boleto)})</span>`
+          : `<span style="background:#fef3c7;color:#92400e;padding:1px 6px;border-radius:3px;font-weight:800;">⚠️ Diferença Boleto x Faturas: ${formatarMoeda(conc.diferenca || 0)}</span>`;
+        const resumoFats = faturas.map(f => `${escapeHtml(f.unidade)}: ${formatarMoeda(f.valor)}`).join(' • ');
+        badge.style.display = 'flex';
+        badge.innerHTML = `
+          <span>
+            <strong>✓ Lote MT-LOG Importado:</strong> ${statusConf}
+            • Doc <strong>${escapeHtml(d.numero_doc || '-')}</strong>
+            • Venc. <strong>${d.vencimento ? formatarData(d.vencimento) : '-'}</strong>
+            • Rateio: ${resumoFats || 'Sem demonstrativos anexos'}
+          </span>
+          <div style="display:flex;gap:6px;">
+            <button type="button" class="tool-btn" onclick="abrirModalRateio()" style="padding:2px 8px;font-size:10px;border-color:#93c5fd;color:#1d4ed8;background:#eff6ff;font-weight:700;">Ver/Editar Rateio (${window.rateioLancamentoAtual.length})</button>
+            <button type="button" class="tool-btn" onclick="limparBannerXMLNF()" style="padding:2px 7px;font-size:10px;border-color:#86efac;color:#065f46;">Ocultar</button>
+          </div>
+        `;
+      }
+      if (typeof mostrarToastSucesso === 'function') {
+        mostrarToastSucesso(`MT-LOG importado com ${window.rateioLancamentoAtual.length} rateio(s) por unidade!`);
+      }
+    } catch (e) {
+      if (badge) {
+        badge.style.display = 'flex';
+        badge.innerHTML = `<span style="color:#991b1b;"><strong>Falha ao ler MT-LOG:</strong> ${escapeHtml(e.message)}</span><button type="button" class="tool-btn" onclick="limparBannerXMLNF()" style="padding:2px 7px;font-size:10px;">Fechar</button>`;
+      } else {
+        alert('Erro ao importar MT-LOG: ' + e.message);
+      }
+    } finally {
+      if (event?.target) event.target.value = '';
+    }
   }
 
   function _validarDVChaveNFe(chave44) {
@@ -13454,12 +13603,14 @@
   let _rateioRascunho = [];
   const UNIDADES_RATEIO_PADRAO = [
     'Matriz / Geral',
+    'E-commerce / Boah Online',
     'Loja Barra',
     'Loja SDB',
     'Loja Paseo',
     'Loja Vilas',
     'Loja Horto',
-    'Atelier / Produção'
+    'Atelier / Produção',
+    'Solar'
   ];
 
   function atualizarBadgeRateioBtn() {
@@ -23485,6 +23636,7 @@
     if (elHist) elHist.value = '';
 
     window._historicoEditadoManual = false;
+    window._categoriaManualSelecionada = false;
     window.xmlItensNFeAtual = [];
     window.xmlParcelasNFeAtual = [];
     window.rateioLancamentoAtual = [];

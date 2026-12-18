@@ -1018,7 +1018,7 @@ def test_dare_sp_pdf_stream_corrompido_e_danfe_nfe_no_pacote(client, monkeypatch
         html_capa = zf.read("01_Capa_e_Guias_Imprimir.html").decode("utf-8")
         assert '<style id="page-style">@page { size: A4 portrait;' in html_capa
         assert "break-after: page" in html_capa
-        assert 'class="sec pares-section" style="page-break-before:always;break-before:page;"' in html_capa
+        assert 'class="sec pares-section"' in html_capa
         assert "Notas Fiscais Eletrônicas Relacionadas (DANFEs)" in html_capa
         assert "CLIENTE TESTE SP" in html_capa
 

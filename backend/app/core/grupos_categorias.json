@@ -1014,5 +1014,21 @@
     "macro": "5 - RETIRADA SOCIO",
     "grupo": "225 - Despesa Variável - Retirada de Sócios",
     "responsavel": "Diretoria"
+  },
+  {
+    "codigo": "22701",
+    "nome": "Contrato de Mutuo - Débito",
+    "rotulo": "22701 - Contrato de Mutuo - Débito",
+    "macro": "2 - VARIÁVEIS",
+    "grupo": "227 - Despesa Variável - Contrato de Mutuo",
+    "responsavel": "Financeiro / Administrativo"
+  },
+  {
+    "codigo": "22702",
+    "nome": "Transferência / Repasse Solar (Entre Empresas)",
+    "rotulo": "22702 - Transferência / Repasse Solar (Entre Empresas)",
+    "macro": "2 - VARIÁVEIS",
+    "grupo": "227 - Transferências Entre Empresas / Repasses",
+    "responsavel": "Financeiro / Administrativo"
   }
 ]

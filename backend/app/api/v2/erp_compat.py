@@ -41,6 +41,7 @@ from ...core.domingos_feriados_parser import (
 )
 from ...core.folha_dp_parser import parse_pacote_folha_dp, parse_relatorio_movimentos_dp_pdf
 from ...core.itau_sispag import filtrar_titulos_cnab_validos, gerar_cnab240_sispag_itau
+from ...core.mtlog_parser import CAT_LOJAS_PADRAO, parse_pacote_mtlog
 from ...core.security import gerar_hash_senha, verificar_senha
 from ...core.validators import limpar_documento, validar_documento
 from ...db.models import (
@@ -404,6 +405,51 @@ def _resolver_plano_e_ccusto(
         .first()
     )
     if not cc:
+        raw_up = "".join(
+            ch for ch in unicodedata.normalize("NFKD", raw.upper()) if not unicodedata.combining(ch)
+        )
+        alias_cc_rules = [
+            (("ONLINE", "ECOMMERCE", "E-COMMERCE", "VNDA", "DIRECT"), "106", ("E-COMMERCE", "ONLINE", "VNDA")),
+            (("BARRA",), "101", ("BARRA",)),
+            (("SDB", "SALVADOR SHOPPING"), "102", ("SDB",)),
+            (("PASEO",), "103", ("PASEO",)),
+            (("VILAS",), "104", ("VILAS",)),
+            (("HORTO",), "105", ("HORTO",)),
+            (("SOLAR",), "107", ("SOLAR",)),
+            (("ATELIER", "ATELIE", "PRODUCAO"), "204", ("ATELIER", "PRODUCAO")),
+            (("MATRIZ", "CORPORATIVO", "GERAL"), "307", ("MATRIZ", "CORPORATIVO")),
+        ]
+        for chaves_in, cod_alvo, chaves_nome in alias_cc_rules:
+            if any(k in raw_up for k in chaves_in):
+                ativos_cc = (
+                    db.query(CentroCusto)
+                    .filter(CentroCusto.tenant_id == tenant_id, CentroCusto.ativo.is_(True))
+                    .all()
+                )
+                ativos_reais = [
+                    c for c in ativos_cc if not (c.codigo and c.codigo.isdigit() and len(c.codigo) == 5)
+                ]
+                cc = next((c for c in ativos_reais if c.codigo == cod_alvo), None)
+                if not cc:
+                    cc = next(
+                        (
+                            c
+                            for c in ativos_reais
+                            if any(
+                                kn
+                                in "".join(
+                                    ch
+                                    for ch in unicodedata.normalize("NFKD", (c.nome or "").upper())
+                                    if not unicodedata.combining(ch)
+                                )
+                                for kn in chaves_nome
+                            )
+                        ),
+                        None,
+                    )
+                if cc:
+                    break
+    if not cc:
         cc = CentroCusto(
             tenant_id=tenant_id,
             empresa_id=empresa_id,
@@ -463,7 +509,13 @@ def _upsert_fornecedor_v2(
         if doc_limpo and not forn.cnpj_cpf:
             forn.cnpj_cpf = doc_limpo
         if categoria:
-            forn.categoria_padrao = categoria.strip()[:120]
+            eh_colab_fil = forn.tipo == "COLABORADOR" and (forn.categoria_padrao or "").startswith(("Boah -", "Solar -"))
+            eh_emp_grupo = bool(doc_limpo and doc_limpo.startswith(("10436619", "26607445"))) or any(
+                k in razao.upper() for k in ("SOLAR SERV", "LALUA COMERCIO", "BOAH")
+            )
+            # Não sobrescreve lotação do colaborador nem trava empresas do grupo (ex.: Solar) em uma única categoria como 22701 Mútuo
+            if not eh_colab_fil and (not eh_emp_grupo or not (forn.categoria_padrao or "").strip()):
+                forn.categoria_padrao = categoria.strip()[:120]
         if forma_pgto:
             forn.forma_pgto_padrao = forma_pgto.strip()[:30]
         if pix_chave:
@@ -1072,13 +1124,16 @@ def compat_gravar_documento(
             pix_titulo = linha_dig_raw
         linha_dig_raw = ""
 
+    cat_upper_doc = (doc.ccusto or "").upper()
+    tipo_doc_up = (doc.tipo_doc or "").strip().upper()
+    cat_forn_upsert = None if (tipo_doc_up in ("RECIBO", "DESPESA_INTERNA") and "MUTUO" not in cat_upper_doc) else doc.ccusto
     forn = _upsert_fornecedor_v2(
         db=db,
         tenant_id=ctx.tenant_id,
         razao_social=doc.favorecido,
         cnpj_cpf=doc.cnpj,
-        tipo="PRESTADOR" if doc.tipo_doc == "NFSE" else "FORNECEDOR",
-        categoria=doc.ccusto,
+        tipo="PRESTADOR" if tipo_doc_up == "NFSE" else "FORNECEDOR",
+        categoria=cat_forn_upsert,
         forma_pgto=doc.forma_pgto,
         dados_banco=None if dados_banco_raw.startswith("000201") else doc.dados_banco,
         cod_operacao=doc.cod_operacao,
@@ -4424,26 +4479,30 @@ def _buscar_forn_colaborador(
     """Busca colaborador por CPF, nome exato, prefixo/truncamento (30 chars Domínio) ou fuzzy OCR (ex.: THALANE <-> THAIANE)."""
     import difflib
 
-    if cpf and cpf in by_doc:
-        f_doc = by_doc[cpf]
-        if (f_doc.dados_banco or "").strip() or (f_doc.pix_chave or "").strip():
+    def _tem_pgto_f(f_cand: Optional[Fornecedor]) -> bool:
+        return bool(f_cand and ((f_cand.dados_banco or "").strip() or (f_cand.pix_chave or "").strip()))
+
+    cpf_limpo = limpar_documento(cpf or "")
+    if cpf_limpo and validar_documento(cpf_limpo) and cpf_limpo in by_doc:
+        f_doc = by_doc[cpf_limpo]
+        if _tem_pgto_f(f_doc):
             return f_doc
     kn = _norm_nome_forn(nome)
     if kn and kn in by_nome:
         f_ex = by_nome[kn]
-        if (f_ex.dados_banco or "").strip() or (f_ex.pix_chave or "").strip():
+        if _tem_pgto_f(f_ex):
             return f_ex
 
     toks = kn.split()
-    if len(toks) >= 2 and len(kn) >= 10:
+    if len(toks) >= 2 and len(kn) >= 6:
         tok_set = set(toks)
         for k_norm, k_toks, f in lista_norm:
-            if len(k_toks) < 2 or len(k_norm) < 10:
+            if len(k_toks) < 2 or len(k_norm) < 6:
                 continue
             # Prefixo com espaço ou corte no meio de palavra (Domínio corta em 30 caracteres: FONSE -> FONSECA, PINHEI -> PINHEIRO)
             if kn.startswith(k_norm + " ") or k_norm.startswith(kn + " "):
                 return f
-            if min(len(kn), len(k_norm)) >= 14 and toks[0] == k_toks[0] and (kn.startswith(k_norm) or k_norm.startswith(kn)):
+            if min(len(kn), len(k_norm)) >= 12 and toks[0] == k_toks[0] and (kn.startswith(k_norm) or k_norm.startswith(kn)):
                 return f
             if k_toks[0] == toks[0] and (set(k_toks).issubset(tok_set) or tok_set.issubset(set(k_toks))):
                 return f
@@ -4454,6 +4513,18 @@ def _buscar_forn_colaborador(
                 if ult_a.startswith(ult_b) or ult_b.startswith(ult_a) or (len(" ".join(toks[:n_comum])) >= 14 and min(len(ult_a), len(ult_b)) <= 3):
                     return f
 
+        # Match único por 1º nome + último sobrenome (ex: "ANA PAULA MELLO" <-> "ANA PAULA SANTANA MELLO")
+        cands_pontas = [
+            f
+            for k_norm, k_toks, f in lista_norm
+            if len(k_toks) >= 2 and toks[0] == k_toks[0] and (toks[-1] == k_toks[-1] or (min(len(toks[-1]), len(k_toks[-1])) >= 5 and (k_toks[-1].startswith(toks[-1]) or toks[-1].startswith(k_toks[-1]))))
+        ]
+        cands_pontas_pgto = [f for f in cands_pontas if _tem_pgto_f(f)]
+        if len(cands_pontas_pgto) == 1:
+            return cands_pontas_pgto[0]
+        if len(cands_pontas) == 1 and not cands_pontas_pgto:
+            return cands_pontas[0]
+
         # Caso OCR tenha cortado o 1º nome (ex: "SOARES OLIVEIRA SANTO" -> "ADRIANA SOARES OLIVEIRA SANTOS")
         if len(toks) >= 2 and len(kn) >= 14:
             candidatos_sufixo = []
@@ -4462,6 +4533,9 @@ def _buscar_forn_colaborador(
                     sub = k_norm
                     if kn in sub or (len(toks) >= 2 and all(any(kt.startswith(t) for kt in k_toks) for t in toks)):
                         candidatos_sufixo.append(f)
+            cands_suf_pgto = [f for f in candidatos_sufixo if _tem_pgto_f(f)]
+            if len(cands_suf_pgto) == 1:
+                return cands_suf_pgto[0]
             if len(candidatos_sufixo) == 1:
                 return candidatos_sufixo[0]
 
@@ -4469,7 +4543,7 @@ def _buscar_forn_colaborador(
         melhor_f = None
         melhor_ratio = 0.0
         for k_norm, k_toks, f in lista_norm:
-            if len(k_toks) < 2 or min(len(kn), len(k_norm)) < 12:
+            if len(k_toks) < 2 or min(len(kn), len(k_norm)) < 10:
                 continue
             if toks[0][:2] != k_toks[0][:2]:
                 continue
@@ -4480,8 +4554,8 @@ def _buscar_forn_colaborador(
         if melhor_f is not None:
             return melhor_f
 
-    if cpf and cpf in by_doc:
-        return by_doc[cpf]
+    if cpf_limpo and cpf_limpo in by_doc:
+        return by_doc[cpf_limpo]
     return by_nome.get(kn) if kn else None
 
 
@@ -4493,6 +4567,9 @@ def _carregar_candidatos_remessa(
     todos_pendentes: bool,
     titulo_ids: Optional[List[str]],
 ) -> list[dict]:
+    from ...core.validators import validar_cnpj, validar_cpf
+
+    item_filtro_por_titulo: dict[str, set[str]] = {}
     q = db.query(Titulo).filter(
         Titulo.tenant_id == tenant_id,
         Titulo.empresa_id == empresa_id,
@@ -4503,11 +4580,19 @@ def _carregar_candidatos_remessa(
     if titulo_ids:
         raw_ids = []
         for tid in titulo_ids:
-            _, raw_id = _strip_ref_id(tid)
+            tid_s = str(tid or "").strip()
+            item_id_sel = None
+            if "::ITEM::" in tid_s:
+                tid_s, item_id_sel = tid_s.split("::ITEM::", 1)
+                item_id_sel = item_id_sel.strip()
+            _, raw_id = _strip_ref_id(tid_s)
             if raw_id.startswith("NF_"):
                 raw_id = raw_id[3:].strip()
-            raw_ids.append(raw_id)
-        q = q.filter(Titulo.id.in_(raw_ids))
+            if raw_id:
+                raw_ids.append(raw_id)
+                if item_id_sel:
+                    item_filtro_por_titulo.setdefault(raw_id, set()).add(item_id_sel)
+        q = q.filter(Titulo.id.in_(list(dict.fromkeys(raw_ids))))
     elif data_pagamento and not todos_pendentes:
         dt_alvo = _parse_date(data_pagamento)
         if dt_alvo:
@@ -4547,30 +4632,45 @@ def _carregar_candidatos_remessa(
             and ("FOLHA" in (t.forma_pgto or "").upper() or (t.tipo_documento or "").upper() in ("FOLHA", "FOLHA_LOTE", "DOMINGO_FERIADO", "FERIAS", "RESCISAO"))
         )
         if eh_lote_folha_cc:
+            itens_sel = item_filtro_por_titulo.get(t.id)
             for it in itens_colab:
+                if itens_sel is not None and it.id not in itens_sel:
+                    continue
                 cpf_it = limpar_documento(it.codigo_produto or "")
                 nome_it = (it.descricao or "").strip()
-                forn_c = _buscar_forn_colaborador(nome_it, cpf_it, forn_by_doc, forn_by_nome, forn_lista_norm)
+                cpf_it_valido = validar_cpf(cpf_it) or validar_cnpj(cpf_it)
+                forn_c = _buscar_forn_colaborador(
+                    nome_it,
+                    cpf_it if cpf_it_valido else "",
+                    forn_by_doc,
+                    forn_by_nome,
+                    forn_lista_norm,
+                )
                 db_c = (
                     (forn_c.dados_banco.strip() if forn_c and forn_c.dados_banco else "")
                     or (it.fornecedor_nome or "").strip()
                 )
-                doc_c = cpf_it or (forn_c.cnpj_cpf if forn_c and forn_c.cnpj_cpf else "")
+                # Nunca deixa um RG / Identidade (não-CPF) vindo do Relatório de Líquidos sobrescrever o CPF válido do cadastro
+                cpf_cad = limpar_documento(forn_c.cnpj_cpf or "") if (forn_c and forn_c.cnpj_cpf) else ""
+                cpf_cad_valido = validar_cpf(cpf_cad) or validar_cnpj(cpf_cad)
+                doc_c = (cpf_it if cpf_it_valido else "") or (cpf_cad if cpf_cad_valido else "") or cpf_cad or cpf_it
+                pix_c = (forn_c.pix_chave.strip() if forn_c and forn_c.pix_chave else "")
+                forma_c = "FOLHA ITAÚ (C/C)" if (db_c or not pix_c) else "PIX"
                 candidatos.append({
-                    "id": t.id,
+                    "id": f"{t.id}::ITEM::{it.id}",
                     "db_id": t.id,
                     "numero_nf": t.numero_documento,
                     "numero_doc": t.numero_documento,
                     "numero_tx": t.numero_tx,
-                    "fornecedor": nome_it or t.favorecido_nome,
+                    "fornecedor": (forn_c.razao_social.strip() if forn_c and forn_c.razao_social and len(nome_it) < len(forn_c.razao_social.strip()) else nome_it) or t.favorecido_nome,
                     "fornecedor_tipo": "COLABORADOR",
                     "favorecido_doc": doc_c,
                     "dt_vencimento": t.dt_vencimento.isoformat(),
                     "valor_liquido": str(to_dec(it.valor_total)),
                     "valor_bruto": str(to_dec(it.valor_total)),
-                    "forma_pgto": "FOLHA ITAÚ (C/C)",
+                    "forma_pgto": forma_c,
                     "cod_barras": "",
-                    "pix_chave": (forn_c.pix_chave.strip() if forn_c and forn_c.pix_chave else ""),
+                    "pix_chave": pix_c,
                     "dados_banco": db_c,
                     "filial": (
                         (it.ncm or "").strip()
@@ -4580,15 +4680,24 @@ def _carregar_candidatos_remessa(
                 })
             continue
 
+        doc_tit_limpo = limpar_documento(t.favorecido_doc or "")
         forn_obj = (
             forn_by_id.get(t.fornecedor_id or "")
-            or forn_by_doc.get(limpar_documento(t.favorecido_doc or ""))
-            or forn_by_nome.get(_norm_nome_forn(t.favorecido_nome or ""))
+            or forn_by_doc.get(doc_tit_limpo)
+            or _buscar_forn_colaborador(
+                t.favorecido_nome or "",
+                doc_tit_limpo if (validar_cpf(doc_tit_limpo) or validar_cnpj(doc_tit_limpo)) else "",
+                forn_by_doc,
+                forn_by_nome,
+                forn_lista_norm,
+            )
         )
         pix_final = (t.pix_chave or "").strip() or (forn_obj.pix_chave.strip() if forn_obj and forn_obj.pix_chave else "")
         dados_banco_final = (forn_obj.dados_banco.strip() if forn_obj and forn_obj.dados_banco else "")
         forn_tipo = (forn_obj.tipo if forn_obj else "") or ""
-        doc_final = (t.favorecido_doc or "").strip() or (forn_obj.cnpj_cpf if forn_obj and forn_obj.cnpj_cpf else "")
+        doc_tit_val = doc_tit_limpo if (validar_cpf(doc_tit_limpo) or validar_cnpj(doc_tit_limpo)) else ""
+        doc_cad_limpo = limpar_documento(forn_obj.cnpj_cpf or "") if (forn_obj and forn_obj.cnpj_cpf) else ""
+        doc_final = doc_tit_val or doc_cad_limpo or (t.favorecido_doc or "").strip()
         candidatos.append({
             "id": t.id,
             "db_id": t.id,
@@ -5051,7 +5160,7 @@ def compat_gerar_planilha_itau_salarios(
     total_valor = 0.0
     for c in candidatos:
         conta_info = parse_dados_conta_bancaria(c.get("dados_banco") or "", banco_padrao="341")
-        if not conta_info:
+        if not conta_info or conta_info.get("banco") != "341":
             continue
         val_num = round(float(c.get("valor_liquido") or c.get("valor_bruto") or 0), 2)
         if val_num <= 0:
@@ -5434,6 +5543,48 @@ class PessoalLoteEntrada(BaseModel):
 
 class PessoalGravarLotesRequest(BaseModel):
     lotes: List[PessoalLoteEntrada]
+
+
+@router.post("/lancar-despesa/parse-mtlog")
+async def compat_parse_mtlog_lote(
+    files: List[UploadFile] = File(...),
+    categoria_lojas: Optional[str] = Form(default=CAT_LOJAS_PADRAO),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "SOLICITANTE")),
+    db: Session = Depends(get_db),
+):
+    arquivos: list[tuple[str, bytes]] = []
+    for f in files:
+        raw = await f.read()
+        if raw:
+            arquivos.append((f.filename or "arquivo.pdf", raw))
+    if not arquivos:
+        raise HTTPException(status_code=422, detail="Nenhum arquivo PDF/ZIP enviado.")
+
+    cat_lojas_use = (categoria_lojas or CAT_LOJAS_PADRAO).strip() or CAT_LOJAS_PADRAO
+    try:
+        res = await run_in_threadpool(parse_pacote_mtlog, arquivos, cat_lojas_use)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Falha ao ler os PDFs da MT-LOG: {exc}")
+
+    if not res.get("success"):
+        raise HTTPException(
+            status_code=422,
+            detail="Nenhum boleto ou demonstrativo MT-LOG reconhecido nos arquivos enviados.",
+        )
+
+    doc_sug = res.get("documento") or {}
+    cnpj_fav = re.sub(r"\D", "", str(doc_sug.get("cnpj") or ""))
+    if cnpj_fav:
+        forn_db = (
+            db.query(Fornecedor)
+            .filter(Fornecedor.tenant_id == ctx.tenant_id, Fornecedor.cnpj_cpf == cnpj_fav)
+            .first()
+        )
+        if forn_db and forn_db.razao_social:
+            doc_sug["favorecido"] = forn_db.razao_social
+            if forn_db.dados_banco:
+                doc_sug["dados_banco"] = forn_db.dados_banco
+    return res
 
 
 @router.post("/pessoal/parse-folha-dp")

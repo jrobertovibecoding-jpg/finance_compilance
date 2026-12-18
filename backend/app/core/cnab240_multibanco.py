@@ -306,6 +306,7 @@ def parse_dados_conta_bancaria(dados_banco: Optional[str], banco_padrao: str = "
     """
     Extrai banco, agência, conta e DAC de strings como:
       - 'ag: 0334 c/c: 81270-8'
+      - 'ag: 0334 c/c: 812708' (6 dígitos sem hífen -> 81270 + DAC 8)
       - '341 | 0334 | 81270-8'
       - 'banco: 341 ag: 0334 cc: 81270-8'
     Retorna {'banco': '341', 'agencia': '0334', 'conta': '81270', 'dac': '8'} ou None.
@@ -319,16 +320,25 @@ def parse_dados_conta_bancaria(dados_banco: Optional[str], banco_padrao: str = "
     m_banco = re.search(r"banco\s*[:\-]?\s*(\d{3})", txt, re.IGNORECASE)
     banco = m_banco.group(1) if m_banco else re.sub(r"\D", "", banco_padrao or "341").zfill(3)[-3:]
 
+    def _split_conta_dac(cc_raw: str, dac_exp: Optional[str], banco_cod: str) -> tuple[str, str]:
+        cc_clean = re.sub(r"\D", "", cc_raw or "")
+        if dac_exp:
+            return cc_clean, dac_exp.strip().upper()
+        # No padrão Itaú (341), contas têm 5 dígitos + 1 DAC; quando digitadas sem hífen (>= 6 dígitos), último dígito é o DAC
+        if banco_cod == "341" and len(cc_clean) >= 6:
+            return cc_clean[:-1], cc_clean[-1]
+        return cc_clean, "0"
+
     m_ag_cc = re.search(
-        r"ag(?:[êe]ncia)?\s*[:\-]?\s*(\d{1,5}).*?(?:c/c|cc|conta)\s*[:\-]?\s*(\d{1,12})\s*[- ]?\s*(\d|x)?",
+        r"ag(?:[êe]ncia)?\s*[:\-]?\s*(\d{1,5}).*?(?:c/c|cc|cta|conta(?:\s+corrente)?)\s*[:\-]?\s*(\d{1,12})(?:\s*[-/\s]\s*([0-9Xx]))?",
         txt,
         re.IGNORECASE,
     )
     if m_ag_cc:
         ag = m_ag_cc.group(1)
-        cc = m_ag_cc.group(2)
-        dac = (m_ag_cc.group(3) or "0").upper()
-        return {"banco": banco, "agencia": ag, "conta": cc, "dac": dac}
+        cc, dac = _split_conta_dac(m_ag_cc.group(2), m_ag_cc.group(3), banco)
+        if ag and cc:
+            return {"banco": banco, "agencia": ag, "conta": cc, "dac": dac}
 
     # Fallback: formato separado por pipe "341|0334|81270-8"
     parts = [p.strip() for p in re.split(r"[|;]", txt) if p.strip()]
@@ -338,37 +348,40 @@ def parse_dados_conta_bancaria(dados_banco: Optional[str], banco_padrao: str = "
         cc_raw = parts[2]
         if "-" in cc_raw:
             cc, dac = cc_raw.split("-", 1)
+            cc = re.sub(r"\D", "", cc)
+            dac = re.sub(r"[^0-9Xx]", "", dac).upper() or "0"
         else:
-            cc, dac = cc_raw[:-1], cc_raw[-1:]
-        cc = re.sub(r"\D", "", cc)
-        dac = re.sub(r"[^0-9Xx]", "", dac).upper() or "0"
+            cc, dac = _split_conta_dac(cc_raw, None, b)
         if ag and cc:
             return {"banco": b, "agencia": ag, "conta": cc, "dac": dac}
 
     # Fallback: formato compacto com banco, agência e conta separados por espaço/barra ("341 8601 55157-8")
     m_banco_ag_cc = re.match(
-        r"^\s*(\d{3})[\s/]+(\d{3,5})[\s/]+(\d{3,12})\s*[- ]\s*([0-9Xx])\s*$",
+        r"^\s*(\d{3})[\s/]+(\d{3,5})[\s/]+(\d{3,12})(?:\s*[- ]\s*([0-9Xx]))?\s*$",
         txt,
     )
     if m_banco_ag_cc:
+        b_m = m_banco_ag_cc.group(1)
+        cc, dac = _split_conta_dac(m_banco_ag_cc.group(3), m_banco_ag_cc.group(4), b_m)
         return {
-            "banco": m_banco_ag_cc.group(1),
+            "banco": b_m,
             "agencia": m_banco_ag_cc.group(2),
-            "conta": m_banco_ag_cc.group(3),
-            "dac": m_banco_ag_cc.group(4).upper(),
+            "conta": cc,
+            "dac": dac,
         }
 
-    # Fallback: formato compacto Itaú CSV ("8601 55157-8", "0334/81282-3", "8601 55157 8")
+    # Fallback: formato compacto Itaú CSV ("8601 55157-8", "0334/81282-3", "8601 55157 8", "0334 812708")
     m_ag_cc_compacto = re.match(
         r"^\s*(\d{3,5})[\s/]+(\d{3,12})(?:\s*[- ]\s*([0-9Xx]))?\s*$",
         txt,
     )
     if m_ag_cc_compacto:
+        cc, dac = _split_conta_dac(m_ag_cc_compacto.group(2), m_ag_cc_compacto.group(3), banco)
         return {
             "banco": banco,
             "agencia": m_ag_cc_compacto.group(1),
-            "conta": m_ag_cc_compacto.group(2),
-            "dac": (m_ag_cc_compacto.group(3) or "0").upper(),
+            "conta": cc,
+            "dac": dac,
         }
 
     return None
@@ -474,14 +487,14 @@ def classificar_titulos_cnab(
                     "fornecedor": tit.get("fornecedor") or "-",
                     "valor": centavos / 100.0,
                     "forma_pgto": forma or "N/D",
-                    "motivo": "Falta CPF ou CNPJ válido do favorecido (obrigatório no SISPAG Itaú)",
+                    "motivo": "Falta CPF válido do colaborador no cadastro (obrigatório no SISPAG Itaú C/C)",
                 })
                 continue
             item["_tipo_lote"] = "FOLHA_CREDITO_CC"
             item["_conta_fav"] = conta_fav
             item["_identificador_pgto"] = f"Folha C/C {conta_fav['banco']} Ag {conta_fav['agencia']} Cc {conta_fav['conta']}-{conta_fav['dac']}"
             validos.append(item)
-        elif pix_tipo and (forma in ("PIX", "", "TED", "TRANSFERENCIA", "TRANSFERÊNCIA") or "PIX" in forma or not linha_dig):
+        elif pix_tipo and (forma in ("PIX", "", "TED", "TRANSFERENCIA", "TRANSFERÊNCIA") or "PIX" in forma or "FOLHA" in forma or not linha_dig):
             doc_fav = limpar_documento(tit.get("favorecido_doc") or tit.get("cnpj") or "")
             if not doc_fav and pix_tipo == "03":
                 doc_fav = limpar_documento(pix_chave)

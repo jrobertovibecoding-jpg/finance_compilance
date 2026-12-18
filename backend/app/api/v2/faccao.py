@@ -1687,8 +1687,19 @@ def bi_producao_consolidado(
         ob["pecas"] += qtd_r
         ob["total_mp"] += float(r.valor_nf_mp or 0)
         ob["total_mo"] += float(r.vlr_mao_obra_peca or 0) * qtd_r
-        if r.delta_lote is not None:
-            ob["desvio_acumulado"] += abs(float(r.delta_lote or 0))
+        delta_lote_val = None
+        if r.auditoria_resumo_json:
+            try:
+                aud_r = json.loads(r.auditoria_resumo_json)
+                if isinstance(aud_r, dict) and aud_r.get("delta_lote") is not None:
+                    delta_lote_val = float(aud_r.get("delta_lote") or 0)
+            except Exception:
+                delta_lote_val = None
+        if delta_lote_val is None and r.custo_esperado_peca is not None and qtd_r > 0:
+            custo_real_lote = float(r.valor_nf_mp or 0) + float(r.vlr_mao_obra_peca or 0) * qtd_r + float(r.extras_cmv_peca or 0) * qtd_r
+            delta_lote_val = custo_real_lote - float(r.custo_esperado_peca or 0) * qtd_r
+        if delta_lote_val is not None:
+            ob["desvio_acumulado"] += abs(delta_lote_val)
 
     oficinas_out = []
     for ob in oficinas_map.values():

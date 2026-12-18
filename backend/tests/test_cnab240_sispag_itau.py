@@ -311,3 +311,115 @@ def test_parse_pdf_consulta_pagamentos_itau(monkeypatch):
     assert res["itens"][1]["valor"] == 2560.00
     assert res["itens"][2]["tipo"] == "IPTU/ISS e outros tributos"
     assert res["itens"][2]["valor"] == 1303.74
+
+
+def test_conta_sem_hifen_rg_nao_sobrescreve_cpf_e_filtro_item_remessa(client):
+    # 1. Conta Itaú sem hífen (6 dígitos) não deve engolir o DAC
+    assert parse_dados_conta_bancaria("ag: 0334 c/c: 812708") == {
+        "banco": "341",
+        "agencia": "0334",
+        "conta": "81270",
+        "dac": "8",
+    }
+    assert parse_dados_conta_bancaria("0334 812708") == {
+        "banco": "341",
+        "agencia": "0334",
+        "conta": "81270",
+        "dac": "8",
+    }
+
+    # 2. Setup tenant + conta Itaú + colaboradores + lote folha com RG no lugar de CPF
+    reg = client.post(
+        "/api/v2/auth/register-tenant",
+        json={
+            "nome_empresa": "BOAH TESTE REMESSA",
+            "cnpj": "10436619000105",
+            "is_bpo_partner": False,
+            "admin_nome": "Roberto",
+            "admin_email": "remessa_colabs@boah.com.br",
+            "admin_senha": "SenhaEnterprise@2026",
+        },
+    ).json()
+    hdr = {"Authorization": f"Bearer {reg['access_token']}"}
+    r_cb = client.post(
+        "/api/v2/contas-bancarias",
+        headers=hdr,
+        json={"empresa_id": reg["empresa_padrao_id"], "agencia": "0334", "conta": "98775", "dac": "7"},
+    )
+    assert r_cb.status_code == 201
+    conta_id = r_cb.json()["id"]
+
+    # Colaborador 1: cadastrado com CPF válido e conta sem hífen
+    r_f1 = client.post(
+        "/api/v2/erp/fornecedores",
+        headers=hdr,
+        json={
+            "razao_social": "TIFANY CASAES GUEDES DA FONSECA",
+            "cnpj_cpf": "81426038534",
+            "tipo": "COLABORADOR",
+            "forma_pgto": "Folha Itaú (C/C)",
+            "dados_banco": "ag: 0334 c/c: 812708",
+        },
+    )
+    assert r_f1.status_code == 200
+    # Colaborador 2: cadastrado apenas com Chave PIX (sem conta C/C)
+    r_f2 = client.post(
+        "/api/v2/erp/fornecedores",
+        headers=hdr,
+        json={
+            "razao_social": "ANA PAULA SANTANA DE MELLO",
+            "cnpj_cpf": "11144477735",
+            "tipo": "COLABORADOR",
+            "forma_pgto": "PIX",
+            "pix_chave": "ana@boah.com.br",
+        },
+    )
+    assert r_f2.status_code == 200
+
+    # Grava lote com nome truncado em 30 chars + RG (não-CPF) no campo cpf
+    r_lote = client.post(
+        "/api/v2/erp/pessoal/gravar-lotes",
+        headers=hdr,
+        json={
+            "lotes": [
+                {
+                    "filial": "LALUA - Horto",
+                    "ccusto": "Boah - Horto",
+                    "categoria": "21416 - 13º Salário",
+                    "competencia": "12/2026",
+                    "vencimento": "2026-12-19",
+                    "numero_doc": "FOLHA-13-HORTO",
+                    "forma_pgto": "FOLHA ITAÚ (C/C)",
+                    "colaboradores": [
+                        {"nome": "TIFANY CASAES GUEDES DA FONSE", "cpf": "85904609590", "filial": "Boah - Horto", "valor": 140.30},
+                        {"nome": "ANA PAULA MELLO", "cpf": "", "filial": "Boah - Horto", "valor": 350.00},
+                    ],
+                }
+            ]
+        },
+    )
+    assert r_lote.status_code == 200, r_lote.text
+
+    # Preview deve aceitar os 2 (Tifany em FOLHA_CREDITO_CC com CPF do cadastro + Ana em PIX_CHAVE) e dar IDs por item
+    r_prev = client.post(
+        "/api/v2/erp/remessa/preview",
+        headers=hdr,
+        json={"conta_bancaria_id": conta_id, "data_pagamento": "2026-12-19"},
+    )
+    assert r_prev.status_code == 200, r_prev.text
+    prev = r_prev.json()
+    assert prev["totais"]["qtd_rejeitados"] == 0, prev["rejeitados"]
+    assert prev["totais"]["qtd_validos"] == 2
+    ids_validos = [v["id"] for v in prev["validos"]]
+    assert all("::ITEM::" in vid for vid in ids_validos)
+
+    # Seleciona apenas Tifany -> remessa CNAB 240 deve conter somente 1 pagamento (R$ 140,30)
+    id_tif = next(v["id"] for v in prev["validos"] if "TIFANY" in v["fornecedor"])
+    r_ger = client.post(
+        "/api/v2/erp/remessa/gerar",
+        headers=hdr,
+        json={"conta_bancaria_id": conta_id, "data_pagamento": "2026-12-19", "titulo_ids": [id_tif]},
+    )
+    assert r_ger.status_code == 200, r_ger.text
+    assert "TIFANY" in r_ger.text
+    assert "ANA PAULA" not in r_ger.text
