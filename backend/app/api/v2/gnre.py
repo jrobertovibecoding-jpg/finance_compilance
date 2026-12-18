@@ -1568,6 +1568,60 @@ def reabrir_guias_para_nova_data(
     }
 
 
+@router.post("/limpar-fila")
+def limpar_fila_gnre(
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    """
+    Zera a fila de trabalho do emissor GNRE para recomeçar do zero:
+    estorna títulos GNRE ainda em aberto no Contas a Pagar, preserva títulos já pagos/conciliados
+    e remove os resíduos da lista do emissor.
+    """
+    guias = db.query(GnreGuia).filter(GnreGuia.tenant_id == ctx.tenant_id).all()
+    if not guias:
+        return {"ok": True, "removidas": 0, "titulos_estornados": 0, "titulos_pagos_preservados": 0}
+
+    ip = extrair_ip(request)
+    removidas = 0
+    titulos_estornados = 0
+    titulos_pagos_preservados = 0
+
+    for g in guias:
+        try:
+            if _estornar_titulo_gnre_aberto(db, ctx.tenant_id, ctx.usuario, g, ip=ip):
+                titulos_estornados += 1
+        except ValueError:
+            # Título já pago/conciliado permanece seguro no Contas a Pagar; apenas desvincula da fila GNRE
+            g.titulo_id = None
+            titulos_pagos_preservados += 1
+        db.delete(g)
+        removidas += 1
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "LIMPAR_FILA_GNRE",
+        "gnre_guias",
+        f"zerar:{removidas}",
+        dados_antes={
+            "removidas": removidas,
+            "titulos_estornados": titulos_estornados,
+            "titulos_pagos_preservados": titulos_pagos_preservados,
+        },
+        ip=ip,
+    )
+    db.commit()
+    return {
+        "ok": True,
+        "removidas": removidas,
+        "titulos_estornados": titulos_estornados,
+        "titulos_pagos_preservados": titulos_pagos_preservados,
+    }
+
+
 def _serializar_microvix_cfg(cfg: Optional[GnreMicrovixConfig]) -> dict[str, Any]:
     if not cfg:
         return {

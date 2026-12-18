@@ -1594,6 +1594,19 @@ def test_reabrir_e_excluir_guias_lancadas_estorna_titulo_aberto(client):
     restantes = client.get("/api/v2/gnre/guias", headers=headers).json()["guias"]
     assert [g["id"] for g in restantes] == [g_paga_id]
 
+    # 4) Limpar fila (começar do zero) zera gnre_guias mas preserva o título pago no Contas a Pagar
+    r_zerar = client.post("/api/v2/gnre/limpar-fila", headers=headers)
+    assert r_zerar.status_code == 200, r_zerar.text
+    d_z = r_zerar.json()
+    assert d_z["removidas"] == 1
+    assert d_z["titulos_pagos_preservados"] == 1
+    assert client.get("/api/v2/gnre/guias", headers=headers).json()["guias"] == []
+
+    tits_resp = client.get("/api/v2/titulos", headers=headers).json()
+    itens = tits_resp.get("items") or tits_resp.get("titulos") or []
+    assert any(t.get("id") == t_paga_id and t.get("status") == "PAGO" for t in itens)
+    assert not any(t.get("id") == t_aberta_id for t in itens)
+
 
 
 
