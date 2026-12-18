@@ -4445,7 +4445,7 @@ class RemessaMultibancoRequest(BaseModel):
     data_pagamento: Optional[str] = None
     todos_pendentes: bool = False
     titulo_ids: Optional[List[str]] = None
-    finalidade_itau: int = 6
+    finalidade_itau: int = 0
 
 
 def _norm_nome_forn(s: str) -> str:
@@ -4569,6 +4569,37 @@ def _buscar_forn_colaborador(
     return by_nome.get(kn) if kn else None
 
 
+def _classificar_origem_e_finalidade_remessa(
+    t: Titulo,
+    pc_map: dict[str, str],
+    cc_map: dict[str, str],
+) -> tuple[str, str, int, str]:
+    cat_label = pc_map.get(t.plano_conta_id or "") or cc_map.get(t.centro_custo_id or "") or ""
+    origem_desc = (t.descricao or t.favorecido_nome or "").split("•")[0].split("|")[0].strip()
+    ctx = f"{cat_label} {t.tipo_documento or ''} {t.numero_documento or ''} {t.descricao or ''} {t.favorecido_nome or ''}".upper()
+    if "21410" in ctx or "RESCIS" in ctx:
+        return cat_label, origem_desc, 10, "Rescisão"
+    if "21416" in ctx or "13º" in ctx or "13 SAL" in ctx or "DECIMO" in ctx:
+        return cat_label, origem_desc, 6, "13º Salário"
+    if "21409" in ctx or "FERIAS" in ctx or "FÉRIAS" in ctx:
+        return cat_label, origem_desc, 2, "Férias"
+    if "21404" in ctx or "VALE TRANSPORTE" in ctx:
+        return cat_label, origem_desc, 3, "Vale Transporte"
+    if "21405" in ctx or "ALIMENTA" in ctx:
+        return cat_label, origem_desc, 4, "Vale Alimentação"
+    if "21421" in ctx or "ADIANTAMENT" in ctx:
+        return cat_label, origem_desc, 9, "Adiantamento"
+    if "22101" in ctx or "BONIFIC" in ctx or "CORRIDINH" in ctx or "PREMIA" in ctx:
+        return cat_label, origem_desc, 14, "Bonificação"
+    if "21412" in ctx or "DOMINGO" in ctx or "FERIADO" in ctx:
+        return cat_label, origem_desc, 14, "Domingos / Feriados"
+    if "21401" in ctx or "SALAR" in ctx or "SALÁR" in ctx:
+        return cat_label, origem_desc, 1, "Salário"
+    if (t.tipo_documento or "").upper() in ("FOLHA", "FOLHA_LOTE", "DOMINGO_FERIADO", "PESSOAL_DP"):
+        return cat_label, origem_desc, 14, "Folha / Extras"
+    return cat_label, origem_desc, 13, "Pagamento"
+
+
 def _carregar_candidatos_remessa(
     db: Session,
     tenant_id: str,
@@ -4610,6 +4641,18 @@ def _carregar_candidatos_remessa(
 
     titulos_db = q.order_by(Titulo.dt_vencimento.asc(), Titulo.favorecido_nome.asc()).all()
 
+    pc_map: dict[str, str] = {}
+    cc_map: dict[str, str] = {}
+    if titulos_db:
+        pc_map = {
+            p.id: f"{p.codigo} - {p.nome}"
+            for p in db.query(PlanoConta).filter(PlanoConta.tenant_id == tenant_id).all()
+        }
+        cc_map = {
+            c.id: c.nome
+            for c in db.query(CentroCusto).filter(CentroCusto.tenant_id == tenant_id).all()
+        }
+
     # Mapa de fornecedores/colaboradores (Chave PIX + Dados Bancários) por ID, CPF/CNPJ ou Nome
     forn_all = db.query(Fornecedor).filter(Fornecedor.tenant_id == tenant_id).all()
     forn_by_id, forn_by_doc, forn_by_nome, forn_lista_norm = _indexar_fornecedores(forn_all)
@@ -4632,6 +4675,7 @@ def _carregar_candidatos_remessa(
 
     candidatos = []
     for t in titulos_db:
+        cat_label_t, origem_desc_t, fin_auto_t, fin_rot_t = _classificar_origem_e_finalidade_remessa(t, pc_map, cc_map)
         itens_colab = folha_itens_map.get(t.id, [])
         fav_up = (t.favorecido_nome or "").upper()
         eh_operadora_ext = any(op in fav_up for op in ("TICKET", "SALVADOR", "TRANSCARD", "METROPASSE", "SST MAIS", "RIOMED", "SINDICATO", "SINDECOLF", "CAIXA ECONOMICA"))
@@ -4695,6 +4739,11 @@ def _carregar_candidatos_remessa(
                         or (forn_c.categoria_padrao.strip() if forn_c and forn_c.categoria_padrao and forn_c.categoria_padrao.startswith(("Boah -", "Solar -")) else "")
                         or resolver_filial_colaborador(nome_it, fallback="")
                     ),
+                    "categoria": cat_label_t,
+                    "origem_titulo_id": t.id,
+                    "origem_titulo_desc": origem_desc_t,
+                    "finalidade_itau_auto": fin_auto_t,
+                    "finalidade_itau_rotulo": fin_rot_t,
                 })
             continue
 
@@ -4732,6 +4781,11 @@ def _carregar_candidatos_remessa(
             "cod_barras": t.cod_barras or "",
             "pix_chave": pix_final,
             "dados_banco": dados_banco_final,
+            "categoria": cat_label_t,
+            "origem_titulo_id": t.id,
+            "origem_titulo_desc": origem_desc_t,
+            "finalidade_itau_auto": fin_auto_t,
+            "finalidade_itau_rotulo": fin_rot_t,
         })
     return candidatos
 
@@ -4905,6 +4959,11 @@ def compat_preview_remessa_multibanco(
             "rotulo_lote": rotulos.get(tp, tp),
             "identificador_pgto": v.get("_identificador_pgto", ""),
             "filial": v.get("filial", ""),
+            "categoria": v.get("categoria", ""),
+            "origem_titulo_id": v.get("origem_titulo_id", v["db_id"]),
+            "origem_titulo_desc": v.get("origem_titulo_desc", ""),
+            "finalidade_itau_auto": v.get("finalidade_itau_auto", 14),
+            "finalidade_itau_rotulo": v.get("finalidade_itau_rotulo", ""),
         })
 
     return {
@@ -5167,7 +5226,7 @@ def compat_gerar_planilha_itau_salarios(
     candidatos = _carregar_candidatos_remessa(
         db, ctx.tenant_id, emp.id, req.data_pagamento, req.todos_pendentes, req.titulo_ids
     )
-    finalidade = req.finalidade_itau if 1 <= int(req.finalidade_itau or 0) <= 14 else 6
+    finalidade_fixa = req.finalidade_itau if (req.finalidade_itau and 1 <= int(req.finalidade_itau) <= 14) else None
     dt_pgto = (req.data_pagamento or date.today().isoformat())[:10]
 
     wb = openpyxl.Workbook()
@@ -5189,10 +5248,11 @@ def compat_gerar_planilha_itau_salarios(
         dac = (re.sub(r"[^0-9Xx]", "", conta_info["dac"]) or "0")[0].upper()
         nome = re.sub(r"\s+", " ", str(c.get("fornecedor") or "")).strip()[:60]
         cpf = limpar_documento(c.get("favorecido_doc") or "").zfill(11)[-11:]
+        fin_linha = finalidade_fixa if finalidade_fixa is not None else int(c.get("finalidade_itau_auto") or 14)
 
         qtd_linhas += 1
         total_valor = round(total_valor + val_num, 2)
-        ws.append([ag, cc, dac, nome, cpf, int(finalidade), val_num])
+        ws.append([ag, cc, dac, nome, cpf, int(fin_linha), val_num])
         r = qtd_linhas
         ws.cell(row=r, column=1).number_format = "@"
         ws.cell(row=r, column=2).number_format = "@"
@@ -5218,7 +5278,7 @@ def compat_gerar_planilha_itau_salarios(
         "EXPORTAR_PLANILHA_ITAU_SALARIOS",
         "titulos",
         nome_arquivo,
-        dados_depois={"qtd": qtd_linhas, "total": total_valor, "finalidade": finalidade},
+        dados_depois={"qtd": qtd_linhas, "total": total_valor, "finalidade": finalidade_fixa or "AUTO"},
         ip=extrair_ip(request),
     )
     db.commit()

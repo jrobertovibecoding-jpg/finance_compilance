@@ -4141,7 +4141,8 @@
         ⚠️ Nenhuma conta bancária cadastrada ainda. Clique em <b>+ Nova Conta</b> acima para informar Banco, Agência e Conta da empresa pagadora.
       </div>
 
-      <div id="rem-resumo-lotes" style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px;"></div>
+      <div id="rem-resumo-lotes" style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;"></div>
+      <div id="rem-filtro-origens" style="display: none; gap: 6px; flex-wrap: wrap; align-items: center; padding: 7px 9px; margin-bottom: 10px; background: #faf5ff; border: 1px solid #ddd6fe; border-radius: 6px;"></div>
 
       <div style="font-size: 11.5px; font-weight: 800; color: #0f172a; margin-bottom: 5px; display: flex; justify-content: space-between; align-items: center;">
         <span>✅ Títulos Aptos para Remessa (<span id="rem-qtd-validos">0</span>)</span>
@@ -4178,6 +4179,7 @@
       <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
         <button type="button" class="tool-btn" onclick="fecharModalRemessaCNAB()" style="font-size: 11.5px;">Fechar</button>
         <select id="rem-itau-finalidade" title="Finalidade Itaú RH (Coluna F da planilha)" style="padding: 6px 8px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 5px; background: #fff; font-weight: 600; color: #0f172a;">
+          <option value="0" selected>✨ Automática por Lançamento (Bonif. + Rescisão + 13º)</option>
           <option value="6">6 - 13º Salário</option>
           <option value="1">1 - Salário</option>
           <option value="2">2 - Férias</option>
@@ -4187,7 +4189,7 @@
           <option value="9">9 - Adiantamento Salarial</option>
           <option value="10">10 - Rescisão Contratual</option>
           <option value="13">13 - Em Conta Corrente</option>
-          <option value="14">14 - Remuneração</option>
+          <option value="14">14 - Remuneração / Bonificação</option>
         </select>
         <button type="button" id="btn-baixar-planilha-itau-rh" class="tool-btn primary" onclick="gerarPlanilhaItauSalarios()" style="background: #0f766e; border-color: #115e59; color: #fff; font-weight: 800; font-size: 11.5px; padding: 7px 14px;">
           📊 Baixar Planilha Itaú RH (.xlsx)
@@ -24583,11 +24585,13 @@
   // ==============================================================================
   let _remessaPreviewAtual = null;
   let _remessaModalidadeFiltro = 'TODOS';
+  let _remessaOrigemFiltro = 'TODAS';
 
   async function abrirModalRemessaCNAB(dataFiltro) {
     const modal = document.getElementById('modal-remessa-cnab');
     if (!modal) return;
     modal.style.display = 'flex';
+    _remessaOrigemFiltro = 'TODAS';
     const dtInput = document.getElementById('rem-data-pgto');
     const dtPadrao = dataFiltro || document.getElementById('filtro-venc-ini-titulos')?.value || document.getElementById('aut-data-lote')?.value || obterDataPadraoParaRelatorios();
     if (dtInput) dtInput.value = dtPadrao;
@@ -24837,10 +24841,17 @@
 
   function selecionarModalidadeRemessa(mod) {
     _remessaModalidadeFiltro = mod || 'TODOS';
+    _remessaOrigemFiltro = 'TODAS';
+    renderizarPreviewRemessaAtual();
+  }
+
+  function selecionarOrigemRemessa(origemId) {
+    _remessaOrigemFiltro = origemId || 'TODAS';
     renderizarPreviewRemessaAtual();
   }
 
   async function atualizarPreviewRemessa() {
+    _remessaOrigemFiltro = 'TODAS';
     const tbody = document.getElementById('rem-tbody-validos');
     if (tbody) tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:16px;color:#64748b;">Conferindo títulos elegíveis...</td></tr>';
 
@@ -24887,8 +24898,77 @@
 
     const allValidos = data.validos || [];
     const allRej = data.rejeitados || [];
-    const validos = allValidos.filter(v => _matchModalidadeValido(v, _remessaModalidadeFiltro));
+    const validosPorModalidade = allValidos.filter(v => _matchModalidadeValido(v, _remessaModalidadeFiltro));
     const rej = allRej.filter(r => _matchModalidadeRejeitado(r, _remessaModalidadeFiltro));
+
+    // Agrupamento por lançamento / natureza (ex: Bonificação x Rescisão x 13º)
+    const origensMap = new Map();
+    validosPorModalidade.forEach(v => {
+      const oKey = String(v.origem_titulo_id || v.db_id || v.numero_doc || '-');
+      if (!origensMap.has(oKey)) {
+        origensMap.set(oKey, {
+          id: oKey,
+          doc: v.numero_doc || '-',
+          rotulo: v.finalidade_itau_rotulo || 'Pagamento',
+          desc: v.origem_titulo_desc || v.categoria || '',
+          qtd: 0,
+          total: 0,
+        });
+      }
+      const o = origensMap.get(oKey);
+      o.qtd += 1;
+      o.total += Number(v.valor || 0);
+    });
+    if (_remessaOrigemFiltro !== 'TODAS' && !origensMap.has(_remessaOrigemFiltro)) {
+      _remessaOrigemFiltro = 'TODAS';
+    }
+    const validos = _remessaOrigemFiltro === 'TODAS'
+      ? validosPorModalidade
+      : validosPorModalidade.filter(v => String(v.origem_titulo_id || v.db_id || v.numero_doc || '-') === _remessaOrigemFiltro);
+
+    // Detecta pagamentos repetidos (mesmo favorecido + mesmo valor) na visualização atual
+    const freqDupMap = new Map();
+    validos.forEach(v => {
+      const kDup = `${String(v.fornecedor || '').trim().toUpperCase()}::${Number(v.valor || 0).toFixed(2)}`;
+      freqDupMap.set(kDup, (freqDupMap.get(kDup) || 0) + 1);
+    });
+    const qtdRepetidos = Array.from(freqDupMap.values()).filter(n => n > 1).length;
+
+    const boxOrigens = document.getElementById('rem-filtro-origens');
+    if (boxOrigens) {
+      if (origensMap.size >= 2 || qtdRepetidos > 0) {
+        const corPillNat = (rot) => {
+          const u = String(rot || '').toUpperCase();
+          if (u.includes('RESCIS')) return { bg: '#ffe4e6', bd: '#fda4af', fg: '#9f1239' };
+          if (u.includes('BONIF') || u.includes('CORRID')) return { bg: '#ede9fe', bd: '#c4b5fd', fg: '#5b21b6' };
+          if (u.includes('13')) return { bg: '#dbeafe', bd: '#93c5fd', fg: '#1e40af' };
+          if (u.includes('FERIAS') || u.includes('FÉRIAS')) return { bg: '#fef3c7', bd: '#fcd34d', fg: '#92400e' };
+          return { bg: '#f1f5f9', bd: '#cbd5e1', fg: '#334155' };
+        };
+        const btnTodos = `
+          <button type="button" onclick="selecionarOrigemRemessa('TODAS')" style="border:1.5px solid ${_remessaOrigemFiltro === 'TODAS' ? '#4c1d95' : '#cbd5e1'};background:${_remessaOrigemFiltro === 'TODAS' ? '#4c1d95' : '#fff'};color:${_remessaOrigemFiltro === 'TODAS' ? '#fff' : '#334155'};padding:3px 9px;border-radius:999px;font-size:10.5px;font-weight:700;cursor:pointer;">
+            Todos os Lançamentos (${origensMap.size})
+          </button>
+        `;
+        const btnsOrigens = Array.from(origensMap.values()).map(o => {
+          const ativo = _remessaOrigemFiltro === o.id;
+          const c = corPillNat(o.rotulo);
+          return `
+            <button type="button" onclick="selecionarOrigemRemessa('${escapeHtml(o.id)}')" title="${escapeHtml(o.desc)}" style="border:1.5px solid ${ativo ? c.fg : c.bd};background:${ativo ? c.fg : c.bg};color:${ativo ? '#fff' : c.fg};padding:3px 9px;border-radius:999px;font-size:10.5px;font-weight:700;cursor:pointer;">
+              ${escapeHtml(o.rotulo)} • ${escapeHtml(o.doc)} (${o.qtd} • ${formatarMoeda(o.total)})
+            </button>
+          `;
+        }).join('');
+        const warnDupHtml = qtdRepetidos > 0
+          ? `<span style="margin-left:auto;background:#fef2f2;border:1px solid #fca5a5;color:#b91c1c;padding:2px 8px;border-radius:999px;font-size:10px;font-weight:800;">⚠️ ${qtdRepetidos} pagamento(s) repetido(s) nesta seleção (desmarque se duplicado)</span>`
+          : '';
+        boxOrigens.style.display = 'flex';
+        boxOrigens.innerHTML = `<span style="font-size:10px;font-weight:800;color:#4c1d95;text-transform:uppercase;">Lançamentos:</span>` + btnTodos + btnsOrigens + warnDupHtml;
+      } else {
+        boxOrigens.style.display = 'none';
+        boxOrigens.innerHTML = '';
+      }
+    }
 
     document.getElementById('rem-qtd-validos').textContent = String(validos.length);
     document.getElementById('rem-qtd-rejeitados').textContent = String(rej.length);
@@ -24995,12 +25075,29 @@
         `;
         const rowsFilial = g.itens.map(v => {
           const dtBr = v.dt_vencimento ? v.dt_vencimento.split('-').reverse().join('/') : '-';
+          const rotNat = String(v.finalidade_itau_rotulo || '').trim();
+          const rotUp = rotNat.toUpperCase();
+          const badgeNatCor = rotUp.includes('RESCIS')
+            ? 'background:#ffe4e6;color:#9f1239;border:1px solid #fda4af;'
+            : (rotUp.includes('BONIF') || rotUp.includes('CORRID')
+              ? 'background:#ede9fe;color:#5b21b6;border:1px solid #c4b5fd;'
+              : (rotUp.includes('13')
+                ? 'background:#dbeafe;color:#1e40af;border:1px solid #93c5fd;'
+                : 'background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;'));
+          const kDup = `${String(v.fornecedor || '').trim().toUpperCase()}::${Number(v.valor || 0).toFixed(2)}`;
+          const freqDup = freqDupMap.get(kDup) || 1;
           return `
-            <tr style="border-top:1px solid #e2e8f0;">
+            <tr style="border-top:1px solid #e2e8f0;${freqDup > 1 ? 'background:#fffbeb;' : ''}">
               <td style="padding:6px 8px;"><input type="checkbox" class="rem-item-chk" data-filidx="${gIdx}" value="${escapeHtml(v.id)}" data-valor="${Number(v.valor || 0)}" checked onchange="recalcularTotalSelecionadoRemessa()"></td>
               <td style="padding:6px 8px;white-space:nowrap;">${escapeHtml(dtBr)}</td>
-              <td style="padding:6px 8px;font-family:monospace;">${escapeHtml(v.numero_doc || '-')}</td>
-              <td style="padding:6px 8px;font-weight:600;color:#0f172a;">${escapeHtml(v.fornecedor || '-')}</td>
+              <td style="padding:6px 8px;font-family:monospace;" title="${escapeHtml(v.origem_titulo_desc || v.categoria || '')}">
+                <div>${escapeHtml(v.numero_doc || '-')}</div>
+                ${rotNat ? `<span style="display:inline-block;margin-top:2px;padding:0 5px;border-radius:3px;font-family:sans-serif;font-size:9px;font-weight:700;${badgeNatCor}">${escapeHtml(rotNat)}</span>` : ''}
+              </td>
+              <td style="padding:6px 8px;font-weight:600;color:#0f172a;">
+                ${escapeHtml(v.fornecedor || '-')}
+                ${freqDup > 1 ? `<span style="display:inline-block;margin-left:5px;background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;padding:0 5px;border-radius:3px;font-size:9px;font-weight:800;">⚠️ ${freqDup}x igual</span>` : ''}
+              </td>
               <td style="padding:6px 8px;"><span style="background:#e0f2fe;color:#0369a1;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:700;">${escapeHtml(v.identificador_pgto || v.rotulo_lote)}</span></td>
               <td style="padding:6px 8px;text-align:right;font-weight:700;">${formatarMoeda(v.valor)}</td>
             </tr>
@@ -25121,7 +25218,7 @@
         conta_bancaria_id: document.getElementById('rem-conta-select')?.value || null,
         data_pagamento: document.getElementById('rem-data-pgto')?.value || null,
         titulo_ids: ids,
-        finalidade_itau: Number(document.getElementById('rem-itau-finalidade')?.value || 6),
+        finalidade_itau: parseInt(document.getElementById('rem-itau-finalidade')?.value ?? '0', 10),
       };
       const resp = await apiFetch(`${API_BASE}/remessa/itau-planilha-salarios`, {
         method: 'POST',

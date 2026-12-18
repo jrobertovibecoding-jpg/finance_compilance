@@ -414,3 +414,110 @@ def test_gravar_lote_corridinha_bonificacao_pix_e_preview_cnab(client):
     tipos_lote = {v["fornecedor"]: v["tipo_lote"] for v in p_data["validos"]}
     assert tipos_lote["ANA PAULA SANTANA"] == "PIX_CHAVE"
     assert tipos_lote["ELMA GUEDES DA SILVA"] == "FOLHA_CREDITO_CC"
+
+
+def test_remessa_mista_bonificacao_e_rescisao_finalidade_automatica(client):
+    import io
+    import openpyxl
+
+    reg = client.post(
+        "/api/v2/auth/register-tenant",
+        json={
+            "nome_empresa": "LALUA MISTO TEST",
+            "cnpj": "10436619000105",
+            "is_bpo_partner": False,
+            "admin_nome": "Roberto",
+            "admin_email": "misto_remessa@boah.com.br",
+            "admin_senha": "SenhaEnterprise@2026",
+        },
+    ).json()
+    hdr = {"Authorization": f"Bearer {reg['access_token']}"}
+    assert client.post("/api/v2/centros-custo/padronizar-estrutura", headers=hdr).status_code == 200
+
+    for nome, cpf, banco in [
+        ("CARLA PATRICIA FRANCA ALMEIDA", "92282172515", "ag: 0705 c/c: 25458-9"),
+        ("CAROLINE MENEZES DOS SANTOS", "05793201548", "ag: 4756 c/c: 01075-9"),
+    ]:
+        r_f = client.post(
+            "/api/v2/erp/fornecedores",
+            headers=hdr,
+            json={
+                "razao_social": nome,
+                "cnpj_cpf": cpf,
+                "tipo": "COLABORADOR",
+                "categoria_padrao": "Boah - Horto",
+                "dados_banco": banco,
+            },
+        )
+        assert r_f.status_code == 200, r_f.text
+
+    # Grava 1 lote de Bonificação (22101) e 1 lote de Rescisão (21410) na mesma data
+    r_lotes = client.post(
+        "/api/v2/erp/pessoal/gravar-lotes",
+        headers=hdr,
+        json={
+            "lotes": [
+                {
+                    "filial": "Boah - Horto",
+                    "categoria": "22101 - Bonificação / Premiação",
+                    "descricao": "Corridinha da Semana",
+                    "numero_doc": "CORR-181226",
+                    "vencimento": "2026-12-18",
+                    "forma_pgto": "FOLHA ITAÚ (C/C)",
+                    "colaboradores": [{
+                        "nome": "CARLA PATRICIA FRANCA ALMEIDA",
+                        "cpf": "92282172515",
+                        "filial": "Boah - Horto",
+                        "valor": 250.0,
+                        "dados_banco": "ag: 0705 c/c: 25458-9",
+                    }],
+                },
+                {
+                    "filial": "Boah - Horto",
+                    "categoria": "21410 - Rescisão",
+                    "descricao": "Rescisão Colaboradora",
+                    "numero_doc": "DP-20261218",
+                    "vencimento": "2026-12-18",
+                    "forma_pgto": "FOLHA ITAÚ (C/C)",
+                    "colaboradores": [{
+                        "nome": "CAROLINE MENEZES DOS SANTOS",
+                        "cpf": "05793201548",
+                        "filial": "Boah - Horto",
+                        "valor": 788.32,
+                        "dados_banco": "ag: 4756 c/c: 01075-9",
+                    }],
+                },
+            ]
+        },
+    )
+    assert r_lotes.status_code == 200, r_lotes.text
+    ids = [t["id"] for t in r_lotes.json()["titulos"]]
+
+    prev = client.post(
+        "/api/v2/erp/remessa/preview",
+        headers=hdr,
+        json={"data_pagamento": "2026-12-18", "todos_pendentes": False, "titulo_ids": ids},
+    )
+    assert prev.status_code == 200, prev.text
+    validos = {v["fornecedor"]: v for v in prev.json()["validos"]}
+    assert validos["CARLA PATRICIA FRANCA ALMEIDA"]["finalidade_itau_auto"] == 14
+    assert validos["CARLA PATRICIA FRANCA ALMEIDA"]["finalidade_itau_rotulo"] == "Bonificação"
+    assert validos["CAROLINE MENEZES DOS SANTOS"]["finalidade_itau_auto"] == 10
+    assert validos["CAROLINE MENEZES DOS SANTOS"]["finalidade_itau_rotulo"] == "Rescisão"
+
+    xlsx = client.post(
+        "/api/v2/erp/remessa/itau-planilha-salarios",
+        headers=hdr,
+        json={
+            "data_pagamento": "2026-12-18",
+            "todos_pendentes": False,
+            "titulo_ids": ids,
+            "finalidade_itau": 0,
+        },
+    )
+    assert xlsx.status_code == 200, xlsx.text
+    wb = openpyxl.load_workbook(io.BytesIO(xlsx.content))
+    ws = wb.active
+    por_nome = {row[3]: row[5] for row in ws.iter_rows(values_only=True)}
+    assert por_nome["CARLA PATRICIA FRANCA ALMEIDA"] == 14
+    assert por_nome["CAROLINE MENEZES DOS SANTOS"] == 10
