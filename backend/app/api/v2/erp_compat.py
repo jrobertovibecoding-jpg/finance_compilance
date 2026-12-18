@@ -963,6 +963,16 @@ def compat_listar_titulos(
         n_situacao = "BAIXADO" if is_pago else "ABERTO"
         cc_label = pc_map.get(t.plano_conta_id or "") or cc_map.get(t.centro_custo_id or "") or "Geral"
         rats_t = rateios_map.get(t.id, [])
+        itens_t = itens_map.get(t.id, [])
+        itens_colab_t = [it for it in itens_t if str(it.unidade or "").upper() == "FOLHA_COLAB"]
+        fav_exibir = t.favorecido_nome
+        if (t.tipo_documento or "").upper() == "FOLHA_LOTE" and len(itens_colab_t) >= 2:
+            fav_norm = _norm_nome_forn(fav_exibir or "")
+            nomes_col = {_norm_nome_forn(it.descricao or "") for it in itens_colab_t if (it.descricao or "").strip()}
+            eh_op_ext = any(op in (fav_exibir or "").upper() for op in ("TICKET", "SALVADOR", "TRANSCARD", "METROPASSE", "CAIXA", "FGTS", "INSS", "DARF", "SIND", "SST", "RIOMED"))
+            if not eh_op_ext and fav_norm and fav_norm in nomes_col:
+                desc_base = (t.descricao or "").split("•")[0].split("|")[0].strip()
+                fav_exibir = desc_base or f"Lote Multi-Beneficiários ({len(itens_colab_t)} ganhadores)"
 
         saida.append({
             "id": f"NOTA_{t.id}",
@@ -996,7 +1006,7 @@ def compat_listar_titulos(
             "cod_operacao": t.cod_operacao or "1.933 - Aquisição de serviço tributado pelo ISSQN",
             "cnae": t.cnae or "",
             "item_lc116": t.item_lc116 or "",
-            "favorecido": t.favorecido_nome,
+            "favorecido": fav_exibir,
             "cnpj": t.favorecido_doc or "",
             "vencimento": t.dt_vencimento.isoformat(),
             "valor": float(to_dec(t.valor_liquido)),
@@ -5706,10 +5716,17 @@ def compat_gravar_lotes_pessoal(
             cc_obj, _ = _resolver_plano_e_ccusto(db, ctx.tenant_id, emp_alvo.id, cat_label)
 
         desc_custom = (lote.descricao or "").strip()
+        fav_raw = (lote.favorecido or "").strip()[:200]
+        if len(colabs_validos) >= 2 and fav_raw:
+            fav_norm_chk = _norm_nome_forn(fav_raw)
+            nomes_lote_chk = {_norm_nome_forn(c.nome) for c in colabs_validos if (c.nome or "").strip()}
+            eh_op_ext_lote = any(op in fav_raw.upper() for op in ("TICKET", "SALVADOR", "TRANSCARD", "METROPASSE", "CAIXA", "FGTS", "INSS", "DARF", "SIND", "SST", "RIOMED"))
+            if not eh_op_ext_lote and fav_norm_chk in nomes_lote_chk:
+                fav_raw = ""
         fav_nome = (
-            (lote.favorecido or "").strip()[:200]
+            fav_raw
             or (desc_custom[:200] if desc_custom else "")
-            or f"{lote.categoria.split(' - ')[-1].strip()} — {lote.filial}".strip()[:200]
+            or f"{lote.categoria.split(' - ')[-1].strip()} — {lote.filial} ({len(colabs_validos)} benef.)".strip()[:200]
         )
         num_tx = f"DP-{uuid.uuid4().hex[:8].upper()}"
         cat_upper = (lote.categoria or "").upper()

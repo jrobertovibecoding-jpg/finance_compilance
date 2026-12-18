@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" class="jr-booting">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -14,6 +14,74 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="JR FinCloud">
   <title>JR FinCloud — Plataforma de Gestão Financeira</title>
+  <style id="jr-boot-css">
+    html.jr-booting .window-frame {
+      opacity: 0 !important;
+      pointer-events: none !important;
+    }
+    #jr-boot-shell {
+      display: none;
+    }
+    html.jr-booting #jr-boot-shell {
+      display: flex;
+      position: fixed;
+      inset: 0;
+      z-index: 99999;
+      background: #f8fafc;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    #jr-boot-sidebar {
+      width: 228px;
+      min-width: 228px;
+      background: #0f172a;
+      border-right: 1px solid #1e293b;
+      padding: 15px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    #jr-boot-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+    }
+    #jr-boot-mark {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, #10b981, #047857);
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 900;
+      font-size: 12.5px;
+    }
+    #jr-boot-main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      background: #f8fafc;
+    }
+    #jr-boot-topbar {
+      height: 56px;
+      background: #ffffff;
+      border-bottom: 1px solid #e2e8f0;
+      display: flex;
+      align-items: center;
+      padding: 0 24px;
+      color: #0f172a;
+      font-weight: 700;
+      font-size: 14px;
+    }
+  </style>
+  <script>
+    setTimeout(function () {
+      document.documentElement.classList.remove('jr-booting');
+    }, 2500);
+  </script>
   <style>
     :root {
       --brand-green-translucent: rgba(16, 185, 129, 0.16);
@@ -912,6 +980,21 @@
 </head>
 <body>
 
+<div id="jr-boot-shell" aria-hidden="true">
+  <aside id="jr-boot-sidebar">
+    <div id="jr-boot-brand">
+      <div id="jr-boot-mark">JR</div>
+      <div>
+        <div style="font-size:14px;font-weight:800;color:#fff;line-height:1.15;">JR FinCloud</div>
+        <div style="font-size:10px;color:#94a3b8;font-weight:500;">Pagar • Receber • CFO</div>
+      </div>
+    </div>
+  </aside>
+  <div id="jr-boot-main">
+    <div id="jr-boot-topbar">Contas a Pagar</div>
+  </div>
+</div>
+
 <div class="window-frame">
 
   <!-- BARRA DE FERRAMENTAS SUPERIOR -->
@@ -1045,7 +1128,7 @@
     </div>
 
     <!-- ==================== ABA 1: IDENTIFICAÇÃO DO DOCUMENTO ==================== -->
-    <div id="aba-geral" class="tab-content active">
+    <div id="aba-geral" class="tab-content">
       <!-- IMPORTADOR INTELIGENTE DE XML (NF-e PRODUTO & NFS-e SERVIÇO) -->
       <div id="box-importar-xml-nf"
            ondragover="event.preventDefault(); this.style.borderColor='#0284c7'; this.style.background='#e0f2fe';"
@@ -1467,7 +1550,7 @@
     </div>
 
     <!-- ==================== ABA 2 (EX-ABA 3): CONTAS A PAGAR ==================== -->
-    <div id="aba-financeiro" class="tab-content">
+    <div id="aba-financeiro" class="tab-content active">
       <fieldset>
         <legend>Grade de Títulos no Contas a Pagar (Desmembramento Automático)</legend>
         <!-- REGUA DA AGENDA FINANCEIRA DE VENCIMENTOS -->
@@ -4225,8 +4308,8 @@
           <input type="text" id="dp-man-descricao" placeholder="Ex: Corridinha da Semana (14/12 a 20/12) ou Meta Black Friday" style="width: 100%; padding: 5px 7px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px;">
         </div>
         <div>
-          <label style="display: block; font-size: 10px; font-weight: 700; color: #334155;">Favorecido (vazio p/ Folha/Corridinha, ou operadora)</label>
-          <input type="text" id="dp-man-favorecido" placeholder="Ex: TICKET SERVICOS SA ou deixe vazio p/ Campanha" style="width: 100%; padding: 5px 7px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px;">
+          <label style="display: block; font-size: 10px; font-weight: 700; color: #334155;">Favorecido (só operadora única; deixe vazio p/ vários ganhadores)</label>
+          <input type="text" id="dp-man-favorecido" autocomplete="off" placeholder="Só p/ Ticket / Salvadorcard (vazio = Campanha/Lote)" style="width: 100%; padding: 5px 7px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px;">
         </div>
         <div>
           <label style="display: block; font-size: 10px; font-weight: 700; color: #334155;">Filial Principal</label>
@@ -15679,13 +15762,28 @@
       const badgeFormaBg = formaUp.includes('PIX') ? '#dcfce7' : (formaUp.includes('BOL') ? '#dbeafe' : '#f1f5f9');
       const badgeFormaCor = formaUp.includes('PIX') ? '#15803d' : (formaUp.includes('BOL') ? '#1e40af' : '#334155');
       const isSelecionado = window._titulosSelecionadosIds.has(String(item.id));
+      const itensColabGrid = Array.isArray(item.itens)
+        ? item.itens.filter(it => String(it.unidade || '').toUpperCase() === 'FOLHA_COLAB')
+        : [];
+      let favExibirGrid = String(item.favorecido || '-');
+      if (itensColabGrid.length >= 2) {
+        const favNormGrid = favExibirGrid.trim().toUpperCase();
+        const ehOpExtGrid = /TICKET|SALVADOR|TRANSCARD|METROPASSE|CAIXA|FGTS|INSS|DARF|SIND|SST|RIOMED/.test(favNormGrid);
+        const bateColab = itensColabGrid.some(it => String(it.descricao || '').trim().toUpperCase() === favNormGrid);
+        if (!ehOpExtGrid && bateColab) {
+          favExibirGrid = String(item.descricao || '').split('•')[0].split('|')[0].trim() || `Lote Multi-Beneficiários (${itensColabGrid.length} ganhadores)`;
+        }
+      }
+
       const tipoBadgeHtml = (item.tipo_doc === 'DOMINGO_FERIADO' || (item.tipo_doc && item.tipo_doc.includes('21412')) || (item.numero_doc && String(item.numero_doc).startsWith('DOM-')) || (item.descricao && item.descricao.toUpperCase().includes('DOMINGO')) || (item.descricao && item.descricao.toUpperCase().includes('FERIADO')))
         ? `<span class="tag-tipo" style="background: #fef3c7; color: #b45309; border: 1px solid #fde68a;">DOM / FER</span>`
         : (item.tipo_doc === 'GFD' || /^GFD-/i.test(String(item.numero_doc || ''))
           ? `<span class="tag-tipo" style="background: #dcfce7; color: #166534; border: 1px solid #86efac;">GFD FGTS</span>`
-          : (item.tipo_doc === 'FOLHA'
-            ? `<span class="tag-tipo" style="background: #ede9fe; color: #5b21b6; border: 1px solid #ddd6fe;">FOLHA</span>`
-            : `<span class="tag-tipo ${isForn ? (item.tipo_doc === 'NFSE' ? 'tag-fornecedor' : 'tag-sem-nf') : 'tag-imposto'}">${isForn ? (item.tipo_doc === 'NFSE' ? 'PRESTADOR' : (item.tipo_doc || 'DESPESA')) : (item.tipo || '').replace('IMPOSTO_', '')}</span>`));
+          : (item.tipo_doc === 'FOLHA_LOTE' && /22101|BONIFIC|CORRIDINH|PREMIA/i.test(`${item.ccusto || ''} ${item.descricao || ''}`)
+            ? `<span class="tag-tipo" style="background: #f5f3ff; color: #6d28d9; border: 1px solid #c4b5fd;">BONIF. LOTE</span>`
+            : (item.tipo_doc === 'FOLHA' || item.tipo_doc === 'FOLHA_LOTE'
+              ? `<span class="tag-tipo" style="background: #ede9fe; color: #5b21b6; border: 1px solid #ddd6fe;">${item.tipo_doc === 'FOLHA_LOTE' ? 'FOLHA LOTE' : 'FOLHA'}</span>`
+              : `<span class="tag-tipo ${isForn ? (item.tipo_doc === 'NFSE' ? 'tag-fornecedor' : 'tag-sem-nf') : 'tag-imposto'}">${isForn ? (item.tipo_doc === 'NFSE' ? 'PRESTADOR' : (item.tipo_doc || 'DESPESA')) : (item.tipo || '').replace('IMPOSTO_', '')}</span>`)));
 
       tr.style.cursor = 'pointer';
       tr.title = 'Clique na linha para abrir detalhes, copiar PIX/Boleto, editar, repetir ou imprimir';
@@ -15705,8 +15803,8 @@
 
         <!-- 3. Favorecido / CNPJ -->
         <td>
-          <strong style="color: #0f172a; font-size: 11.5px; display: block; line-height: 1.25;">${escapeHtml(item.favorecido || '-')}</strong>
-          <span style="font-family: monospace; font-size: 10px; color: #334155;">${escapeHtml(formatarCnpjCpf(item.cnpj))}</span>
+          <strong style="color: #0f172a; font-size: 11.5px; display: block; line-height: 1.25;">${escapeHtml(favExibirGrid)}</strong>
+          <span style="font-family: monospace; font-size: 10px; color: #334155;">${escapeHtml(formatarCnpjCpf(item.cnpj))}</span>${itensColabGrid.length >= 2 ? `<span style="display:inline-block;margin-left:5px;background:#f5f3ff;color:#5b21b6;border:1px solid #ddd6fe;padding:0 5px;border-radius:3px;font-size:9.5px;font-weight:700;">👥 ${itensColabGrid.length} benef.</span>` : ''}
         </td>
 
         <!-- 4. Descrição & Pgto (compacto) -->
@@ -25746,8 +25844,16 @@
     if (!_dpManualColabs.length) { alert('Inclua pelo menos 1 beneficiário no lote.'); return; }
     const cat = document.getElementById('dp-man-categoria')?.value || '22101 - Bonificação / Premiação';
     const forma = document.getElementById('dp-man-forma')?.value || 'FOLHA ITAÚ (C/C)';
-    const fav = (document.getElementById('dp-man-favorecido')?.value || '').trim();
+    let fav = (document.getElementById('dp-man-favorecido')?.value || '').trim();
     const descCustom = (document.getElementById('dp-man-descricao')?.value || '').trim();
+    if (_dpManualColabs.length >= 2 && fav) {
+      const ehOpExterna = /TICKET|SALVADOR|TRANSCARD|METROPASSE|CAIXA|FGTS|INSS|DARF|SIND|SST|RIOMED/i.test(fav);
+      const favNorm = _normTextoPessoal(fav);
+      const bateColab = _dpManualColabs.some(c => _normTextoPessoal(c.nome) === favNorm);
+      if (!ehOpExterna && (bateColab || /FOLHA|^PIX$/i.test(forma.trim()))) {
+        fav = '';
+      }
+    }
     const fil = document.getElementById('dp-man-filial')?.value || 'Rateio Multi-Filial';
     const linhaDig = (document.getElementById('dp-man-linha-dig')?.value || '').trim();
     const doc = (document.getElementById('dp-man-doc')?.value || '').trim() || `DP-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`;
@@ -25783,7 +25889,7 @@
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(data.detail || 'Erro ao gravar lote');
       _dpManualColabs = [];
-      ['dp-man-doc', 'dp-man-descricao', 'dp-man-linha-dig', 'dp-man-colab-input', 'dp-man-colab-obs', 'dp-man-colab-valor'].forEach(id => {
+      ['dp-man-doc', 'dp-man-descricao', 'dp-man-favorecido', 'dp-man-linha-dig', 'dp-man-colab-input', 'dp-man-colab-obs', 'dp-man-colab-valor'].forEach(id => {
         const elMan = document.getElementById(id);
         if (elMan) elMan.value = '';
       });
@@ -28233,6 +28339,6 @@
 <script src="/retencoes_guias_module.js?v=20261215"></script>
 <script src="/encargos_pessoal_module.js?v=20261215b"></script>
 <script src="/receber_module.js?v=20261215"></script>
-<script src="/ui_modern_shell.js?v=20261215c"></script>
+<script src="/ui_modern_shell.js?v=20261218a"></script>
 </body>
 </html>

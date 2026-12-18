@@ -695,13 +695,14 @@
       window.__jrTrocarAbaWrapped = true;
     }
 
-    setTimeout(() => {
-      if (typeof window.trocarAba === "function") {
-        window.trocarAba("aba-financeiro");
-      } else {
-        atualizarCabecalho("aba-geral");
-      }
-    }, 120);
+    if (typeof window.trocarAba === "function") {
+      window.trocarAba("aba-financeiro");
+    } else {
+      atualizarCabecalho("aba-geral");
+    }
+    document.documentElement.classList.remove("jr-booting");
+    const bootShell = document.getElementById("jr-boot-shell");
+    if (bootShell) bootShell.remove();
   }
 
   if (document.readyState === "loading") {

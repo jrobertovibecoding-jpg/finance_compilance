@@ -357,6 +357,7 @@ def test_gravar_lote_corridinha_bonificacao_pix_e_preview_cnab(client):
                 "filial": "Rateio Multi-Filial",
                 "ccusto": "Rateio Multi-Filial",
                 "categoria": "22101 - Bonificação / Premiação",
+                "favorecido": "ANA PAULA SANTANA",
                 "descricao": "Corridinha da Semana (14/12 a 20/12)",
                 "numero_doc": "CORR-181226",
                 "vencimento": "2026-12-20",
@@ -395,6 +396,7 @@ def test_gravar_lote_corridinha_bonificacao_pix_e_preview_cnab(client):
 
     tits = client.get("/api/v2/erp/titulos", headers=hdr).json()["titulos"]
     t_corr = next(t for t in tits if t["numero_doc"] == "CORR-181226")
+    assert t_corr["favorecido"] == "Corridinha da Semana (14/12 a 20/12)"
     assert "Corridinha da Semana" in t_corr["descricao"]
     assert "22101" in t_corr["ccusto"]
     assert len(t_corr["itens"]) == 2
