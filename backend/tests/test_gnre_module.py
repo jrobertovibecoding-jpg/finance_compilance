@@ -1405,6 +1405,197 @@ def test_emitir_persiste_recibo_incrementalmente_por_uf(client, monkeypatch):
     assert rj_pos["status"] == "PROCESSANDO"
 
 
+def test_reabrir_e_excluir_guias_lancadas_estorna_titulo_aberto(client):
+    """
+    Valida correção de vencimento (reabrir) e exclusão (individual/lote) mesmo quando
+    a guia já foi lançada no Contas a Pagar em aberto, bloqueando apenas títulos pagos.
+    """
+    import uuid
+    from datetime import date
+    from app.db.models import GnreGuia, Titulo
+    from app.db.session import get_sessionmaker, set_rls_context
+
+    reg = client.post(
+        "/api/v2/auth/register-tenant",
+        json={
+            "nome_empresa": "LALUA Reabrir Excluir",
+            "cnpj": "10436619000105",
+            "is_bpo_partner": False,
+            "admin_nome": "Roberto Reabrir",
+            "admin_email": "roberto.reabrir@boah.com.br",
+            "admin_senha": "SenhaEnterprise@2026",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    reg_json = reg.json()
+    tenant_id = reg_json["tenant"]["id"]
+    headers = {"Authorization": f"Bearer {reg_json['access_token']}"}
+
+    emp_resp = client.get("/api/v2/titulos", headers=headers)
+    assert emp_resp.status_code == 200
+
+    from app.db.models import Empresa
+
+    g_aberta_id = str(uuid.uuid4())
+    g_sp_id = str(uuid.uuid4())
+    g_paga_id = str(uuid.uuid4())
+    t_aberta_id = str(uuid.uuid4())
+    t_paga_id = str(uuid.uuid4())
+
+    db = get_sessionmaker()()
+    try:
+        set_rls_context(db, tenant_id)
+        emp = db.query(Empresa).filter(Empresa.tenant_id == tenant_id).first()
+        assert emp is not None
+
+        db.add_all([
+            Titulo(
+                id=t_aberta_id,
+                tenant_id=tenant_id,
+                empresa_id=emp.id,
+                tipo_movimento="PAGAR",
+                tipo_documento="GNRE",
+                numero_documento="GNRE-RJ-NF8001",
+                favorecido_nome="SEFAZ-RJ (GNRE)",
+                dt_emissao=date(2026, 12, 18),
+                dt_vencimento=date(2026, 12, 18),
+                valor_bruto=Decimal("50.00"),
+                valor_liquido=Decimal("50.00"),
+                status="PENDENTE",
+                conciliado=False,
+                forma_pgto="GUIA",
+            ),
+            Titulo(
+                id=t_paga_id,
+                tenant_id=tenant_id,
+                empresa_id=emp.id,
+                tipo_movimento="PAGAR",
+                tipo_documento="GNRE",
+                numero_documento="GNRE-MG-NF8002",
+                favorecido_nome="SEFAZ-MG (GNRE)",
+                dt_emissao=date(2026, 12, 18),
+                dt_vencimento=date(2026, 12, 18),
+                valor_bruto=Decimal("70.00"),
+                valor_liquido=Decimal("70.00"),
+                status="PAGO",
+                conciliado=True,
+                forma_pgto="GUIA",
+            ),
+        ])
+        db.flush()
+
+        db.add_all([
+            GnreGuia(
+                id=g_aberta_id,
+                tenant_id=tenant_id,
+                tipo_guia="GNRE",
+                uf_favorecida="RJ",
+                codigo_receita="100102",
+                emit_cnpj="10436619000105",
+                emit_razao="LALUA COMERCIO DE MODAS EIRELI",
+                emit_uf="BA",
+                dest_nome="Cliente Aberto",
+                numero_nf="8001",
+                chave_nfe="29261210436619000105550020000080011000008001",
+                data_emissao_nf="2026-12-18",
+                valor_difal=Decimal("50.00"),
+                valor_fcp=Decimal("0.00"),
+                valor_total=Decimal("50.00"),
+                dt_vencimento="2026-12-18",
+                dt_pagamento="2026-12-18",
+                recibo_lote="REC-ERR-8001",
+                codigo_barras="85800000000500002912632450100000004203758001009",
+                linha_digitavel="85800000000500002912632450100000004203758001009",
+                status="LANCADO",
+                titulo_id=t_aberta_id,
+            ),
+            GnreGuia(
+                id=g_sp_id,
+                tenant_id=tenant_id,
+                tipo_guia="DARE_SP",
+                uf_favorecida="SP",
+                codigo_receita="100102",
+                emit_cnpj="10436619000105",
+                emit_razao="LALUA COMERCIO DE MODAS EIRELI",
+                emit_uf="BA",
+                dest_nome="Cliente SP",
+                numero_nf="8003",
+                chave_nfe="29261210436619000105550020000080031000008003",
+                data_emissao_nf="2026-12-18",
+                valor_difal=Decimal("30.00"),
+                valor_fcp=Decimal("0.00"),
+                valor_total=Decimal("30.00"),
+                dt_vencimento="2026-12-18",
+                dt_pagamento="2026-12-18",
+                status="EMITIDA",
+                codigo_barras="85820000000300002912632450100000004203758003009",
+            ),
+            GnreGuia(
+                id=g_paga_id,
+                tenant_id=tenant_id,
+                tipo_guia="GNRE",
+                uf_favorecida="MG",
+                codigo_receita="100102",
+                emit_cnpj="10436619000105",
+                emit_razao="LALUA COMERCIO DE MODAS EIRELI",
+                emit_uf="BA",
+                dest_nome="Cliente Pago",
+                numero_nf="8002",
+                chave_nfe="29261210436619000105550020000080021000008002",
+                data_emissao_nf="2026-12-18",
+                valor_difal=Decimal("70.00"),
+                valor_fcp=Decimal("0.00"),
+                valor_total=Decimal("70.00"),
+                dt_vencimento="2026-12-18",
+                dt_pagamento="2026-12-18",
+                status="LANCADO",
+                titulo_id=t_paga_id,
+            ),
+        ])
+        db.commit()
+    finally:
+        db.close()
+
+    # 1) Reabrir guia RJ (LANCADO em aberto) + SP (EMITIDA) + MG (PAGA -> bloqueada)
+    r_reabrir = client.post(
+        "/api/v2/gnre/reabrir",
+        headers=headers,
+        json={
+            "guia_ids": [g_aberta_id, g_sp_id, g_paga_id],
+            "dt_vencimento": "2026-12-21",
+        },
+    )
+    assert r_reabrir.status_code == 200, r_reabrir.text
+    d_reab = r_reabrir.json()
+    assert len(d_reab["reabertas"]) == 2
+    assert d_reab["titulos_estornados"] == 1
+    assert len(d_reab["erros"]) == 1
+    reab_por_id = {g["id"]: g for g in d_reab["reabertas"]}
+    assert reab_por_id[g_aberta_id]["status"] == "PENDENTE_EMISSAO"
+    assert reab_por_id[g_aberta_id]["dt_vencimento"] == "2026-12-21"
+    assert reab_por_id[g_aberta_id]["codigo_barras"] is None
+    assert reab_por_id[g_aberta_id]["titulo_id"] is None
+    assert reab_por_id[g_sp_id]["status"] == "AGUARDANDO_DARE_SP"
+
+    # 2) DELETE individual de guia paga continua bloqueado (409)
+    r_del_paga = client.delete(f"/api/v2/gnre/guias/{g_paga_id}", headers=headers)
+    assert r_del_paga.status_code == 409
+
+    # 3) Excluir em lote remove as 2 não pagas e preserva a paga
+    r_del_lote = client.post(
+        "/api/v2/gnre/excluir-lote",
+        headers=headers,
+        json={"guia_ids": [g_aberta_id, g_sp_id, g_paga_id]},
+    )
+    assert r_del_lote.status_code == 200, r_del_lote.text
+    assert r_del_lote.json()["excluidas"] == 2
+    assert len(r_del_lote.json()["erros"]) == 1
+
+    restantes = client.get("/api/v2/gnre/guias", headers=headers).json()["guias"]
+    assert [g["id"] for g in restantes] == [g_paga_id]
+
+
+
 
 
 

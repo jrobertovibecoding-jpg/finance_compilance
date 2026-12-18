@@ -71,6 +71,16 @@ class SincronizarMicrovixRequest(BaseModel):
     ignorar_ja_no_cp: bool = True
 
 
+class ReabrirGuiasRequest(BaseModel):
+    guia_ids: list[str] = Field(default_factory=list)
+    dt_vencimento: Optional[str] = Field(default=None, max_length=20)
+    dt_pagamento: Optional[str] = Field(default=None, max_length=20)
+
+
+class ExcluirLoteGuiasRequest(BaseModel):
+    guia_ids: list[str] = Field(default_factory=list)
+
+
 def _limpar_digitos(valor: Optional[str]) -> str:
     return re.sub(r"\D", "", str(valor or ""))
 
@@ -341,6 +351,53 @@ def _lancar_guia_como_titulo(
         ip=ip,
     )
     return titulo
+
+
+def _estornar_titulo_gnre_aberto(
+    db: Session,
+    tenant_id: str,
+    usuario: Any,
+    guia: GnreGuia,
+    ip: str = "",
+) -> bool:
+    """
+    Remove o título vinculado no Contas a Pagar caso ainda esteja em aberto (não pago/conciliado).
+    Retorna True se havia título e foi estornado, False se não havia vínculo.
+    """
+    if not guia.titulo_id:
+        return False
+    titulo = (
+        db.query(Titulo)
+        .filter(Titulo.id == guia.titulo_id, Titulo.tenant_id == tenant_id)
+        .first()
+    )
+    if not titulo:
+        guia.titulo_id = None
+        return False
+    if titulo.conciliado or titulo.status in ("PAGO", "CONCILIADO", "PARCIAL"):
+        raise ValueError(
+            f"NF {guia.numero_nf}: título {titulo.numero_documento} no Contas a Pagar já está "
+            f"{titulo.status}/conciliado e não pode ser removido automaticamente."
+        )
+    registrar_audit_v2(
+        db,
+        tenant_id,
+        usuario,
+        "ESTORNAR_TITULO_GNRE",
+        "titulos",
+        titulo.id,
+        dados_antes={
+            "guia_id": guia.id,
+            "numero_nf": guia.numero_nf,
+            "numero_documento": titulo.numero_documento,
+            "valor": float(titulo.valor_liquido or 0),
+        },
+        ip=ip,
+    )
+    db.delete(titulo)
+    db.flush()
+    guia.titulo_id = None
+    return True
 
 
 @router.get("/guias")
@@ -1362,11 +1419,12 @@ def excluir_guia_gnre(
     )
     if not guia:
         raise HTTPException(status_code=404, detail="Guia não encontrada.")
-    if guia.status == "LANCADO" and guia.titulo_id:
-        raise HTTPException(
-            status_code=400,
-            detail="Guia já lançada no Contas a Pagar. Estorne/exclua o título vinculado antes de remover a guia.",
-        )
+
+    ip = extrair_ip(request)
+    try:
+        titulo_estornado = _estornar_titulo_gnre_aberto(db, ctx.tenant_id, ctx.usuario, guia, ip=ip)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
 
     registrar_audit_v2(
         db,
@@ -1375,12 +1433,139 @@ def excluir_guia_gnre(
         "EXCLUIR_GNRE_GUIA",
         "gnre_guias",
         guia.id,
-        dados_antes={"numero_nf": guia.numero_nf, "uf": guia.uf_favorecida},
-        ip=extrair_ip(request),
+        dados_antes={
+            "numero_nf": guia.numero_nf,
+            "uf": guia.uf_favorecida,
+            "status": guia.status,
+            "titulo_estornado": titulo_estornado,
+        },
+        ip=ip,
     )
     db.delete(guia)
     db.commit()
-    return {"ok": True}
+    return {"ok": True, "titulo_estornado": titulo_estornado}
+
+
+@router.post("/excluir-lote")
+def excluir_guias_em_lote(
+    req: ExcluirLoteGuiasRequest,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    if not req.guia_ids:
+        raise HTTPException(status_code=400, detail="Selecione ao menos uma guia para excluir.")
+
+    guias = (
+        db.query(GnreGuia)
+        .filter(GnreGuia.tenant_id == ctx.tenant_id, GnreGuia.id.in_(req.guia_ids))
+        .all()
+    )
+    if not guias:
+        raise HTTPException(status_code=404, detail="Nenhuma guia encontrada.")
+
+    ip = extrair_ip(request)
+    excluidas = 0
+    titulos_estornados = 0
+    erros: list[dict[str, Any]] = []
+
+    for g in guias:
+        try:
+            if _estornar_titulo_gnre_aberto(db, ctx.tenant_id, ctx.usuario, g, ip=ip):
+                titulos_estornados += 1
+            db.delete(g)
+            excluidas += 1
+        except ValueError as exc:
+            erros.append({"guia_id": g.id, "numero_nf": g.numero_nf, "erro": str(exc)})
+
+    if excluidas:
+        registrar_audit_v2(
+            db,
+            ctx.tenant_id,
+            ctx.usuario,
+            "EXCLUIR_GNRE_LOTE",
+            "gnre_guias",
+            f"lote:{excluidas}",
+            dados_antes={"excluidas": excluidas, "titulos_estornados": titulos_estornados},
+            ip=ip,
+        )
+    db.commit()
+    return {"ok": True, "excluidas": excluidas, "titulos_estornados": titulos_estornados, "erros": erros}
+
+
+@router.post("/reabrir")
+def reabrir_guias_para_nova_data(
+    req: ReabrirGuiasRequest,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    """
+    Reabre guias emitidas/lançadas com data errada: estorna o título em aberto no Contas a Pagar,
+    limpa recibo/código de barras/PDF antigos e redefine o vencimento para nova emissão.
+    """
+    if not req.guia_ids:
+        raise HTTPException(status_code=400, detail="Selecione ao menos uma guia para alterar o vencimento.")
+
+    guias = (
+        db.query(GnreGuia)
+        .filter(GnreGuia.tenant_id == ctx.tenant_id, GnreGuia.id.in_(req.guia_ids))
+        .all()
+    )
+    if not guias:
+        raise HTTPException(status_code=404, detail="Nenhuma guia encontrada.")
+
+    dt_venc = _parse_data_iso(req.dt_vencimento, fallback=date.today())
+    dt_pag = _parse_data_iso(req.dt_pagamento, fallback=dt_venc)
+    dt_venc_iso = dt_venc.isoformat()
+    dt_pag_iso = dt_pag.isoformat()
+
+    ip = extrair_ip(request)
+    reabertas: list[dict[str, Any]] = []
+    titulos_estornados = 0
+    erros: list[dict[str, Any]] = []
+
+    for g in guias:
+        try:
+            if _estornar_titulo_gnre_aberto(db, ctx.tenant_id, ctx.usuario, g, ip=ip):
+                titulos_estornados += 1
+        except ValueError as exc:
+            erros.append({"guia_id": g.id, "numero_nf": g.numero_nf, "erro": str(exc)})
+            continue
+
+        venc_anterior = g.dt_vencimento
+        g.recibo_lote = None
+        g.numero_controle = None
+        g.codigo_barras = None
+        g.linha_digitavel = None
+        g.pdf_b64 = None
+        g.html_espelho = None
+        g.dt_vencimento = dt_venc_iso
+        g.dt_pagamento = dt_pag_iso
+        g.status = "AGUARDANDO_DARE_SP" if (g.uf_favorecida == "SP" or g.tipo_guia == "DARE_SP") else "PENDENTE_EMISSAO"
+        g.mensagem_sefaz = f"Reaberta p/ nova emissão em {dt_venc_iso} (anterior: {venc_anterior or '-'})."
+
+        registrar_audit_v2(
+            db,
+            ctx.tenant_id,
+            ctx.usuario,
+            "REABRIR_GNRE_GUIA",
+            "gnre_guias",
+            g.id,
+            dados_antes={"dt_vencimento": venc_anterior},
+            dados_depois={"dt_vencimento": dt_venc_iso, "status": g.status},
+            ip=ip,
+        )
+        reabertas.append(_guia_para_dict(g))
+
+    db.commit()
+    return {
+        "ok": True,
+        "reabertas": reabertas,
+        "titulos_estornados": titulos_estornados,
+        "dt_vencimento": dt_venc_iso,
+        "erros": erros,
+    }
 
 
 def _serializar_microvix_cfg(cfg: Optional[GnreMicrovixConfig]) -> dict[str, Any]:
