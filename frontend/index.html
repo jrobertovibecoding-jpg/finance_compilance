@@ -15551,6 +15551,7 @@
 
       // 2. Filtro pelos Botões de Tipo de Título
       if (filtroTipoTituloAtual === 'folha_feriados') {
+        const favUpper = String(item.favorecido || '').toUpperCase();
         const descUpper = String(item.descricao || '').toUpperCase();
         const histUpper = String(item.historico || '').toUpperCase();
         const tipoDocUpper = String(item.tipo_doc || '').toUpperCase();
@@ -15558,44 +15559,53 @@
         const numDocUpper = String(item.numero_doc || '').toUpperCase();
         const formaUpper = String(item.forma_pgto || '').toUpperCase();
         const solicUpper = String(item.solicitante || '').toUpperCase();
-        const tudoPessoal = `${tipoDocUpper} ${categoriaUpper} ${descUpper} ${histUpper} ${numDocUpper}`;
-        const ehFrete = tipoDocUpper === 'CTE' || categoriaUpper.includes('12112') || descUpper.includes('FRETE CT-E');
+        const qtdColabItens = Array.isArray(item.itens)
+          ? item.itens.filter(it => String(it.unidade || '').toUpperCase() === 'FOLHA_COLAB').length
+          : 0;
+        const tudoPessoal = `${tipoDocUpper} ${categoriaUpper} ${favUpper} ${descUpper} ${histUpper} ${numDocUpper}`;
+
+        const ehFreteOuPrestador =
+          tipoDocUpper === 'CTE' ||
+          categoriaUpper.includes('12112') ||
+          descUpper.includes('FRETE CT-E') ||
+          ((tipoDocUpper === 'NFSE' || tipoDocUpper === 'NFE') && qtdColabItens === 0 && !formaUpper.includes('FOLHA')) ||
+          /RIOMED|SST MAIS|BIOMED|EXAMES CLINIC|EXAMES CLÍNIC|21414/.test(tudoPessoal);
+
+        const ehTributoOuGuia =
+          (item.tipo && String(item.tipo).toUpperCase().startsWith('IMPOSTO_')) ||
+          ['GFD', 'DARF', 'GNRE', 'DAM', 'DAS', 'DAE', 'DARE', 'GUIA_TRIBUTO'].includes(tipoDocUpper) ||
+          /^(GFD-|DARF|GNRE|GPS-)/.test(numDocUpper) ||
+          (/\b(FGTS|DARF|IRRF|IRPJ|INSS|DCTFWEB|GNRE|CSRF|PIS\/COFINS|SIMPLES NACIONAL|21406|21407|21411|2230\d)\b/.test(tudoPessoal) && qtdColabItens === 0);
 
         const termosPessoal = [
           'DOMINGO', 'FERIADO', 'FOLHA', 'SALARIO', 'SALÁRIO', 'RESCISAO', 'RESCISÃO',
           'FERIAS', 'FÉRIAS', 'VALE TRANSPORTE', 'SALVADORCARD', 'TRANSCARD', 'METROPASSE',
-          'ALIMENTACAO', 'ALIMENTAÇÃO', 'TICKET SERVICOS', 'FGTS', 'INSS', 'IRRF', 'DCTFWEB', 'CONSIGNADO', 'PROLABORE', 'ADIANTAMENTO',
-          '13º', 'ESTAGIO', 'ESTÁGIO', 'SINDICATO', 'SINDECOLF', 'SST MAIS', 'EXAMES CLINICOS', 'EXAMES CLÍNICOS',
-          '12201', '12202', '12203', '12204', '12205', '12206', '12207', '12208',
-          '12209', '12210', '12211', '12212', '12213', '12214', '12215', '2140', '2141', '2142'
+          'ALIMENTACAO', 'ALIMENTAÇÃO', 'TICKET SERVICOS', 'CONSIGNADO', 'PROLABORE', 'PRÓ-LABORE',
+          'ADIANTAMENTO SALARIAL', '13º', 'ESTAGIO', 'ESTÁGIO', 'SINDICATO', 'SINDECOLF',
+          'BONIFICAC', 'BONIFICAÇ', 'CORRIDINHA', 'PREMIAC', 'PREMIAÇ',
+          '21401', '21402', '21403', '21404', '21405', '21409', '21410', '21412', '21416', '21417', '21418', '21421', '22101',
+          '12201', '12202', '12203', '12204', '12208'
         ];
 
-        const isFolhaOuFeriado = !ehFrete && (
-          item.tipo_doc === 'FOLHA' ||
-          item.tipo_doc === 'FOLHA_LOTE' ||
-          item.tipo_doc === 'DOMINGO_FERIADO' ||
-          item.tipo_doc === 'FERIAS' ||
-          item.tipo_doc === 'RESCISAO' ||
-          item.tipo_doc === 'GFD' ||
-          item.tipo_doc === 'PESSOAL_DP' ||
+        const temIndicadorFolha = (
+          qtdColabItens > 0 ||
+          ['FOLHA', 'FOLHA_LOTE', 'DOMINGO_FERIADO', 'FERIAS', 'RESCISAO', 'PESSOAL_DP'].includes(tipoDocUpper) ||
           formaUpper.includes('FOLHA') ||
           solicUpper === 'RH' ||
-          numDocUpper.startsWith('DOM-') ||
-          numDocUpper.startsWith('FOL-') ||
-          numDocUpper.startsWith('FER-') ||
-          numDocUpper.startsWith('RES-') ||
-          numDocUpper.startsWith('GFD-') ||
+          /^(DOM-|FOL-|FER-|RES-|CORR-|BONIF-)/.test(numDocUpper) ||
           termosPessoal.some(termo => tudoPessoal.includes(termo))
         );
+
+        const isFolhaOuFeriado = !ehFreteOuPrestador && !ehTributoOuGuia && temIndicadorFolha;
 
         if (!isFolhaOuFeriado) return false;
       } else if (filtroTipoTituloAtual === 'imposto') {
         const tipoDocImp = String(item.tipo_doc || '').toUpperCase();
-        const blobImp = `${tipoDocImp} ${item.favorecido || ''} ${item.descricao || ''} ${item.numero_doc || ''}`.toUpperCase();
+        const blobImp = `${tipoDocImp} ${item.ccusto || ''} ${item.categoria || ''} ${item.favorecido || ''} ${item.descricao || ''} ${item.numero_doc || ''}`.toUpperCase();
         const ehGuiaOuTributo =
           (item.tipo && item.tipo.startsWith('IMPOSTO_')) ||
           ['GFD', 'DARF', 'GNRE', 'DAM', 'DAS', 'DAE', 'DARE', 'GUIA_TRIBUTO'].includes(tipoDocImp) ||
-          ['FGTS', 'IRRF', 'INSS', 'DARF', 'DCTFWEB', 'CSRF', 'PIS/COFINS', 'GNRE', 'DIFAL'].some(k => blobImp.includes(k));
+          ['FGTS', 'GFD', 'IRRF', 'IRPJ', 'INSS', 'DARF', 'DCTFWEB', 'CSRF', 'PIS/COFINS', 'GNRE', 'DIFAL', '21406', '21407', '21411', '2230'].some(k => blobImp.includes(k));
         if (!ehGuiaOuTributo) return false;
       }
 
