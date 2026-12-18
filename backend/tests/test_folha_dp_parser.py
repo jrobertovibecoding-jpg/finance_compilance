@@ -306,3 +306,109 @@ def test_desempate_ocr_prefere_nome_limpo_e_bloqueia_total_empresa_como_colab(mo
     nomes_horto = [c["nome"] for c in horto["colaboradores"]]
     assert "TIFANY CASAES GUEDES DA FONSE" in nomes_horto
     assert "E ISS SN" not in nomes_horto
+
+
+def test_gravar_lote_corridinha_bonificacao_pix_e_preview_cnab(client):
+    reg = client.post(
+        "/api/v2/auth/register-tenant",
+        json={
+            "nome_empresa": "LALUA CORRIDINHA TEST",
+            "cnpj": "10436619000105",
+            "is_bpo_partner": False,
+            "admin_nome": "Roberto",
+            "admin_email": "corridinha@boah.com.br",
+            "admin_senha": "SenhaEnterprise@2026",
+        },
+    ).json()
+    hdr = {"Authorization": f"Bearer {reg['access_token']}"}
+    assert client.post("/api/v2/centros-custo/padronizar-estrutura", headers=hdr).status_code == 200
+
+    # Cadastra colaboradora sem PIX salvo ainda (somente CPF) e outra com C/C Itaú
+    r_f1 = client.post(
+        "/api/v2/erp/fornecedores",
+        headers=hdr,
+        json={
+            "razao_social": "ANA PAULA SANTANA",
+            "cnpj_cpf": "92282172515",
+            "tipo": "COLABORADOR",
+            "categoria_padrao": "Boah - Barra",
+        },
+    )
+    assert r_f1.status_code == 200, r_f1.text
+
+    r_f2 = client.post(
+        "/api/v2/erp/fornecedores",
+        headers=hdr,
+        json={
+            "razao_social": "ELMA GUEDES DA SILVA",
+            "cnpj_cpf": "05793201548",
+            "tipo": "COLABORADOR",
+            "categoria_padrao": "Boah - Horto",
+            "dados_banco": "ag: 0334 c/c: 37760-3",
+        },
+    )
+    assert r_f2.status_code == 200, r_f2.text
+
+    resp = client.post(
+        "/api/v2/erp/pessoal/gravar-lotes",
+        headers=hdr,
+        json={
+            "lotes": [{
+                "filial": "Rateio Multi-Filial",
+                "ccusto": "Rateio Multi-Filial",
+                "categoria": "22101 - Bonificação / Premiação",
+                "descricao": "Corridinha da Semana (14/12 a 20/12)",
+                "numero_doc": "CORR-181226",
+                "vencimento": "2026-12-20",
+                "forma_pgto": "PIX",
+                "atualizar_pix_cadastro": True,
+                "colaboradores": [
+                    {
+                        "nome": "ANA PAULA SANTANA",
+                        "cpf": "92282172515",
+                        "filial": "Boah - Barra",
+                        "valor": 150.0,
+                        "pix_chave": "71992463980",
+                        "observacao": "1º lugar Barra",
+                    },
+                    {
+                        "nome": "ELMA GUEDES DA SILVA",
+                        "cpf": "05793201548",
+                        "filial": "Boah - Horto",
+                        "valor": 100.0,
+                        "dados_banco": "ag: 0334 c/c: 37760-3",
+                        "observacao": "Meta Horto",
+                    },
+                ],
+            }]
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["lotes_criados"] == 1
+    assert body["titulos"][0]["valor"] == 250.0
+
+    # Valida atualização do cadastro de PIX e exibição em /titulos
+    forns = client.get("/api/v2/erp/fornecedores", headers=hdr).json()["fornecedores"]
+    ana = next(f for f in forns if f["razao_social"] == "ANA PAULA SANTANA")
+    assert ana["pix_chave"] == "71992463980"
+
+    tits = client.get("/api/v2/erp/titulos", headers=hdr).json()["titulos"]
+    t_corr = next(t for t in tits if t["numero_doc"] == "CORR-181226")
+    assert "Corridinha da Semana" in t_corr["descricao"]
+    assert "22101" in t_corr["ccusto"]
+    assert len(t_corr["itens"]) == 2
+
+    # Garante que o preview CNAB 240 desmembra ANA PAULA via PIX e ELMA via C/C Itaú
+    prev = client.post(
+        "/api/v2/erp/remessa/preview",
+        headers=hdr,
+        json={"data_pagamento": "2026-12-20", "todos_pendentes": False, "titulo_ids": [t_corr["id"]]},
+    )
+    assert prev.status_code == 200, prev.text
+    p_data = prev.json()
+    assert p_data["totais"]["qtd_validos"] == 2
+    assert p_data["totais"]["valor_total"] == 250.0
+    tipos_lote = {v["fornecedor"]: v["tipo_lote"] for v in p_data["validos"]}
+    assert tipos_lote["ANA PAULA SANTANA"] == "PIX_CHAVE"
+    assert tipos_lote["ELMA GUEDES DA SILVA"] == "FOLHA_CREDITO_CC"

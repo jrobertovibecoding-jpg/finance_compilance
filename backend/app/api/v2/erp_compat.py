@@ -4646,16 +4646,24 @@ def _carregar_candidatos_remessa(
                     forn_by_nome,
                     forn_lista_norm,
                 )
+                raw_fn = (it.fornecedor_nome or "").strip()
+                if raw_fn.upper().startswith("PIX:"):
+                    pix_it = raw_fn[4:].strip()
+                    db_it = ""
+                else:
+                    pix_it = ""
+                    db_it = raw_fn
                 db_c = (
                     (forn_c.dados_banco.strip() if forn_c and forn_c.dados_banco else "")
-                    or (it.fornecedor_nome or "").strip()
+                    or db_it
                 )
                 # Nunca deixa um RG / Identidade (não-CPF) vindo do Relatório de Líquidos sobrescrever o CPF válido do cadastro
                 cpf_cad = limpar_documento(forn_c.cnpj_cpf or "") if (forn_c and forn_c.cnpj_cpf) else ""
                 cpf_cad_valido = validar_cpf(cpf_cad) or validar_cnpj(cpf_cad)
                 doc_c = (cpf_it if cpf_it_valido else "") or (cpf_cad if cpf_cad_valido else "") or cpf_cad or cpf_it
-                pix_c = (forn_c.pix_chave.strip() if forn_c and forn_c.pix_chave else "")
-                forma_c = "FOLHA ITAÚ (C/C)" if (db_c or not pix_c) else "PIX"
+                pix_c = pix_it or (forn_c.pix_chave.strip() if forn_c and forn_c.pix_chave else "")
+                prefer_pix = bool(pix_it) or ("PIX" in (t.forma_pgto or "").upper() and bool(pix_c))
+                forma_c = "PIX" if prefer_pix else ("FOLHA ITAÚ (C/C)" if (db_c or not pix_c) else "PIX")
                 candidatos.append({
                     "id": f"{t.id}::ITEM::{it.id}",
                     "db_id": t.id,
@@ -5521,6 +5529,8 @@ class PessoalColaboradorItem(BaseModel):
     filial: Optional[str] = ""
     valor: float
     dados_banco: Optional[str] = ""
+    pix_chave: Optional[str] = ""
+    observacao: Optional[str] = ""
 
 
 class PessoalLoteEntrada(BaseModel):
@@ -5538,6 +5548,9 @@ class PessoalLoteEntrada(BaseModel):
     cnpj_empresa: Optional[str] = ""
     eh_solar: bool = False
     valor_total: Optional[float] = 0.0
+    descricao: Optional[str] = ""
+    observacao: Optional[str] = ""
+    atualizar_pix_cadastro: bool = False
     colaboradores: List[PessoalColaboradorItem] = []
 
 
@@ -5668,6 +5681,13 @@ def compat_gravar_lotes_pessoal(
     todas_emps = db.query(Empresa).filter(Empresa.tenant_id == ctx.tenant_id, Empresa.ativo.is_(True)).all()
     emp_solar = next((e for e in todas_emps if "26607445" in limpar_documento(e.cnpj or "") or "SOLAR" in (e.nome_fantasia or "").upper()), None)
 
+    forn_all = (
+        db.query(Fornecedor)
+        .filter(Fornecedor.tenant_id == ctx.tenant_id, Fornecedor.ativo.is_(True))
+        .all()
+    )
+    _, forn_by_doc, forn_by_nome, forn_lista_norm = _indexar_fornecedores(forn_all)
+
     criados = []
     for lote in req.lotes:
         colabs_validos = [c for c in lote.colaboradores if c.valor and c.valor > 0]
@@ -5685,8 +5705,10 @@ def compat_gravar_lotes_pessoal(
         if not cc_obj and cat_label:
             cc_obj, _ = _resolver_plano_e_ccusto(db, ctx.tenant_id, emp_alvo.id, cat_label)
 
+        desc_custom = (lote.descricao or "").strip()
         fav_nome = (
             (lote.favorecido or "").strip()[:200]
+            or (desc_custom[:200] if desc_custom else "")
             or f"{lote.categoria.split(' - ')[-1].strip()} — {lote.filial}".strip()[:200]
         )
         num_tx = f"DP-{uuid.uuid4().hex[:8].upper()}"
@@ -5703,6 +5725,27 @@ def compat_gravar_lotes_pessoal(
         if not pix_lote and linha_raw.startswith("000201"):
             pix_lote = linha_raw
             linha_raw = ""
+
+        desc_padrao = (
+            f"{lote.categoria} | {lote.filial}"
+            + (f" ({lote.competencia})" if lote.competencia else "")
+            + f" — {len(colabs_validos)} beneficiário(s)"
+        )
+        if desc_custom:
+            desc_final = f"{desc_custom} • {lote.categoria} ({len(colabs_validos)} benef.)"[:300]
+        else:
+            desc_final = desc_padrao[:300]
+
+        motivos_resumo = [
+            f"{c.nome.strip().split()[0]}: {c.observacao.strip()}"
+            for c in colabs_validos
+            if (c.observacao or "").strip()
+        ]
+        obs_partes = [f"Lote Pessoal: {lote.ccusto or lote.filial} | {len(colabs_validos)} beneficiários"]
+        if (lote.observacao or "").strip():
+            obs_partes.append(lote.observacao.strip())
+        if motivos_resumo:
+            obs_partes.append("Obs.: " + " • ".join(motivos_resumo)[:400])
 
         titulo = Titulo(
             tenant_id=ctx.tenant_id,
@@ -5723,32 +5766,59 @@ def compat_gravar_lotes_pessoal(
             forma_pgto=(lote.forma_pgto or "FOLHA ITAÚ (C/C)").strip().upper()[:30],
             cod_barras=linha_raw[:80] or None,
             pix_chave=pix_lote or None,
-            descricao=f"{lote.categoria} | {lote.filial}" + (f" ({lote.competencia})" if lote.competencia else "") + f" — {len(colabs_validos)} beneficiário(s)",
-            observacao=f"Lote Pessoal: {lote.ccusto or lote.filial} | {len(colabs_validos)} beneficiários",
+            descricao=desc_final,
+            observacao=" | ".join(obs_partes),
             solicitante="RH",
             conciliado=False,
         )
         db.add(titulo)
         db.flush()
 
+        prefer_pix_lote = "PIX" in (lote.forma_pgto or "").upper()
         rateio_por_filial: dict[str, Decimal] = {}
         for idx, c in enumerate(colabs_validos, start=1):
             val_c = to_dec(c.valor)
             fil_c = (c.filial or lote.filial or "Geral").strip()
             rateio_por_filial[fil_c] = rateio_por_filial.get(fil_c, Decimal("0.00")) + val_c
+
+            cpf_c = limpar_documento(c.cpf or "")
+            pix_c = (c.pix_chave or "").strip()
+            db_c = (c.dados_banco or "").strip()
+            forn_c = _buscar_forn_colaborador(c.nome, cpf_c, forn_by_doc, forn_by_nome, forn_lista_norm)
+            if forn_c:
+                if pix_c and (lote.atualizar_pix_cadastro or not (forn_c.pix_chave or "").strip()):
+                    forn_c.pix_chave = pix_c[:120]
+                if db_c and not (forn_c.dados_banco or "").strip():
+                    forn_c.dados_banco = db_c[:200]
+                if not cpf_c and forn_c.cnpj_cpf:
+                    cpf_c = limpar_documento(forn_c.cnpj_cpf)
+                if not db_c and forn_c.dados_banco:
+                    db_c = forn_c.dados_banco.strip()
+                if not pix_c and forn_c.pix_chave:
+                    pix_c = forn_c.pix_chave.strip()
+
+            if prefer_pix_lote and pix_c:
+                info_pgto_item = f"PIX: {pix_c}"[:200]
+            elif db_c:
+                info_pgto_item = db_c[:200]
+            elif pix_c:
+                info_pgto_item = f"PIX: {pix_c}"[:200]
+            else:
+                info_pgto_item = ""
+
             db.add(
                 TituloItem(
                     tenant_id=ctx.tenant_id,
                     titulo_id=titulo.id,
                     numero_item=idx,
-                    codigo_produto=limpar_documento(c.cpf or "")[:60],
+                    codigo_produto=cpf_c[:60],
                     descricao=c.nome.strip().upper()[:300],
                     ncm=fil_c[:16],
                     unidade="FOLHA_COLAB",
                     quantidade=Decimal("1.0000"),
                     valor_unitario=val_c,
                     valor_total=val_c,
-                    fornecedor_nome=(c.dados_banco or "")[:200],
+                    fornecedor_nome=info_pgto_item,
                     numero_nf=titulo.numero_documento,
                     dt_emissao=date.today(),
                 )

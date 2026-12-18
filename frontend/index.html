@@ -2971,10 +2971,11 @@
                 </select>
               </div>
               <div>
-                <label style="font-size: 10px; font-weight: 700; color: #1e293b; display: block; margin-bottom: 2px;">Natureza / Categoria (214xx):</label>
+                <label style="font-size: 10px; font-weight: 700; color: #1e293b; display: block; margin-bottom: 2px;">Natureza / Categoria (214xx / 221xx):</label>
                 <select id="rel-filtro-pes-cat" onchange="renderizarRelatorioAtual()" style="padding: 4px 8px; font-size: 11px; font-weight: 600; border: 1px solid #cbd5e1; border-radius: 3px; color: #0f172a;">
-                  <option value="TODAS">Todas (Salários, VT, VR, Encargos...)</option>
+                  <option value="TODAS">Todas (Salários, Corridinha/Bonif., VT, VR, Encargos...)</option>
                   <option value="SALARIOS">Salários &amp; Folha</option>
+                  <option value="BONIFICACOES">Bonificações &amp; Corridinha (22101)</option>
                   <option value="DOMINGOS">Domingos &amp; Feriados</option>
                   <option value="VT">Vale Transporte</option>
                   <option value="ALIMENTACAO">Alimentação (Ticket)</option>
@@ -4130,7 +4131,7 @@
     <!-- Abas -->
     <div style="display: flex; gap: 6px; padding: 10px 16px 0 16px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; flex-wrap: wrap;">
       <button type="button" id="tab-btn-dp-zip" onclick="trocarAbaPessoal('zip')" style="padding: 7px 14px; font-size: 11.5px; font-weight: 700; border: 1px solid #cbd5e1; border-bottom: none; border-radius: 6px 6px 0 0; background: #ffffff; color: #5b21b6; cursor: pointer;">📥 Importar Folha do DP (.ZIP / .PDF)</button>
-      <button type="button" id="tab-btn-dp-manual" onclick="trocarAbaPessoal('manual')" style="padding: 7px 14px; font-size: 11.5px; font-weight: 700; border: 1px solid #cbd5e1; border-bottom: none; border-radius: 6px 6px 0 0; background: #f1f5f9; color: #475569; cursor: pointer;">✍️ Lote Rápido Manual (VT, Alimentação, FGTS, Extras)</button>
+      <button type="button" id="tab-btn-dp-manual" onclick="trocarAbaPessoal('manual')" style="padding: 7px 14px; font-size: 11.5px; font-weight: 700; border: 1px solid #cbd5e1; border-bottom: none; border-radius: 6px 6px 0 0; background: #f1f5f9; color: #475569; cursor: pointer;">✍️ Lote Manual (Corridinha, Bonificações, VT, FGTS, Extras)</button>
       <button type="button" id="tab-btn-dp-domingos" onclick="trocarAbaPessoal('domingos')" style="padding: 7px 14px; font-size: 11.5px; font-weight: 700; border: 1px solid #cbd5e1; border-bottom: none; border-radius: 6px 6px 0 0; background: #f1f5f9; color: #475569; cursor: pointer;">📅 Domingos &amp; Feriados (Capa + CP)</button>
     </div>
 
@@ -4150,6 +4151,7 @@
           <select id="dp-zip-categoria" style="width: 100%; padding: 5px 7px; font-size: 11.5px; border: 1px solid #c4b5fd; border-radius: 4px; background: #fff;">
             <option value="21401 - Salários">21401 - Salários</option>
             <option value="21416 - 13º Salário">21416 - 13º Salário</option>
+            <option value="22101 - Bonificação / Premiação">22101 - Bonificação / Premiação (Corridinha / Prêmios)</option>
             <option value="21409 - Férias">21409 - Férias</option>
             <option value="21410 - Rescisão">21410 - Rescisão</option>
             <option value="21414 - Exames Clínicos (Dem/Adm/Per)">21414 - Exames Clínicos (Dem/Adm/Per)</option>
@@ -4168,10 +4170,20 @@
 
     <!-- ABA 2: LOTE RÁPIDO MANUAL / RATEIO DE BENEFICIÁRIOS -->
     <div id="tab-dp-manual" style="display: none; padding: 14px 16px; overflow-y: auto; flex: 1;">
+      <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center; background: #faf5ff; border: 1px solid #e9d5ff; border-radius: 6px; padding: 7px 10px; margin-bottom: 9px;">
+        <span style="font-size: 10px; font-weight: 800; color: #5b21b6; text-transform: uppercase; margin-right: 2px;">Atalhos Rápidos:</span>
+        <button type="button" onclick="presetLoteManualPessoal('CORRIDINHA')" style="border: 1px solid #7c3aed; background: #ede9fe; color: #4c1d95; padding: 3px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 700; cursor: pointer;">🏃 Corridinha da Semana</button>
+        <button type="button" onclick="presetLoteManualPessoal('BONIFICACAO')" style="border: 1px solid #d97706; background: #fef3c7; color: #92400e; padding: 3px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 700; cursor: pointer;">🏆 Outra Bonificação / Prêmio</button>
+        <button type="button" onclick="presetLoteManualPessoal('VT')" style="border: 1px solid #0284c7; background: #e0f2fe; color: #075985; padding: 3px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 700; cursor: pointer;">🚌 Vale Transporte</button>
+        <button type="button" onclick="presetLoteManualPessoal('TICKET')" style="border: 1px solid #059669; background: #d1fae5; color: #065f46; padding: 3px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 700; cursor: pointer;">🍽️ Alimentação (Ticket)</button>
+        <button type="button" onclick="presetLoteManualPessoal('EXTRAS')" style="border: 1px solid #64748b; background: #f1f5f9; color: #334155; padding: 3px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 700; cursor: pointer;">💰 Adiantamento / Extras</button>
+      </div>
+
       <div style="display: grid; grid-template-columns: 1.3fr 1fr 0.8fr 0.9fr; gap: 8px; margin-bottom: 8px;">
         <div>
           <label style="display: block; font-size: 10px; font-weight: 700; color: #334155;">Categoria / Despesa *</label>
           <select id="dp-man-categoria" onchange="aoAlterarCategoriaManualPessoal()" style="width: 100%; padding: 5px 7px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; background: #fff;">
+            <option value="22101 - Bonificação / Premiação">22101 - Bonificação / Premiação (Corridinha / Prêmios)</option>
             <option value="21412 - Domingos e Feriados Trabalhados">21412 - Domingos e Feriados Trabalhados</option>
             <option value="21404 - Vale Transporte">21404 - Vale Transporte (Salvadorcard / Metropasse)</option>
             <option value="21405 - Alimentação">21405 - Alimentação (Ticket)</option>
@@ -4190,16 +4202,16 @@
           <label style="display: block; font-size: 10px; font-weight: 700; color: #334155;">Forma de Pagamento</label>
           <select id="dp-man-forma" style="width: 100%; padding: 5px 7px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; background: #fff;">
             <option value="FOLHA ITAÚ (C/C)">Folha Itaú (C/C)</option>
+            <option value="PIX">PIX (CNAB 240 / Chave por Colab.)</option>
             <option value="Boleto Outros Bancos">Boleto (Ticket / Salvadorcard)</option>
             <option value="Boleto Itaú">Boleto Itaú</option>
             <option value="Guia / Arrecadação">Guia / Arrecadação (DAE/FGTS/GPS)</option>
             <option value="PIX QR Code / Copia e Cola">PIX QR Code / Copia e Cola (GFD / FGTS Digital)</option>
-            <option value="PIX">PIX</option>
           </select>
         </div>
         <div>
           <label style="display: block; font-size: 10px; font-weight: 700; color: #334155;">Nº Documento *</label>
-          <input type="text" id="dp-man-doc" placeholder="Ex: TICKET-1126" style="width: 100%; padding: 5px 7px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px;">
+          <input type="text" id="dp-man-doc" placeholder="Ex: CORR-181226 / TICKET-1226" style="width: 100%; padding: 5px 7px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px;">
         </div>
         <div>
           <label style="display: block; font-size: 10px; font-weight: 700; color: #334155;">Vencimento *</label>
@@ -4207,13 +4219,17 @@
         </div>
       </div>
 
-      <div style="display: grid; grid-template-columns: 1.2fr 0.8fr 1.6fr; gap: 8px; margin-bottom: 10px;">
+      <div style="display: grid; grid-template-columns: 1.15fr 1.05fr 0.75fr 1.2fr; gap: 8px; margin-bottom: 8px;">
         <div>
-          <label style="display: block; font-size: 10px; font-weight: 700; color: #334155;">Favorecido do Pagamento (ex: TICKET SERVICOS, SALVADORCARD ou vazio p/ Folha)</label>
-          <input type="text" id="dp-man-favorecido" placeholder="Ex: TICKET SERVICOS SA / CONSORCIO SALVADOR" style="width: 100%; padding: 5px 7px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px;">
+          <label style="display: block; font-size: 10px; font-weight: 700; color: #334155;">Campanha / Descrição do Lote (aparece no CP e na Capa)</label>
+          <input type="text" id="dp-man-descricao" placeholder="Ex: Corridinha da Semana (14/12 a 20/12) ou Meta Black Friday" style="width: 100%; padding: 5px 7px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px;">
         </div>
         <div>
-          <label style="display: block; font-size: 10px; font-weight: 700; color: #334155;">Filial Principal / Empresa</label>
+          <label style="display: block; font-size: 10px; font-weight: 700; color: #334155;">Favorecido (vazio p/ Folha/Corridinha, ou operadora)</label>
+          <input type="text" id="dp-man-favorecido" placeholder="Ex: TICKET SERVICOS SA ou deixe vazio p/ Campanha" style="width: 100%; padding: 5px 7px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px;">
+        </div>
+        <div>
+          <label style="display: block; font-size: 10px; font-weight: 700; color: #334155;">Filial Principal</label>
           <select id="dp-man-filial" style="width: 100%; padding: 5px 7px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; background: #fff;">
             <option value="Rateio Multi-Filial">Rateio Multi-Filial (Todas)</option>
             <option value="Boah - Matriz">Boah - Matriz</option>
@@ -4227,17 +4243,17 @@
         </div>
         <div>
           <label style="display: block; font-size: 10px; font-weight: 700; color: #334155;">PIX Copia e Cola (GFD) ou Linha Digitável (opcional)</label>
-          <input type="text" id="dp-man-linha-dig" placeholder="Cole o PIX Copia e Cola da GFD (000201...) ou linha digitável" style="width: 100%; padding: 5px 7px; font-size: 11px; font-family: monospace; border: 1px solid #cbd5e1; border-radius: 4px;">
+          <input type="text" id="dp-man-linha-dig" placeholder="Cole o PIX Copia e Cola da GFD ou linha digitável" style="width: 100%; padding: 5px 7px; font-size: 11px; font-family: monospace; border: 1px solid #cbd5e1; border-radius: 4px;">
         </div>
       </div>
 
-      <div style="display: flex; gap: 8px; align-items: flex-end; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 9px 10px; margin-bottom: 10px;">
-        <div style="flex: 1.4;">
+      <div style="display: flex; gap: 7px; align-items: flex-end; flex-wrap: wrap; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 9px 10px; margin-bottom: 8px;">
+        <div style="flex: 1.3; min-width: 190px;">
           <label style="display: block; font-size: 10px; font-weight: 700; color: #334155;">Beneficiário / Colaborador</label>
-          <input type="text" id="dp-man-colab-input" list="datalist-colabs-pessoal" placeholder="Digite o nome do colaborador..." style="width: 100%; padding: 5px 8px; font-size: 11.5px; border: 1px solid #cbd5e1; border-radius: 4px;">
+          <input type="text" id="dp-man-colab-input" list="datalist-colabs-pessoal" oninput="aoSelecionarColabManualPessoal()" onkeydown="if(event.key==='Enter'){event.preventDefault();adicionarColaboradorManualPessoal();}" placeholder="Digite o nome do colaborador..." style="width: 100%; padding: 5px 8px; font-size: 11.5px; border: 1px solid #cbd5e1; border-radius: 4px;">
           <datalist id="datalist-colabs-pessoal"></datalist>
         </div>
-        <div style="width: 145px;">
+        <div style="width: 135px;">
           <label style="display: block; font-size: 10px; font-weight: 700; color: #334155;">Filial do Rateio</label>
           <select id="dp-man-colab-filial" style="width: 100%; padding: 5px 7px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; background: #fff;">
             <option value="Boah - Matriz">Boah - Matriz</option>
@@ -4249,29 +4265,51 @@
             <option value="Solar - Geral">Solar - Geral</option>
           </select>
         </div>
-        <div style="width: 120px;">
+        <div style="flex: 0.9; min-width: 130px;">
+          <label style="display: block; font-size: 10px; font-weight: 700; color: #334155;">Obs. / Motivo (opcional)</label>
+          <input type="text" id="dp-man-colab-obs" onkeydown="if(event.key==='Enter'){event.preventDefault();adicionarColaboradorManualPessoal();}" placeholder="Ex: 1º lugar Barra" style="width: 100%; padding: 5px 8px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px;">
+        </div>
+        <div style="width: 105px;">
           <label style="display: block; font-size: 10px; font-weight: 700; color: #334155;">Valor (R$)</label>
-          <input type="number" id="dp-man-colab-valor" step="0.01" min="0.01" placeholder="380.00" style="width: 100%; padding: 5px 8px; font-size: 11.5px; border: 1px solid #cbd5e1; border-radius: 4px;">
+          <input type="number" id="dp-man-colab-valor" step="0.01" min="0.01" onkeydown="if(event.key==='Enter'){event.preventDefault();adicionarColaboradorManualPessoal();}" placeholder="150.00" style="width: 100%; padding: 5px 8px; font-size: 11.5px; border: 1px solid #cbd5e1; border-radius: 4px;">
         </div>
         <button type="button" class="tool-btn primary" onclick="adicionarColaboradorManualPessoal()" style="background: #059669; border-color: #047857; color: #fff; font-weight: 700; font-size: 11px; padding: 6px 12px;">+ Incluir</button>
+        <button type="button" class="tool-btn" onclick="toggleColarListaManualPessoal()" style="background: #ede9fe; border-color: #c4b5fd; color: #5b21b6; font-weight: 700; font-size: 11px; padding: 6px 10px;">📋 Colar Lista</button>
       </div>
 
-      <div id="dp-man-resumo-rateio" style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px;"></div>
+      <div id="dp-man-colar-box" style="display: none; background: #faf5ff; border: 1.5px dashed #8b5cf6; border-radius: 6px; padding: 9px 11px; margin-bottom: 9px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px;">
+          <span style="font-size: 10.5px; font-weight: 800; color: #4c1d95;">📋 Colar Lista do WhatsApp / Excel (1 beneficiário por linha)</span>
+          <span style="font-size: 10px; color: #6d28d9;">Aceita: <code>ANA PAULA - 150,00</code> • <code>BEATRIZ; 200; 1º lugar</code> • cabeçalho de loja (ex: <code>BARRA:</code>) ou Tab do Excel</span>
+        </div>
+        <textarea id="dp-man-colar-texto" rows="4" placeholder="BARRA:&#10;ANA PAULA - 150,00 (1º lugar Corridinha)&#10;BEATRIZ PASSOS; 100,00&#10;HORTO:&#10;ELMA GUEDES 80,00" style="width: 100%; padding: 6px 8px; font-size: 11px; font-family: monospace; border: 1px solid #c4b5fd; border-radius: 4px; background: #fff; resize: vertical;"></textarea>
+        <div style="display: flex; justify-content: flex-end; gap: 6px; margin-top: 6px;">
+          <button type="button" class="tool-btn" onclick="toggleColarListaManualPessoal(false)" style="font-size: 10.5px;">Cancelar</button>
+          <button type="button" class="tool-btn primary" onclick="importarListaColadaManualPessoal()" style="background: #6d28d9; border-color: #5b21b6; color: #fff; font-weight: 700; font-size: 10.5px;">⚡ Importar Linhas para a Tabela</button>
+        </div>
+      </div>
+
+      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 7px;">
+        <div id="dp-man-resumo-rateio" style="display: flex; gap: 6px; flex-wrap: wrap;"></div>
+        <label style="font-size: 10px; color: #475569; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
+          <input type="checkbox" id="dp-man-salvar-pix" checked> Atualizar chave PIX editada no cadastro do colaborador
+        </label>
+      </div>
 
       <div style="border: 1px solid #e2e8f0; border-radius: 5px; overflow: hidden;">
         <table style="width: 100%; border-collapse: collapse; font-size: 11px;">
           <thead>
             <tr style="background: #f1f5f9; color: #334155; text-align: left;">
-              <th style="padding: 6px 8px;">Beneficiário</th>
-              <th style="padding: 6px 8px;">CPF</th>
-              <th style="padding: 6px 8px;">Filial (Rateio)</th>
-              <th style="padding: 6px 8px;">Conta Itaú</th>
-              <th style="padding: 6px 8px; text-align: right;">Valor</th>
-              <th style="padding: 6px 8px; width: 40px;"></th>
+              <th style="padding: 6px 8px;">Beneficiário / CPF</th>
+              <th style="padding: 6px 8px; width: 130px;">Filial (Rateio)</th>
+              <th style="padding: 6px 8px; min-width: 185px;">Conta Itaú / Chave PIX</th>
+              <th style="padding: 6px 8px; width: 140px;">Obs. / Motivo</th>
+              <th style="padding: 6px 8px; text-align: right; width: 95px;">Valor (R$)</th>
+              <th style="padding: 6px 8px; width: 34px;"></th>
             </tr>
           </thead>
           <tbody id="dp-man-tbody">
-            <tr><td colspan="6" style="text-align: center; padding: 16px; color: #64748b;">Nenhum beneficiário incluído ainda.</td></tr>
+            <tr><td colspan="6" style="text-align: center; padding: 16px; color: #64748b;">Nenhum beneficiário incluído ainda. Use os atalhos acima, inclua 1 por vez ou cole uma lista.</td></tr>
           </tbody>
         </table>
       </div>
@@ -4404,6 +4442,7 @@
       <div style="display: flex; gap: 8px; flex-wrap: wrap;">
         <button type="button" class="tool-btn" onclick="fecharModalDespesasPessoal()" style="font-size: 11.5px;">Fechar</button>
         <button type="button" id="btn-gravar-dp-zip" class="tool-btn primary" onclick="gravarLotesFolhaDP()" style="display: none; background: #6d28d9; border-color: #5b21b6; color: #fff; font-weight: 800; font-size: 11.5px; padding: 7px 16px;">✅ Lançar Lotes Selecionados no Contas a Pagar</button>
+        <button type="button" id="btn-capa-dp-manual" class="tool-btn" onclick="gerarCapaPagamentoManualPDF()" style="display: none; background: #0f172a; border-color: #0f172a; color: #fff; font-weight: 700; font-size: 11.5px; padding: 7px 14px;">🖨️ Gerar Capa de Pagamento (PDF)</button>
         <button type="button" id="btn-gravar-dp-manual" class="tool-btn primary" onclick="gravarLoteManualPessoal()" style="display: none; background: #6d28d9; border-color: #5b21b6; color: #fff; font-weight: 800; font-size: 11.5px; padding: 7px 16px;">✅ Gravar Lote Único no Contas a Pagar</button>
         <button type="button" id="btn-capa-dp-domingos" class="tool-btn" onclick="gerarCapaPagamentoDomingosPDF()" style="display: none; background: #0f172a; border-color: #0f172a; color: #fff; font-weight: 700; font-size: 11.5px; padding: 7px 14px;">🖨️ Gerar Capa de Pagamento (PDF)</button>
         <button type="button" id="btn-gravar-dp-domingos" class="tool-btn primary" onclick="gravarDomingosFeriadosCP()" style="display: none; background: #4f46e5; border-color: #4338ca; color: #fff; font-weight: 800; font-size: 11.5px; padding: 7px 16px;">✅ Lançar Individuais no Contas a Pagar</button>
@@ -21608,7 +21647,7 @@
     const ehTituloPessoal = (t) => {
       const cc = String(t.ccusto || '');
       const td = String(t.tipo_doc || '').toUpperCase();
-      if (/^(214|122)\d{2}/.test(cc)) return true;
+      if (/^(214|122|221)\d{2}/.test(cc)) return true;
       if (['FOLHA', 'FOLHA_LOTE', 'DOMINGO_FERIADO', 'FERIAS', 'RESCISAO', 'GFD', 'PESSOAL_DP'].includes(td)) return true;
       if (Array.isArray(t.itens) && t.itens.some(it => String(it.unidade || '').toUpperCase() === 'FOLHA_COLAB')) return true;
       return false;
@@ -21620,6 +21659,7 @@
       const desc = String(t.descricao || '').toUpperCase();
       const numDoc = String(t.numero_doc || '').toUpperCase();
       const ctx = `${cc} ${td} ${desc} ${String(t.favorecido || '').toUpperCase()} ${numDoc}`;
+      if (cc.includes('22101') || /BONIFIC|CORRIDINH|PREMIA/.test(ctx)) return 'BONIFICACOES';
       if (cc.includes('21404') || cc.includes('TRANSPORTE') || /SALVADOR|SALVARDOR|TRANSCARD|METROPASSE/.test(ctx) || (cc.includes('12203') && !cc.includes('PROLABORE') && !cc.includes('PRÓ-LABORE'))) return 'VT';
       if (cc.includes('21405') || cc.includes('12204') || cc.includes('ALIMENTA') || ctx.includes('TICKET')) return 'ALIMENTACAO';
       if (td === 'DOMINGO_FERIADO' || cc.includes('21419') || cc.includes('DOMINGO') || desc.includes('DOMINGO') || desc.includes('FERIADO')) return 'DOMINGOS';
@@ -21673,10 +21713,11 @@
 
     const addFilialBucket = (filial, nat, val) => {
       if (!porFilial[filial]) {
-        porFilial[filial] = { filial, salarios: 0, domingos: 0, vt: 0, alimentacao: 0, feriasResc: 0, encargos: 0, total: 0 };
+        porFilial[filial] = { filial, salarios: 0, bonificacoes: 0, domingos: 0, vt: 0, alimentacao: 0, feriasResc: 0, encargos: 0, total: 0 };
       }
       const f = porFilial[filial];
       if (nat === 'SALARIOS') f.salarios += val;
+      else if (nat === 'BONIFICACOES') f.bonificacoes += val;
       else if (nat === 'DOMINGOS') f.domingos += val;
       else if (nat === 'VT') f.vt += val;
       else if (nat === 'ALIMENTACAO') f.alimentacao += val;
@@ -21735,7 +21776,7 @@
 
       if (!keyAlvo) {
         keyAlvo = normNome || cpfDig || String(Object.keys(porBeneficiario).length + 1);
-        porBeneficiario[keyAlvo] = { nome: nomeLimpo, _normNome: normNome, cpf: cpf || '-', filial, salarios: 0, domingos: 0, vt: 0, alimentacao: 0, outros: 0, total: 0, pagamentos: [] };
+        porBeneficiario[keyAlvo] = { nome: nomeLimpo, _normNome: normNome, cpf: cpf || '-', filial, salarios: 0, bonificacoes: 0, domingos: 0, vt: 0, alimentacao: 0, outros: 0, total: 0, pagamentos: [] };
       }
       const b = porBeneficiario[keyAlvo];
       if (temCpf) idxBenefPorCpf[cpfDig] = keyAlvo;
@@ -21751,6 +21792,7 @@
         b.filial = filial;
       }
       if (nat === 'SALARIOS') b.salarios += val;
+      else if (nat === 'BONIFICACOES') b.bonificacoes += val;
       else if (nat === 'DOMINGOS') b.domingos += val;
       else if (nat === 'VT') b.vt += val;
       else if (nat === 'ALIMENTACAO') b.alimentacao += val;
@@ -21827,7 +21869,7 @@
             comprovanteId: t.primeiro_anexo_id || '',
             comprovanteNome: t.primeiro_anexo_nome || ''
           });
-        } else if (!ehOperadoraOuGuia && (['SALARIOS', 'DOMINGOS', 'FERIAS_RESC'].includes(nat) || ['FOLHA', 'DOMINGO_FERIADO', 'FERIAS', 'RESCISAO', 'GFD', 'PESSOAL_DP', 'RECIBO', 'PIX'].includes(String(t.tipo_doc || '').toUpperCase()))) {
+        } else if (!ehOperadoraOuGuia && (['SALARIOS', 'BONIFICACOES', 'DOMINGOS', 'FERIAS_RESC'].includes(nat) || ['FOLHA', 'DOMINGO_FERIADO', 'FERIAS', 'RESCISAO', 'GFD', 'PESSOAL_DP', 'RECIBO', 'PIX'].includes(String(t.tipo_doc || '').toUpperCase()))) {
           addBenef(favNome, t.cnpj || '', filTit, nat, valTitulo, {
             vencimento: t.vencimento || '',
             dataBaixa: t.data_baixa || '',
@@ -21903,7 +21945,7 @@
     `;
 
     if (qtdLancamentos === 0) {
-      html += `<div style="padding:18px;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:6px;text-align:center;color:#475569;font-size:11px;">Nenhum lançamento de pessoal (214xx / Folha / Benefícios) encontrado para os filtros selecionados.</div>`;
+      html += `<div style="padding:18px;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:6px;text-align:center;color:#475569;font-size:11px;">Nenhum lançamento de pessoal (214xx / 221xx / Folha / Bonificações / Benefícios) encontrado para os filtros selecionados.</div>`;
       return html;
     }
 
@@ -22148,6 +22190,7 @@
           <tr style="background:#0f172a;color:white;">
             <th style="padding:5px 6px;text-align:left;">Filial / Unidade</th>
             <th style="padding:5px 6px;text-align:right;">Salários / Folha</th>
+            <th style="padding:5px 6px;text-align:right;">Bonif. / Corridinha</th>
             <th style="padding:5px 6px;text-align:right;">Domingos / Feriados</th>
             <th style="padding:5px 6px;text-align:right;">Vale Transporte</th>
             <th style="padding:5px 6px;text-align:right;">Alimentação</th>
@@ -22161,6 +22204,7 @@
             <tr style="${idx % 2 === 1 ? 'background:#f8fafc;' : 'background:#ffffff;'}">
               <td style="padding:5px 6px;font-weight:800;color:#0f172a;">${escapeHtml(f.filial)}</td>
               <td style="padding:5px 6px;text-align:right;font-family:monospace;">${formatarMoeda(f.salarios)}</td>
+              <td style="padding:5px 6px;text-align:right;font-family:monospace;color:#6d28d9;font-weight:700;">${formatarMoeda(f.bonificacoes)}</td>
               <td style="padding:5px 6px;text-align:right;font-family:monospace;">${formatarMoeda(f.domingos)}</td>
               <td style="padding:5px 6px;text-align:right;font-family:monospace;">${formatarMoeda(f.vt)}</td>
               <td style="padding:5px 6px;text-align:right;font-family:monospace;">${formatarMoeda(f.alimentacao)}</td>
@@ -22250,12 +22294,13 @@
             <th style="padding:5px 6px;text-align:left;">Colaborador / Beneficiário</th>
             <th style="padding:5px 6px;text-align:left;width:105px;">CPF</th>
             <th style="padding:5px 6px;text-align:left;width:110px;">Filial</th>
-            <th style="padding:5px 6px;text-align:right;width:90px;">Salários</th>
-            <th style="padding:5px 6px;text-align:right;width:85px;">Domingos</th>
-            <th style="padding:5px 6px;text-align:right;width:85px;">Vale Transp.</th>
-            <th style="padding:5px 6px;text-align:right;width:85px;">Alimentação</th>
-            <th style="padding:5px 6px;text-align:right;width:85px;">Outros</th>
-            <th style="padding:5px 6px;text-align:right;width:95px;">Total</th>
+            <th style="padding:5px 6px;text-align:right;width:85px;">Salários</th>
+            <th style="padding:5px 6px;text-align:right;width:85px;">Bonif. / Corr.</th>
+            <th style="padding:5px 6px;text-align:right;width:80px;">Domingos</th>
+            <th style="padding:5px 6px;text-align:right;width:80px;">Vale Transp.</th>
+            <th style="padding:5px 6px;text-align:right;width:80px;">Alimentação</th>
+            <th style="padding:5px 6px;text-align:right;width:80px;">Outros</th>
+            <th style="padding:5px 6px;text-align:right;width:90px;">Total</th>
           </tr>
         </thead>
         <tbody>
@@ -22271,6 +22316,7 @@
               <td style="padding:5px 6px;font-family:monospace;color:#475569;">${escapeHtml(b.cpf)}</td>
               <td style="padding:5px 6px;font-weight:700;color:#0369a1;">${escapeHtml(b.filial)}</td>
               <td style="padding:5px 6px;text-align:right;font-family:monospace;">${formatarMoeda(b.salarios)}</td>
+              <td style="padding:5px 6px;text-align:right;font-family:monospace;color:#6d28d9;font-weight:700;">${formatarMoeda(b.bonificacoes)}</td>
               <td style="padding:5px 6px;text-align:right;font-family:monospace;">${formatarMoeda(b.domingos)}</td>
               <td style="padding:5px 6px;text-align:right;font-family:monospace;">${formatarMoeda(b.vt)}</td>
               <td style="padding:5px 6px;text-align:right;font-family:monospace;">${formatarMoeda(b.alimentacao)}</td>
@@ -22281,7 +22327,7 @@
             if (temPags) {
               outRow += `
               <tr id="pes-ficha-${idx}" style="display:${abrirFichaPorPadrao ? '' : 'none'};background:#faf5ff;">
-                <td colspan="9" style="padding:6px 12px 10px 22px;border-bottom:2px solid #ddd6fe;">
+                <td colspan="10" style="padding:6px 12px 10px 22px;border-bottom:2px solid #ddd6fe;">
                   <table style="width:100%;border-collapse:collapse;font-size:9.5px;background:#ffffff;border:1px solid #e9d5ff;">
                     <thead>
                       <tr style="background:#ede9fe;color:#4c1d95;">
@@ -25042,18 +25088,244 @@
 
   function aoAlterarCategoriaManualPessoal() {
     const cat = document.getElementById('dp-man-categoria')?.value || '';
-    if (!/21406|21411|FGTS/i.test(cat)) return;
     const formaEl = document.getElementById('dp-man-forma');
     const favEl = document.getElementById('dp-man-favorecido');
     const docEl = document.getElementById('dp-man-doc');
     const linEl = document.getElementById('dp-man-linha-dig');
+    const descEl = document.getElementById('dp-man-descricao');
+    const hojeTag = new Date().toISOString().slice(2, 10).split('-').reverse().join('');
     const mesRef = new Date().toISOString().slice(0, 7);
+
+    if (/22101|BONIFIC/i.test(cat)) {
+      if (formaEl && ['Boleto Outros Bancos', 'Boleto Itaú', 'Guia / Arrecadação', 'PIX QR Code / Copia e Cola'].includes(formaEl.value)) {
+        formaEl.value = 'PIX';
+      }
+      if (docEl && (!docEl.value.trim() || /^(GFD-|DP-|TICKET-|VT-|EXTRAS-)/i.test(docEl.value.trim()))) {
+        docEl.value = `CORR-${hojeTag}`;
+      }
+      if (descEl && !descEl.value.trim()) {
+        descEl.placeholder = 'Ex: Corridinha da Semana (14/12 a 20/12) ou Premiação de Metas';
+      }
+      return;
+    }
+
+    if (!/21406|21411|FGTS/i.test(cat)) return;
     if (formaEl) formaEl.value = 'PIX QR Code / Copia e Cola';
     if (favEl && !favEl.value.trim()) favEl.value = 'CAIXA ECONOMICA FEDERAL - FGTS DIGITAL';
-    if (docEl && (!docEl.value.trim() || /^(GFD-|DP-|TICKET-)/i.test(docEl.value.trim()))) {
+    if (docEl && (!docEl.value.trim() || /^(GFD-|DP-|TICKET-|CORR-|BONIF-)/i.test(docEl.value.trim()))) {
       docEl.value = (cat.includes('21411') ? 'GFD-RES-' : 'GFD-') + mesRef;
     }
     if (linEl) linEl.placeholder = 'Cole o PIX Copia e Cola da GFD (000201...) ou linha digitável';
+  }
+
+  function presetLoteManualPessoal(tipo) {
+    const catEl = document.getElementById('dp-man-categoria');
+    const formaEl = document.getElementById('dp-man-forma');
+    const docEl = document.getElementById('dp-man-doc');
+    const favEl = document.getElementById('dp-man-favorecido');
+    const descEl = document.getElementById('dp-man-descricao');
+    const obsEl = document.getElementById('dp-man-colab-obs');
+    const hoje = new Date();
+    const hojeTag = hoje.toISOString().slice(2, 10).split('-').reverse().join('');
+    const mesTag = `${String(hoje.getMonth() + 1).padStart(2, '0')}${String(hoje.getFullYear()).slice(-2)}`;
+
+    if (tipo === 'CORRIDINHA') {
+      if (catEl) catEl.value = '22101 - Bonificação / Premiação';
+      if (formaEl) formaEl.value = 'PIX';
+      if (docEl) docEl.value = `CORR-${hojeTag}`;
+      if (favEl) favEl.value = '';
+      if (descEl) descEl.value = `Corridinha da Semana (${hoje.toLocaleDateString('pt-BR')})`;
+      if (obsEl) obsEl.placeholder = 'Ex: 1º lugar Barra / SDB';
+    } else if (tipo === 'BONIFICACAO') {
+      if (catEl) catEl.value = '22101 - Bonificação / Premiação';
+      if (formaEl) formaEl.value = 'PIX';
+      if (docEl) docEl.value = `BONIF-${mesTag}`;
+      if (favEl) favEl.value = '';
+      if (descEl) descEl.value = `Bonificação / Premiação (${String(hoje.getMonth() + 1).padStart(2, '0')}/${hoje.getFullYear()})`;
+      if (obsEl) obsEl.placeholder = 'Ex: Meta batida / Destaque';
+    } else if (tipo === 'VT') {
+      if (catEl) catEl.value = '21404 - Vale Transporte';
+      if (formaEl) formaEl.value = 'Boleto Outros Bancos';
+      if (docEl) docEl.value = `VT-${mesTag}`;
+      if (favEl) favEl.value = 'CONSORCIO SALVADOR / METROPASSE';
+      if (descEl) descEl.value = `Vale Transporte ${String(hoje.getMonth() + 1).padStart(2, '0')}/${hoje.getFullYear()}`;
+    } else if (tipo === 'TICKET') {
+      if (catEl) catEl.value = '21405 - Alimentação';
+      if (formaEl) formaEl.value = 'Boleto Outros Bancos';
+      if (docEl) docEl.value = `TICKET-${mesTag}`;
+      if (favEl) favEl.value = 'TICKET SERVICOS SA';
+      if (descEl) descEl.value = `Ticket Alimentação ${String(hoje.getMonth() + 1).padStart(2, '0')}/${hoje.getFullYear()}`;
+    } else if (tipo === 'EXTRAS') {
+      if (catEl) catEl.value = '21418 - Extras';
+      if (formaEl) formaEl.value = 'FOLHA ITAÚ (C/C)';
+      if (docEl) docEl.value = `EXTRAS-${hojeTag}`;
+      if (favEl) favEl.value = '';
+      if (descEl) descEl.value = `Extras / Adiantamentos (${hoje.toLocaleDateString('pt-BR')})`;
+    }
+    const inp = document.getElementById('dp-man-colab-input');
+    if (inp) inp.focus();
+  }
+
+  function _normTextoPessoal(s) {
+    return String(s || '').trim().toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ');
+  }
+
+  function _resolverColabCadastroManual(nomeRaw) {
+    const alvo = _normTextoPessoal(nomeRaw);
+    if (!alvo || !_dpColabsCadastrados.length) return null;
+    let cad = _dpColabsCadastrados.find(c => _normTextoPessoal(c.razao_social) === alvo);
+    if (cad) return cad;
+    cad = _dpColabsCadastrados.find(c => _normTextoPessoal(c.razao_social).startsWith(alvo));
+    if (cad) return cad;
+    cad = _dpColabsCadastrados.find(c => _normTextoPessoal(c.razao_social).includes(alvo));
+    if (cad) return cad;
+    const toks = alvo.split(' ').filter(t => t.length >= 2 && !['DE', 'DA', 'DO', 'DOS', 'DAS'].includes(t));
+    if (toks.length >= 2) {
+      cad = _dpColabsCadastrados.find(c => {
+        const cn = _normTextoPessoal(c.razao_social);
+        return toks.every(t => cn.includes(t));
+      });
+    }
+    return cad || null;
+  }
+
+  function _inferirFilialColabManual(cad, fallbackFilial) {
+    const cp = String(cad?.categoria_padrao || '').trim();
+    if (/^(Boah|Solar)\s*-/i.test(cp)) return cp;
+    return fallbackFilial || 'Boah - Matriz';
+  }
+
+  function aoSelecionarColabManualPessoal() {
+    const inp = document.getElementById('dp-man-colab-input');
+    const selFil = document.getElementById('dp-man-colab-filial');
+    const nome = (inp?.value || '').trim();
+    if (!nome) return;
+    const cad = _dpColabsCadastrados.find(c => _normTextoPessoal(c.razao_social) === _normTextoPessoal(nome));
+    if (cad && selFil && /^(Boah|Solar)\s*-/i.test(cad.categoria_padrao || '')) {
+      selFil.value = cad.categoria_padrao.trim();
+    }
+  }
+
+  function toggleColarListaManualPessoal(forcar) {
+    const box = document.getElementById('dp-man-colar-box');
+    if (!box) return;
+    const abrir = (typeof forcar === 'boolean') ? forcar : (box.style.display === 'none' || !box.style.display);
+    box.style.display = abrir ? 'block' : 'none';
+    if (abrir) {
+      const ta = document.getElementById('dp-man-colar-texto');
+      if (ta) ta.focus();
+    }
+  }
+
+  function _detectarFilialCabecalhoLista(linhaRaw) {
+    const u = _normTextoPessoal(linhaRaw).replace(/[:*\-•]/g, ' ').trim();
+    if (!u || /\d+[,.]\d{2}/.test(linhaRaw)) return null;
+    if (u.includes('MATRIZ')) return 'Boah - Matriz';
+    if (u.includes('BARRA')) return 'Boah - Barra';
+    if (u.includes('PASEO')) return 'Boah - Paseo';
+    if (u.includes('HORTO')) return 'Boah - Horto';
+    if (u.includes('SDB') || u.includes('SHOPPING DA BAHIA')) return 'Boah - SDB';
+    if (u.includes('VILAS')) return 'Boah - Vilas';
+    if (u.includes('SOLAR')) return 'Solar - Geral';
+    return null;
+  }
+
+  function _parseValorListaManual(raw) {
+    let s = String(raw || '').trim().replace(/[^\d.,]/g, '');
+    if (!s) return 0;
+    if (s.includes(',') && s.includes('.')) {
+      s = s.lastIndexOf(',') > s.lastIndexOf('.') ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+    } else if (s.includes(',')) {
+      s = s.replace(',', '.');
+    }
+    const n = parseFloat(s);
+    return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0;
+  }
+
+  function importarListaColadaManualPessoal() {
+    const ta = document.getElementById('dp-man-colar-texto');
+    const raw = (ta?.value || '').trim();
+    if (!raw) {
+      alert('Cole a lista com nome e valor (ex: ANA PAULA - 150,00) antes de importar.');
+      return;
+    }
+    let filialCtx = document.getElementById('dp-man-colab-filial')?.value || 'Boah - Matriz';
+    let importados = 0;
+    const naoParseados = [];
+
+    for (const linhaRaw of raw.split(/\r?\n/)) {
+      const linha = linhaRaw.trim();
+      if (!linha) continue;
+      const cabFil = _detectarFilialCabecalhoLista(linha);
+      if (cabFil) {
+        filialCtx = cabFil;
+        continue;
+      }
+
+      let nomePart = '';
+      let valorNum = 0;
+      let obsPart = '';
+      let filLinha = '';
+
+      if (linha.includes('\t')) {
+        const cols = linha.split('\t').map(x => x.trim()).filter(Boolean);
+        if (cols.length >= 2) {
+          nomePart = cols[0];
+          for (let i = 1; i < cols.length; i++) {
+            const vTry = _parseValorListaManual(cols[i]);
+            if (!valorNum && vTry > 0 && /[\d]/.test(cols[i])) {
+              valorNum = vTry;
+            } else {
+              const maybeFil = _detectarFilialCabecalhoLista(cols[i]);
+              if (maybeFil && !filLinha) filLinha = maybeFil;
+              else obsPart = obsPart ? `${obsPart} ${cols[i]}` : cols[i];
+            }
+          }
+        }
+      } else {
+        const mParen = linha.match(/\(([^)]+)\)\s*$/);
+        let semParen = linha;
+        if (mParen) {
+          obsPart = mParen[1].trim();
+          semParen = linha.slice(0, mParen.index).trim();
+        }
+        const mVal = semParen.match(/(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{1,2}|\d+(?:[.,]\d{1,2})?)\s*(?:[;|/\-]\s*(.+))?$/);
+        if (mVal) {
+          valorNum = _parseValorListaManual(mVal[1]);
+          if (mVal[2] && !obsPart) obsPart = mVal[2].trim();
+          nomePart = semParen.slice(0, mVal.index).replace(/[\-–—:;|R$]+$/gi, '').trim();
+        }
+      }
+
+      nomePart = nomePart.replace(/^\d+[\.)\-]\s*/, '').trim();
+      if (!nomePart || !(valorNum > 0)) {
+        naoParseados.push(linha);
+        continue;
+      }
+
+      const cad = _resolverColabCadastroManual(nomePart);
+      _dpManualColabs.push({
+        nome: cad ? cad.razao_social : nomePart.toUpperCase(),
+        cpf: cad?.cnpj_cpf || '',
+        filial: filLinha || _inferirFilialColabManual(cad, filialCtx),
+        dados_banco: cad?.dados_banco || '',
+        pix_chave: cad?.pix_chave || '',
+        observacao: obsPart,
+        valor: valorNum,
+      });
+      importados += 1;
+    }
+
+    if (importados > 0) {
+      if (ta && naoParseados.length === 0) ta.value = '';
+      else if (ta) ta.value = naoParseados.join('\n');
+      if (naoParseados.length === 0) toggleColarListaManualPessoal(false);
+      renderizarTabelaManualPessoal();
+      const st = document.getElementById('dp-lote-status');
+      if (st) st.textContent = `✅ ${importados} beneficiário(s) importado(s)${naoParseados.length ? ` (${naoParseados.length} linha(s) ignorada(s))` : ''}.`;
+    } else {
+      alert('Nenhuma linha válida com Nome e Valor encontrada. Exemplo: ANA PAULA - 150,00');
+    }
   }
 
   function fecharModalDespesasPessoal() {
@@ -25083,8 +25355,10 @@
     _estAba('tab-btn-dp-domingos', isDom, '#3730a3');
 
     const temDom = Array.isArray(_dpDomingosDados?.colaboradores) && _dpDomingosDados.colaboradores.length > 0;
+    const temMan = Array.isArray(_dpManualColabs) && _dpManualColabs.length > 0;
     const setDisp = (id, show) => { const el = document.getElementById(id); if (el) el.style.display = show ? 'inline-flex' : 'none'; };
     setDisp('btn-gravar-dp-zip', isZip && _dpZipLotesAtual.length > 0);
+    setDisp('btn-capa-dp-manual', isMan && temMan);
     setDisp('btn-gravar-dp-manual', isMan);
     setDisp('btn-capa-dp-domingos', isDom && temDom);
     setDisp('btn-gravar-dp-domingos', isDom && temDom);
@@ -25364,6 +25638,7 @@
   function adicionarColaboradorManualPessoal() {
     const inpNome = document.getElementById('dp-man-colab-input');
     const inpFil = document.getElementById('dp-man-colab-filial');
+    const inpObs = document.getElementById('dp-man-colab-obs');
     const inpVal = document.getElementById('dp-man-colab-valor');
     const nomeRaw = (inpNome?.value || '').trim().toUpperCase();
     const val = parseFloat(inpVal?.value || '0');
@@ -25371,19 +25646,33 @@
       alert('Informe o beneficiário e um valor maior que zero.');
       return;
     }
-    const cad = _dpColabsCadastrados.find(c => (c.razao_social || '').toUpperCase() === nomeRaw)
-      || _dpColabsCadastrados.find(c => (c.razao_social || '').toUpperCase().includes(nomeRaw));
+    const cad = _resolverColabCadastroManual(nomeRaw);
     _dpManualColabs.push({
       nome: cad ? cad.razao_social : nomeRaw,
       cpf: cad?.cnpj_cpf || '',
-      filial: inpFil?.value || 'Boah - Matriz',
+      filial: inpFil?.value || _inferirFilialColabManual(cad, 'Boah - Matriz'),
       dados_banco: cad?.dados_banco || '',
-      valor: val,
+      pix_chave: cad?.pix_chave || '',
+      observacao: (inpObs?.value || '').trim(),
+      valor: Math.round(val * 100) / 100,
     });
-    inpNome.value = '';
-    inpVal.value = '';
-    inpNome.focus();
+    if (inpNome) inpNome.value = '';
+    if (inpObs) inpObs.value = '';
+    if (inpVal) inpVal.value = '';
+    if (inpNome) inpNome.focus();
     renderizarTabelaManualPessoal();
+  }
+
+  function atualizarCampoManualPessoal(idx, campo, valor) {
+    const item = _dpManualColabs[idx];
+    if (!item) return;
+    if (campo === 'valor') {
+      const n = parseFloat(String(valor || '0').replace(',', '.'));
+      item.valor = Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : item.valor;
+    } else if (campo === 'filial' || campo === 'pix_chave' || campo === 'observacao') {
+      item[campo] = String(valor || '').trim();
+    }
+    renderizarTabelaManualPessoal(campo === 'pix_chave' || campo === 'observacao');
   }
 
   function removerColaboradorManualPessoal(idx) {
@@ -25391,51 +25680,79 @@
     renderizarTabelaManualPessoal();
   }
 
-  function renderizarTabelaManualPessoal() {
+  function renderizarTabelaManualPessoal(soTotais = false) {
     const tbody = document.getElementById('dp-man-tbody');
     const totEl = document.getElementById('dp-man-total');
     const resRat = document.getElementById('dp-man-resumo-rateio');
+    const btnCapa = document.getElementById('btn-capa-dp-manual');
+    const isManVis = document.getElementById('tab-dp-manual')?.style.display !== 'none';
+    if (btnCapa) btnCapa.style.display = (isManVis && _dpManualColabs.length > 0) ? 'inline-flex' : 'none';
+
     if (!_dpManualColabs.length) {
-      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:16px;color:#64748b;">Nenhum beneficiário incluído ainda.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:16px;color:#64748b;">Nenhum beneficiário incluído ainda. Use os atalhos acima, inclua 1 por vez ou cole uma lista.</td></tr>';
       totEl.textContent = 'Total do Lote: R$ 0,00';
       if (resRat) resRat.innerHTML = '';
       return;
     }
     let soma = 0;
+    let semDados = 0;
     const porFilial = {};
-    tbody.innerHTML = _dpManualColabs.map((c, idx) => {
+    const filOpcoes = ['Boah - Matriz', 'Boah - Barra', 'Boah - Paseo', 'Boah - Horto', 'Boah - SDB', 'Boah - Vilas', 'Solar - Geral'];
+    const linhasHtml = _dpManualColabs.map((c, idx) => {
       const v = Number(c.valor || 0);
       soma += v;
       const fil = c.filial || 'Boah - Matriz';
       porFilial[fil] = (porFilial[fil] || 0) + v;
+      const temConta = !!(c.dados_banco || '').trim();
+      const temPix = !!(c.pix_chave || '').trim();
+      if (!temConta && !temPix) semDados += 1;
+      const opts = filOpcoes.includes(fil) ? filOpcoes : [fil, ...filOpcoes];
       return `
         <tr style="border-top:1px solid #e2e8f0;">
-          <td style="padding:5px 8px;font-weight:600;">${escapeHtml(c.nome)}</td>
-          <td style="padding:5px 8px;font-family:monospace;">${escapeHtml(c.cpf || '-')}</td>
-          <td style="padding:5px 8px;"><span style="background:#f3e8ff;color:#5b21b6;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;">${escapeHtml(fil)}</span></td>
-          <td style="padding:5px 8px;color:#047857;">${escapeHtml(c.dados_banco || 'Sem conta')}</td>
-          <td style="padding:5px 8px;text-align:right;font-weight:700;">${formatarMoeda(v)}</td>
+          <td style="padding:5px 8px;">
+            <div style="font-weight:700;color:#0f172a;">${escapeHtml(c.nome)}</div>
+            <div style="font-size:9.5px;font-family:monospace;color:#64748b;">${c.cpf ? `CPF: ${escapeHtml(c.cpf)}` : '<span style="color:#b45309;">Sem CPF no cadastro</span>'}</div>
+          </td>
+          <td style="padding:5px 8px;">
+            <select onchange="atualizarCampoManualPessoal(${idx}, 'filial', this.value)" style="width:100%;padding:3px 5px;font-size:10.5px;font-weight:700;color:#5b21b6;background:#f5f3ff;border:1px solid #ddd6fe;border-radius:4px;">
+              ${opts.map(op => `<option value="${escapeHtml(op)}" ${op === fil ? 'selected' : ''}>${escapeHtml(op)}</option>`).join('')}
+            </select>
+          </td>
+          <td style="padding:5px 8px;">
+            ${temConta ? `<div style="font-size:10px;color:#047857;font-weight:700;margin-bottom:2px;">🏦 ${escapeHtml(c.dados_banco)}</div>` : ''}
+            <input type="text" value="${escapeHtml(c.pix_chave || '')}" onchange="atualizarCampoManualPessoal(${idx}, 'pix_chave', this.value)" placeholder="${temConta ? 'Chave PIX opcional' : 'Informe Chave PIX...'}" style="width:100%;padding:3px 5px;font-size:10.5px;font-family:monospace;border:1px solid ${(!temConta && !temPix) ? '#f59e0b' : '#cbd5e1'};background:${(!temConta && !temPix) ? '#fffbeb' : '#fff'};border-radius:4px;">
+          </td>
+          <td style="padding:5px 8px;">
+            <input type="text" value="${escapeHtml(c.observacao || '')}" onchange="atualizarCampoManualPessoal(${idx}, 'observacao', this.value)" placeholder="Motivo / prêmio" style="width:100%;padding:3px 5px;font-size:10.5px;border:1px solid #cbd5e1;border-radius:4px;">
+          </td>
+          <td style="padding:5px 8px;text-align:right;">
+            <input type="number" step="0.01" min="0.01" value="${v.toFixed(2)}" onchange="atualizarCampoManualPessoal(${idx}, 'valor', this.value)" style="width:86px;text-align:right;font-weight:700;font-family:monospace;font-size:11px;padding:3px 5px;border:1px solid #cbd5e1;border-radius:4px;">
+          </td>
           <td style="padding:5px 8px;text-align:center;"><button type="button" onclick="removerColaboradorManualPessoal(${idx})" style="border:none;background:none;color:#dc2626;cursor:pointer;font-weight:700;">✕</button></td>
         </tr>
       `;
     }).join('');
+    if (!soTotais) tbody.innerHTML = linhasHtml;
+
     if (resRat) {
       resRat.innerHTML = Object.entries(porFilial).map(([f, v]) =>
         `<span style="background:#ede9fe;border:1px solid #ddd6fe;color:#4c1d95;padding:3px 8px;border-radius:5px;font-size:10.5px;font-weight:700;">${escapeHtml(f)}: ${formatarMoeda(v)}</span>`
-      ).join('');
+      ).join('') + (semDados > 0 ? `<span style="background:#fef3c7;border:1px solid #fcd34d;color:#92400e;padding:3px 8px;border-radius:5px;font-size:10.5px;font-weight:700;">⚠️ ${semDados} sem conta Itaú nem PIX</span>` : '');
     }
     totEl.textContent = `Total do Lote (${_dpManualColabs.length} benef.): ${formatarMoeda(soma)}`;
   }
 
   async function gravarLoteManualPessoal() {
     if (!_dpManualColabs.length) { alert('Inclua pelo menos 1 beneficiário no lote.'); return; }
-    const cat = document.getElementById('dp-man-categoria')?.value || '12208 - Domingos e Feriados Trabalhados';
+    const cat = document.getElementById('dp-man-categoria')?.value || '22101 - Bonificação / Premiação';
     const forma = document.getElementById('dp-man-forma')?.value || 'FOLHA ITAÚ (C/C)';
     const fav = (document.getElementById('dp-man-favorecido')?.value || '').trim();
+    const descCustom = (document.getElementById('dp-man-descricao')?.value || '').trim();
     const fil = document.getElementById('dp-man-filial')?.value || 'Rateio Multi-Filial';
     const linhaDig = (document.getElementById('dp-man-linha-dig')?.value || '').trim();
     const doc = (document.getElementById('dp-man-doc')?.value || '').trim() || `DP-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`;
     const venc = document.getElementById('dp-man-venc')?.value;
+    const salvarPixCad = !!document.getElementById('dp-man-salvar-pix')?.checked;
     if (!venc) { alert('Informe o vencimento.'); return; }
 
     const btn = document.getElementById('btn-gravar-dp-manual');
@@ -25451,12 +25768,14 @@
             ccusto: fil,
             categoria: cat,
             favorecido: fav,
+            descricao: descCustom,
             linha_dig: ehPixCod ? '' : linhaDig,
             pix_chave: ehPixCod ? linhaDig : '',
             numero_doc: doc,
             vencimento: venc,
             forma_pgto: forma,
             eh_solar: fil.toLowerCase().includes('solar'),
+            atualizar_pix_cadastro: salvarPixCad,
             colaboradores: _dpManualColabs,
           }],
         }),
@@ -25464,7 +25783,7 @@
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(data.detail || 'Erro ao gravar lote');
       _dpManualColabs = [];
-      ['dp-man-doc', 'dp-man-linha-dig', 'dp-man-colab-input', 'dp-man-colab-valor'].forEach(id => {
+      ['dp-man-doc', 'dp-man-descricao', 'dp-man-linha-dig', 'dp-man-colab-input', 'dp-man-colab-obs', 'dp-man-colab-valor'].forEach(id => {
         const elMan = document.getElementById(id);
         if (elMan) elMan.value = '';
       });
@@ -25477,6 +25796,143 @@
     } finally {
       btn.disabled = false;
     }
+  }
+
+  function gerarCapaPagamentoManualPDF() {
+    if (!_dpManualColabs.length) {
+      alert('Inclua ao menos 1 beneficiário antes de gerar a Capa de Pagamento.');
+      return;
+    }
+    const cat = document.getElementById('dp-man-categoria')?.value || '22101 - Bonificação / Premiação';
+    const forma = document.getElementById('dp-man-forma')?.value || 'PIX';
+    const descLote = (document.getElementById('dp-man-descricao')?.value || '').trim() || cat;
+    const fav = (document.getElementById('dp-man-favorecido')?.value || '').trim();
+    const doc = (document.getElementById('dp-man-doc')?.value || '').trim() || `LOTE-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`;
+    const vencIso = document.getElementById('dp-man-venc')?.value || '';
+    const vencBr = vencIso ? vencIso.split('-').reverse().join('/') : '-';
+    const ctxEmp = typeof obterContextoWorkspaceAutorizacao === 'function' ? obterContextoWorkspaceAutorizacao() : { nomeEmpresa: 'LALUA / BOAH' };
+    const agoraStr = new Date().toLocaleString('pt-BR');
+    const proto = doc.replace(/[^a-zA-Z0-9_-]/g, '-');
+
+    const porFilial = {};
+    let totalGeral = 0;
+    _dpManualColabs.forEach(c => {
+      const f = c.filial || 'Boah - Matriz';
+      const v = Number(c.valor || 0);
+      totalGeral += v;
+      if (!porFilial[f]) porFilial[f] = { qtd: 0, total: 0 };
+      porFilial[f].qtd += 1;
+      porFilial[f].total += v;
+    });
+
+    const linhasHtml = _dpManualColabs.map((c, idx) => {
+      const formaTxt = (c.dados_banco ? `Itaú: ${c.dados_banco}` : '') + (c.pix_chave ? `${c.dados_banco ? ' • ' : ''}PIX: ${c.pix_chave}` : '') || 'Sem dados bancários';
+      return `
+        <tr>
+          <td style="text-align:center;">${idx + 1}</td>
+          <td><strong>${escapeHtml(c.nome)}</strong>${c.cpf ? `<div style="font-size:8.2px;color:#64748b;font-family:monospace;">CPF: ${escapeHtml(c.cpf)}</div>` : ''}</td>
+          <td>${escapeHtml(c.filial || '-')}</td>
+          <td>${escapeHtml(c.observacao || '-')}</td>
+          <td style="font-family:monospace;font-size:8.5px;">${escapeHtml(formaTxt)}</td>
+          <td style="text-align:right;font-weight:700;font-family:monospace;">${formatarMoeda(c.valor)}</td>
+        </tr>
+      `;
+    }).join('');
+
+    const htmlDoc = `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <title>Capa de Pagamento — ${escapeHtml(descLote)}</title>
+  <style id="page-style">@page { size: A4 portrait; margin: 10mm; }</style>
+  <style>
+    * { box-sizing: border-box; font-family: 'Segoe UI', Arial, sans-serif; }
+    body { margin: 0; padding: 0; background: #e2e8f0; color: #0f172a; }
+    .topbar { position: sticky; top: 0; z-index: 50; background: #4c1d95; color: #fff; padding: 9px 16px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .topbar .btn { border: 1px solid #8b5cf6; background: #5b21b6; color: #fff; padding: 6px 11px; border-radius: 5px; font-size: 11.5px; font-weight: 700; cursor: pointer; }
+    .topbar .btn-p { background: #059669; border-color: #10b981; }
+    .sheet { width: 210mm; max-width: 100%; margin: 14px auto; background: #fff; padding: 11mm 12mm; box-shadow: 0 10px 30px rgba(15,23,42,0.2); }
+    .hdr { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2.5px solid #4c1d95; padding-bottom: 8px; margin-bottom: 10px; }
+    .hdr h1 { margin: 0; font-size: 14.5px; color: #4c1d95; text-transform: uppercase; }
+    .hdr .sub { font-size: 9.5px; color: #475569; margin-top: 2px; }
+    .tot-pill { background: #f5f3ff; border: 1.5px solid #6d28d9; border-radius: 6px; padding: 6px 12px; text-align: right; }
+    .tot-pill .lbl { font-size: 8.5px; font-weight: 700; color: #5b21b6; text-transform: uppercase; }
+    .tot-pill .val { font-size: 15px; font-weight: 800; color: #4c1d95; }
+    .sec { margin-bottom: 10px; }
+    .sec-title { font-size: 10px; font-weight: 800; color: #4c1d95; text-transform: uppercase; background: #f1f5f9; padding: 4px 8px; border-left: 3.5px solid #6d28d9; margin-bottom: 6px; }
+    .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; margin-bottom: 8px; }
+    .kpi { border: 1px solid #cbd5e1; border-radius: 5px; padding: 6px 8px; }
+    .kpi .k-l { font-size: 8.5px; font-weight: 700; color: #64748b; text-transform: uppercase; }
+    .kpi .k-v { font-size: 11px; font-weight: 800; color: #0f172a; margin-top: 2px; }
+    table { width: 100%; border-collapse: collapse; font-size: 9.2px; }
+    th { background: #4c1d95; color: #fff; padding: 5px 6px; text-align: left; font-size: 8.8px; text-transform: uppercase; }
+    td { padding: 4.5px 6px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+    .signs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 28px; }
+    .sign-line { border-top: 1px solid #334155; padding-top: 4px; text-align: center; font-size: 9px; font-weight: 700; color: #334155; }
+    @media print { body { background: #fff; } .topbar { display: none !important; } .sheet { width: 100%; margin: 0; padding: 0; box-shadow: none; } }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div style="font-size:12px;font-weight:800;">JR FinCloud • Capa de Pagamento (${escapeHtml(doc)})</div>
+    <div style="display:flex;gap:6px;">
+      <button class="btn" onclick="document.getElementById('page-style').innerHTML='@page{size:A4 portrait;margin:10mm;}'">Retrato (A4)</button>
+      <button class="btn" onclick="document.getElementById('page-style').innerHTML='@page{size:A4 landscape;margin:8mm;}'">Paisagem (A4)</button>
+      <button class="btn btn-p" onclick="window.print()">Imprimir / Salvar PDF</button>
+    </div>
+  </div>
+  <div class="sheet">
+    <div class="hdr">
+      <div>
+        <h1>Capa de Pagamento — ${escapeHtml(descLote)}</h1>
+        <div class="sub"><strong>${escapeHtml(ctxEmp.nomeEmpresa || 'BOAH')}</strong>${ctxEmp.cnpjFormatado ? ` • CNPJ: ${escapeHtml(ctxEmp.cnpjFormatado)}` : ''}</div>
+        <div class="sub">Documento: <strong>${escapeHtml(doc)}</strong> • Emitido em: ${escapeHtml(agoraStr)}${fav ? ` • Favorecido: <strong>${escapeHtml(fav)}</strong>` : ''}</div>
+      </div>
+      <div class="tot-pill">
+        <div class="lbl">Total Líquido do Lote</div>
+        <div class="val">${formatarMoeda(totalGeral)}</div>
+      </div>
+    </div>
+    <div class="sec">
+      <div class="sec-title">1. Resumo Operacional</div>
+      <div class="kpis">
+        <div class="kpi"><div class="k-l">Categoria Contábil</div><div class="k-v">${escapeHtml(cat)}</div></div>
+        <div class="kpi"><div class="k-l">Forma de Pagamento</div><div class="k-v">${escapeHtml(forma)}</div></div>
+        <div class="kpi"><div class="k-l">Vencimento</div><div class="k-v">${escapeHtml(vencBr)}</div></div>
+        <div class="kpi"><div class="k-l">Beneficiários</div><div class="k-v">${_dpManualColabs.length} colaborador(es)</div></div>
+      </div>
+    </div>
+    <div class="sec">
+      <div class="sec-title">2. Rateio por Loja / Filial</div>
+      <table>
+        <thead><tr><th>Loja / Centro de Custo</th><th style="width:90px;text-align:center;">Qtd.</th><th style="width:120px;text-align:right;">Subtotal (R$)</th></tr></thead>
+        <tbody>
+          ${Object.entries(porFilial).map(([f, info]) => `<tr><td><strong>${escapeHtml(f)}</strong></td><td style="text-align:center;">${info.qtd}</td><td style="text-align:right;font-weight:700;">${formatarMoeda(info.total)}</td></tr>`).join('')}
+          <tr style="background:#f5f3ff;font-weight:800;"><td>TOTAL GERAL DO LOTE</td><td style="text-align:center;">${_dpManualColabs.length}</td><td style="text-align:right;color:#4c1d95;">${formatarMoeda(totalGeral)}</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="sec">
+      <div class="sec-title">3. Relação Nominal de Beneficiários</div>
+      <table>
+        <thead><tr><th style="width:26px;text-align:center;">#</th><th>Beneficiário / CPF</th><th style="width:95px;">Filial</th><th>Obs. / Motivo</th><th>Conta Itaú / PIX</th><th style="width:80px;text-align:right;">Valor (R$)</th></tr></thead>
+        <tbody>${linhasHtml}</tbody>
+      </table>
+    </div>
+    <div class="signs">
+      <div class="sign-line">RH / Gerência Comercial</div>
+      <div class="sign-line">Financeiro / Contas a Pagar</div>
+      <div class="sign-line">Diretoria / Autorização de Pagamento</div>
+    </div>
+  </div>
+</body>
+</html>`;
+    const win = window.open('', '_blank', 'width=980,height=780');
+    if (!win) { alert('Permita pop-ups no navegador para abrir a Capa de Pagamento.'); return; }
+    win.document.open();
+    win.document.write(htmlDoc);
+    win.document.close();
+    win._protoCapa = proto;
   }
 
   // ==============================================================================
