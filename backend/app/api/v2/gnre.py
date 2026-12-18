@@ -1843,35 +1843,90 @@ async def sincronizar_microvix_por_pdf_aberto(
     chaves_vistas: set[str] = set()
     nfs_vistas: set[str] = set()
 
+    def _adicionar_notas_encontradas(notas_lote: list[dict[str, Any]]) -> None:
+        for n in notas_lote:
+            nf_norm = _extrair_num_nf_nota(n)
+            if nf_norm not in nfs_set:
+                continue
+            ch = str(n.get("chave_nfe") or "").strip()
+            if ch and ch in chaves_vistas:
+                continue
+            if nf_norm and nf_norm in nfs_vistas:
+                continue
+            if ch:
+                chaves_vistas.add(ch)
+            if nf_norm:
+                nfs_vistas.add(nf_norm)
+            notas_unicas.append(n)
+
+    def _expandir_janela_um_dia(dt_ini_s: str, dt_fim_s: str) -> tuple[str, str]:
+        try:
+            d_ini = date.fromisoformat(dt_ini_s) - timedelta(days=1)
+            d_fim = date.fromisoformat(dt_fim_s) + timedelta(days=1)
+            return d_ini.isoformat(), d_fim.isoformat()
+        except ValueError:
+            return dt_ini_s, dt_fim_s
+
     try:
         for dt_ini, dt_fim in janelas:
+            ini_exp, fim_exp = _expandir_janela_um_dia(dt_ini, dt_fim)
             notas_j = gnre_engine.consultar_nfe_microvix_b2c(
                 user=cfg.microvix_user or "linx_b2c",
                 password=senha,
                 chave=cfg.microvix_chave,
                 cnpj_emp=cfg.microvix_cnpj,
-                data_inicial=dt_ini,
-                data_fim=dt_fim,
+                data_inicial=ini_exp,
+                data_fim=fim_exp,
             )
-            for n in notas_j:
-                nf_norm = _extrair_num_nf_nota(n)
-                if nf_norm not in nfs_set:
-                    continue
-                ch = str(n.get("chave_nfe") or "").strip()
-                if ch and ch in chaves_vistas:
-                    continue
-                if nf_norm and nf_norm in nfs_vistas:
-                    continue
-                if ch:
-                    chaves_vistas.add(ch)
-                if nf_norm:
-                    nfs_vistas.add(nf_norm)
-                notas_unicas.append(n)
+            _adicionar_notas_encontradas(notas_j)
     except Exception as exc:
         cfg.ultima_sync = datetime.now(timezone.utc)
         cfg.ultimo_status = f"Erro PDF Aberto B2C: {str(exc)[:200]}"
         db.commit()
         raise HTTPException(status_code=502, detail=f"Falha ao consultar Linx Microvix B2C: {exc}")
+
+    # Fallback 1: NFs faturadas fora do módulo B2C via LinxXMLDocumentos (apenas janelas das faltantes)
+    nfs_faltantes = nfs_set - nfs_vistas
+    if nfs_faltantes:
+        datas_faltantes = [
+            it["data_emissao"]
+            for it in (resumo_pdf.get("itens") or [])
+            if it.get("numero_nf") in nfs_faltantes and it.get("data_emissao")
+        ]
+        janelas_faltantes = gnre_engine.agrupar_datas_em_janelas(datas_faltantes) or janelas
+        for dt_ini, dt_fim in janelas_faltantes:
+            ini_exp, fim_exp = _expandir_janela_um_dia(dt_ini, dt_fim)
+            try:
+                notas_xml_doc = gnre_engine.consultar_xml_documentos_microvix(
+                    user=cfg.microvix_user or "linx_b2c",
+                    password=senha,
+                    chave=cfg.microvix_chave,
+                    cnpj_emp=cfg.microvix_cnpj,
+                    data_inicial=ini_exp,
+                    data_fim=fim_exp,
+                )
+                _adicionar_notas_encontradas(notas_xml_doc)
+            except Exception:
+                continue
+
+    # Fallback 2: XMLs já armazenados no SefazDocumentoDFe local
+    nfs_faltantes = nfs_set - nfs_vistas
+    if nfs_faltantes:
+        docs_locais = (
+            db.query(SefazDocumentoDFe)
+            .filter(
+                SefazDocumentoDFe.tenant_id == ctx.tenant_id,
+                SefazDocumentoDFe.xml_completo.isnot(None),
+            )
+            .all()
+        )
+        notas_dfe: list[dict[str, Any]] = []
+        for doc_dfe in docs_locais:
+            ch_dfe = re.sub(r"\D", "", str(doc_dfe.chave_acesso or ""))
+            num_dfe = _normalizar_num_nf(doc_dfe.numero_doc or (ch_dfe[25:34] if len(ch_dfe) == 44 else ""))
+            if num_dfe in nfs_faltantes and doc_dfe.xml_completo and "<" in doc_dfe.xml_completo:
+                notas_dfe.append({"documento": num_dfe, "chave_nfe": ch_dfe, "xml": doc_dfe.xml_completo})
+        _adicionar_notas_encontradas(notas_dfe)
 
     venc_padrao = (dt_vencimento or "").strip()[:10] or date.today().isoformat()
     xml_entries = [

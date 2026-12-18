@@ -1608,6 +1608,85 @@ def test_reabrir_e_excluir_guias_lancadas_estorna_titulo_aberto(client):
     assert not any(t.get("id") == t_aberta_id for t in itens)
 
 
+def test_pdf_aberto_expande_janela_e_usa_fallback_linx_xml_documentos(client, monkeypatch):
+    """
+    Garante que o PDF Em Aberto expande janelas em ±1 dia e aciona LinxXMLDocumentos
+    para recuperar NFs faturadas fora do canal B2C (ex.: ERP / Série 2).
+    """
+    reg = client.post(
+        "/api/v2/auth/register-tenant",
+        json={
+            "nome_empresa": "LALUA Fallback LinxXML",
+            "cnpj": "10436619000105",
+            "is_bpo_partner": False,
+            "admin_nome": "Roberto Fallback",
+            "admin_email": "roberto.fallback@boah.com.br",
+            "admin_senha": "SenhaEnterprise@2026",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+
+    client.put(
+        "/api/v2/gnre/microvix/config",
+        headers=headers,
+        json={
+            "microvix_user": "linx_b2c",
+            "microvix_password": "123",
+            "microvix_chave": "chave-fb",
+            "microvix_cnpj": "10436619000105",
+        },
+    )
+
+    pdf_aberto = _pdf_pesquisa_microvix([
+        "Pesquisa de contas a pagar",
+        "17/09/2026 455816 / 1 53336/2 1/1 18/09/2026 R$ 48,90 BAHIA SECRETARIA DA FAZENDA",
+        "12/12/2026 473403 / 1 55531/2 1/1 13/12/2026 R$ 56,07 BAHIA SECRETARIA DA FAZENDA",
+    ])
+
+    ch_53336 = "29260910436619000105550020000533361000053336"
+    ch_55531 = "29261210436619000105550020000555311000055531"
+
+    janelas_b2c: list[tuple[str, str]] = []
+    janelas_xml_doc: list[tuple[str, str]] = []
+
+    def fake_b2c(**kw):
+        janelas_b2c.append((kw["data_inicial"], kw["data_fim"]))
+        if kw["data_inicial"] <= "2026-09-17" <= kw["data_fim"]:
+            return [{
+                "documento": "53336",
+                "chave_nfe": ch_53336,
+                "xml": _xml_nfe(ch_53336, "53336", "BA", "SP", mun_dest="SAO PAULO", ibge_dest="3550308", v_difal="48.90", v_fcp="0.00"),
+            }]
+        return []
+
+    def fake_xml_doc(**kw):
+        janelas_xml_doc.append((kw["data_inicial"], kw["data_fim"]))
+        return [{
+            "documento": "55531",
+            "chave_nfe": ch_55531,
+            "xml": _xml_nfe(ch_55531, "55531", "BA", "RJ", mun_dest="RIO DE JANEIRO", ibge_dest="3304557", v_difal="56.07", v_fcp="0.00"),
+        }]
+
+    monkeypatch.setattr(gnre_engine, "consultar_nfe_microvix_b2c", fake_b2c)
+    monkeypatch.setattr(gnre_engine, "consultar_xml_documentos_microvix", fake_xml_doc)
+
+    resp = client.post(
+        "/api/v2/gnre/microvix/sincronizar-pdf-aberto",
+        headers=headers,
+        data={"dt_vencimento": "2026-12-21"},
+        files={"arquivo": ("em_aberto.pdf", pdf_aberto, "application/pdf")},
+    )
+    assert resp.status_code == 200, resp.text
+    d = resp.json()
+    assert janelas_b2c == [("2026-09-16", "2026-09-18"), ("2026-12-11", "2026-12-13")]
+    assert janelas_xml_doc == [("2026-12-11", "2026-12-13")]
+    assert d["total_pdf"] == 2
+    assert d["total_lidas_linx"] == 2
+    assert d["nao_encontradas_linx"] == []
+    assert sorted(g["numero_nf"] for g in d["importadas"]) == ["53336", "55531"]
+
+
 
 
 
