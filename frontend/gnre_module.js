@@ -700,7 +700,7 @@
 
     const lotes = [];
     for (const [uf, ufIds] of buckets.entries()) {
-      const tamMax = uf === "ES" ? 4 : (uf === "SP" ? 50 : 25);
+      const tamMax = uf === "ES" ? 4 : (uf === "SP" ? 50 : 8);
       for (let i = 0; i < ufIds.length; i += tamMax) {
         const fatia = ufIds.slice(i, i + tamMax);
         lotes.push({ uf, ids: fatia });

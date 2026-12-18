@@ -19,7 +19,7 @@ from ...core import gnre_engine
 from ...core.auth_v2 import TenantContext, require_v2_roles
 from ...core.sefaz_dfe import criptografar_texto, descriptografar_bytes, descriptografar_texto
 from ...db.models import CertificadoDigital, Empresa, GnreGuia, GnreMicrovixConfig, PlanoConta, SefazDocumentoDFe, Titulo
-from ...db.session import get_db
+from ...db.session import get_db, set_rls_context
 from .deps import extrair_ip, registrar_audit_v2, to_dec
 
 router = APIRouter(prefix="/gnre", tags=["GNRE / DUA-ES / DARE-SP"])
@@ -678,6 +678,18 @@ def _aplicar_resultado_lote_gnre(
     return emitidas_lote, erros_lote
 
 
+def _commit_mantendo_rls(db: Session, tenant_id: str) -> None:
+    """Executa commit intermediário e restaura SET LOCAL app.current_tenant_id no PostgreSQL."""
+    db.commit()
+    set_rls_context(db, tenant_id)
+
+
+def _rollback_mantendo_rls(db: Session, tenant_id: str) -> None:
+    """Desfaz transação abortada e restaura contexto RLS para seguir gravando o erro com segurança."""
+    db.rollback()
+    set_rls_context(db, tenant_id)
+
+
 def _consultar_recibo_gnre_grupo(
     db: Session,
     ctx: TenantContext,
@@ -698,15 +710,16 @@ def _consultar_recibo_gnre_grupo(
             for g in grupo:
                 g.status = "PROCESSANDO"
                 g.mensagem_sefaz = f"Lote {recibo} ainda em processamento na SEFAZ."
-            db.commit()
+            _commit_mantendo_rls(db, ctx.tenant_id)
             return [], [], [_guia_para_dict(g) for g in grupo]
 
         em_lote, er_lote = _aplicar_resultado_lote_gnre(
             db, ctx, grupo, recibo, uf, resultado, lancar_automatico, ip
         )
-        db.commit()
+        _commit_mantendo_rls(db, ctx.tenant_id)
         return em_lote, er_lote, []
     except Exception as exc:
+        _rollback_mantendo_rls(db, ctx.tenant_id)
         erros_exc: list[dict[str, Any]] = []
         for g in grupo:
             if g.recibo_lote:
@@ -719,7 +732,7 @@ def _consultar_recibo_gnre_grupo(
                 g.status = "ERRO"
                 g.mensagem_sefaz = str(exc)
             erros_exc.append({"guia_id": g.id, "numero_nf": g.numero_nf, "uf": uf, "erro": str(exc)})
-        db.commit()
+        _commit_mantendo_rls(db, ctx.tenant_id)
         return [], erros_exc, []
 
 
@@ -788,7 +801,7 @@ def emitir_guias_gnre(
             grupos_gnre.setdefault(g.uf_favorecida, []).append(g)
 
     if avisos_sp:
-        db.commit()
+        _commit_mantendo_rls(db, ctx.tenant_id)
 
     # 0) Consulta recibos já transmitidos (PROCESSANDO) sem reenviar lote duplicado
     for (recibo_ex, amb_ex), grupo_ex in grupos_consulta_existente.items():
@@ -823,12 +836,13 @@ def emitir_guias_gnre(
             if req.lancar_automatico:
                 _lancar_guia_como_titulo(db, ctx.tenant_id, ctx.usuario, g, ip=ip)
 
-            db.commit()
+            _commit_mantendo_rls(db, ctx.tenant_id)
             emitidas.append(_guia_para_dict(g))
         except Exception as exc:
+            _rollback_mantendo_rls(db, ctx.tenant_id)
             g.status = "ERRO"
             g.mensagem_sefaz = str(exc)
-            db.commit()
+            _commit_mantendo_rls(db, ctx.tenant_id)
             erros.append({"guia_id": g.id, "numero_nf": g.numero_nf, "uf": g.uf_favorecida, "erro": str(exc)})
 
     # 2) GNRE v2.00 (SEFAZ-PE Webservice Nacional) agrupada por UF
@@ -841,8 +855,8 @@ def emitir_guias_gnre(
                 g.recibo_lote = recibo
                 g.status = "PROCESSANDO"
                 g.mensagem_sefaz = f"Lote {recibo} transmitido à SEFAZ. Aguardando retorno..."
-            # Persiste recibo imediatamente para evitar perda em caso de timeout HTTP/proxy
-            db.commit()
+            # Persiste recibo imediatamente mantendo contexto RLS no PostgreSQL
+            _commit_mantendo_rls(db, ctx.tenant_id)
 
             resultado = {"em_processamento": True, "guias": [], "rejeicoes": []}
             for tentativa in range(3):
@@ -858,16 +872,17 @@ def emitir_guias_gnre(
                     g.status = "PROCESSANDO"
                     g.mensagem_sefaz = f"Lote {recibo} ainda em processamento na SEFAZ."
                     avisos_sp.append(_guia_para_dict(g))
-                db.commit()
+                _commit_mantendo_rls(db, ctx.tenant_id)
                 continue
 
             em_lote, er_lote = _aplicar_resultado_lote_gnre(
                 db, ctx, grupo, recibo, uf, resultado, req.lancar_automatico, ip
             )
-            db.commit()
+            _commit_mantendo_rls(db, ctx.tenant_id)
             emitidas.extend(em_lote)
             erros.extend(er_lote)
         except Exception as exc:
+            _rollback_mantendo_rls(db, ctx.tenant_id)
             for g in grupo:
                 if g.recibo_lote:
                     g.status = "PROCESSANDO"
@@ -876,7 +891,7 @@ def emitir_guias_gnre(
                     g.status = "ERRO"
                     g.mensagem_sefaz = str(exc)
                 erros.append({"guia_id": g.id, "numero_nf": g.numero_nf, "uf": uf, "erro": str(exc)})
-            db.commit()
+            _commit_mantendo_rls(db, ctx.tenant_id)
 
     db.commit()
     return {"emitidas": emitidas, "erros": erros, "avisos": avisos_sp}

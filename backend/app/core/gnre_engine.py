@@ -479,7 +479,7 @@ def enviar_lote_gnre(
 
     status_code, body = 0, ""
     for tentativa in range(1, 4):
-        status_code, body = _post_soap_mtls(url, "processar", soap_xml, pfx_bytes, senha, timeout=30)
+        status_code, body = _post_soap_mtls(url, "processar", soap_xml, pfx_bytes, senha, timeout=40)
         transiente_http = status_code in (429, 502, 503, 504)
         transiente_197 = bool(re.search(r"<(?:[a-zA-Z0-9]+:)?codigo>\s*197\s*</", body))
         if (transiente_http or transiente_197) and tentativa < 3:

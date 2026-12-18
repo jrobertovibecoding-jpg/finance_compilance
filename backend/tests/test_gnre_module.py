@@ -1377,6 +1377,14 @@ def test_emitir_persiste_recibo_incrementalmente_por_uf(client, monkeypatch):
           </resultado>
         </TResultLote_GNRE>"""
 
+    rls_calls: list[str] = []
+    orig_set_rls = gnre_router.set_rls_context
+
+    def spy_set_rls(db_sess, tid):
+        rls_calls.append(str(tid))
+        return orig_set_rls(db_sess, tid)
+
+    monkeypatch.setattr(gnre_router, "set_rls_context", spy_set_rls)
     monkeypatch.setattr(gnre_engine, "enviar_lote_gnre", fake_enviar)
     monkeypatch.setattr(gnre_engine, "consultar_lote_gnre", fake_consultar)
 
@@ -1393,6 +1401,7 @@ def test_emitir_persiste_recibo_incrementalmente_por_uf(client, monkeypatch):
     assert em.status_code == 200, em.text
     d_em = em.json()
     assert recibo_ja_commitado["rj"] == "REC-RJ-999"
+    assert len(rls_calls) >= 4 and all(t == tenant_id for t in rls_calls)
     assert len(d_em["emitidas"]) == 1
     assert d_em["emitidas"][0]["uf_favorecida"] == "MG"
     assert d_em["emitidas"][0]["status"] == "LANCADO"
