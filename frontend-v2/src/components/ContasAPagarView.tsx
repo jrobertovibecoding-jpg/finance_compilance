@@ -41,9 +41,11 @@ type SortMode = "VENC_ASC" | "VENC_DESC" | "VALOR_DESC";
 export function ContasAPagarView({
   tenantId,
   workspaceNome = "JR FinCloud",
+  workspaceCnpj,
 }: {
   tenantId: string;
   workspaceNome?: string;
+  workspaceCnpj?: string | null;
 }) {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<TabStatus>("ABERTOS");
@@ -597,6 +599,7 @@ export function ContasAPagarView({
       <AutorizacaoPagamentoModal
         open={autorizacaoAberta}
         workspaceNome={workspaceNome}
+        workspaceCnpj={workspaceCnpj}
         titulos={
           selecionados.size > 0
             ? filtrados.filter((t) => selecionados.has(t.id))

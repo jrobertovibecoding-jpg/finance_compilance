@@ -51,3 +51,57 @@ export function formatDocBr(raw: string | null | undefined): string {
   }
   return raw;
 }
+
+export function valorPorExtensoBRL(valor: number): string {
+  const absVal = Math.abs(Number.isFinite(valor) ? valor : 0);
+  const reais = Math.floor(absVal + 1e-6);
+  const centavos = Math.round((absVal - reais) * 100);
+
+  const unidades = ["", "um", "dois", "três", "quatro", "cinco", "seis", "sete", "oito", "nove"];
+  const especiais = ["dez", "onze", "doze", "treze", "quatorze", "quinze", "dezesseis", "dezessete", "dezoito", "dezenove"];
+  const dezenas = ["", "", "vinte", "trinta", "quarenta", "cinquenta", "sessenta", "setenta", "oitenta", "noventa"];
+  const centenas = ["", "cento", "duzentos", "trezentos", "quatrocentos", "quinhentos", "seiscentos", "setecentos", "oitocentos", "novecentos"];
+
+  const ate999 = (n: number): string => {
+    if (n === 0) return "";
+    if (n === 100) return "cem";
+    const c = Math.floor(n / 100);
+    const r = n % 100;
+    const parts: string[] = [];
+    if (c > 0) parts.push(centenas[c]);
+    if (r >= 10 && r < 20) {
+      parts.push(especiais[r - 10]);
+    } else {
+      const d = Math.floor(r / 10);
+      const u = r % 10;
+      if (d > 0) parts.push(dezenas[d]);
+      if (u > 0) parts.push(unidades[u]);
+    }
+    return parts.join(" e ");
+  };
+
+  const extensoInteiro = (n: number): string => {
+    if (n === 0) return "zero";
+    const milhoes = Math.floor(n / 1_000_000);
+    const milhares = Math.floor((n % 1_000_000) / 1000);
+    const resto = n % 1000;
+    const blocos: string[] = [];
+    if (milhoes > 0) blocos.push(`${ate999(milhoes)} ${milhoes === 1 ? "milhão" : "milhões"}`);
+    if (milhares > 0) blocos.push(milhares === 1 ? "mil" : `${ate999(milhares)} mil`);
+    if (resto > 0) blocos.push(ate999(resto));
+    if (blocos.length > 1 && resto > 0 && (resto < 100 || resto % 100 === 0)) {
+      return `${blocos.slice(0, -1).join(", ")} e ${blocos[blocos.length - 1]}`;
+    }
+    return blocos.join(", ");
+  };
+
+  const parts: string[] = [];
+  if (reais > 0 || centavos === 0) {
+    parts.push(`${extensoInteiro(reais)} ${reais === 1 ? "real" : "reais"}`);
+  }
+  if (centavos > 0) {
+    parts.push(`${ate999(centavos)} ${centavos === 1 ? "centavo" : "centavos"}`);
+  }
+  const frase = parts.join(" e ");
+  return frase.charAt(0).toUpperCase() + frase.slice(1);
+}

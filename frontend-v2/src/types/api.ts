@@ -37,6 +37,8 @@ export interface TituloCompat {
   status: string;
   conciliado?: boolean;
   data_pagamento?: string | null;
+  loteId?: string;
+  cod_operacao?: string;
 }
 
 export interface DocumentoEntradaPayload {

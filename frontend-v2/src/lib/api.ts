@@ -199,6 +199,8 @@ export async function fetchTitulos(): Promise<TituloCompat[]> {
     status: String(t.status ?? "ABERTO").toUpperCase(),
     conciliado: Boolean(t.conciliada ?? t.conciliado),
     data_pagamento: (t.data_baixa ?? t.data_pagamento) ? String(t.data_baixa ?? t.data_pagamento).slice(0, 10) : null,
+    loteId: t.loteId ? String(t.loteId) : undefined,
+    cod_operacao: t.cod_operacao ? String(t.cod_operacao) : undefined,
   }));
 }
 
