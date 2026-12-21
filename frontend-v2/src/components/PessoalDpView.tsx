@@ -13,10 +13,16 @@ import type { FolhaDpLote } from "../types/api";
 interface ColabDomingo {
   nome: string;
   cpf?: string;
-  equipe_filial?: string;
+  filial: string;
+  fornecedor_id?: string;
+  forma_pgto?: string;
+  pix_chave?: string;
+  dados_banco?: string;
   valor: number;
   incluir: boolean;
   conta_ok?: boolean;
+  pix_ok?: boolean;
+  ja_lancado?: boolean;
 }
 
 export function PessoalDpView({ tenantId }: { tenantId: string }) {
@@ -77,10 +83,10 @@ export function PessoalDpView({ tenantId }: { tenantId: string }) {
         tipo_dia: tipoDia,
       });
       setColabsDf(res.colaboradores || []);
-      if (res.data_referencia) setDataRefDf(res.data_referencia);
+      if (res.data_trabalho) setDataRefDf(res.data_trabalho);
       setBanner({
         tipo: "ok",
-        texto: `${res.colaboradores?.length || 0} colaborador(es) encontrado(s). Confira e grave no Contas a Pagar.`,
+        texto: `${res.colaboradores?.length || 0} colaborador(es) encontrado(s) para ${formatDateBR(res.data_trabalho)}. Confira e grave no Contas a Pagar.`,
       });
     } catch (err) {
       setBanner({ tipo: "erro", texto: err instanceof Error ? err.message : "Erro ao analisar Domingos/Feriados." });
@@ -97,7 +103,7 @@ export function PessoalDpView({ tenantId }: { tenantId: string }) {
     try {
       await gravarDomingosFeriados({
         tipo_dia: tipoDia,
-        data_referencia: dataRefDf,
+        data_trabalho: dataRefDf,
         vencimento: vencDf,
         colaboradores: colabsDf,
       });
@@ -313,8 +319,17 @@ export function PessoalDpView({ tenantId }: { tenantId: string }) {
                         className="rounded border-slate-300"
                       />
                       <div>
-                        <div className="font-semibold text-slate-900">{c.nome}</div>
-                        <div className="text-[11px] text-slate-500">{c.equipe_filial || "Geral"}</div>
+                        <div className="font-semibold text-slate-900">
+                          {c.nome}
+                          {c.ja_lancado && (
+                            <span className="ml-1.5 rounded bg-amber-100 text-amber-800 px-1.5 py-0.5 text-[10px]">
+                              Já lançado
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {c.filial || "Boah - Matriz"} • {c.forma_pgto || "PIX"}
+                        </div>
                       </div>
                     </label>
                     <input

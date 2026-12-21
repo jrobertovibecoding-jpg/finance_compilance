@@ -497,14 +497,20 @@ export async function parseDomingosFeriados(params: {
   tipo_dia?: string;
 }): Promise<{
   tipo_dia: string;
-  data_referencia: string;
+  data_trabalho: string;
   colaboradores: Array<{
     nome: string;
     cpf?: string;
-    equipe_filial?: string;
+    filial: string;
+    fornecedor_id?: string;
+    forma_pgto?: string;
+    pix_chave?: string;
+    dados_banco?: string;
     valor: number;
     incluir: boolean;
     conta_ok?: boolean;
+    pix_ok?: boolean;
+    ja_lancado?: boolean;
   }>;
 }> {
   const fd = new FormData();
@@ -521,12 +527,16 @@ export async function parseDomingosFeriados(params: {
 
 export async function gravarDomingosFeriados(payload: {
   tipo_dia: string;
-  data_referencia: string;
+  data_trabalho: string;
   vencimento: string;
   colaboradores: Array<{
     nome: string;
     cpf?: string;
-    equipe_filial?: string;
+    filial: string;
+    fornecedor_id?: string;
+    forma_pgto?: string;
+    pix_chave?: string;
+    dados_banco?: string;
     valor: number;
     incluir: boolean;
   }>;
