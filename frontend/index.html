@@ -2670,8 +2670,19 @@
 
         <div style="padding: 9px 16px; background: #f1f5f9; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 11.5px;">
           <div><span style="color: #475569;">Valor Bruto:</span> <strong id="modal-parcelas-bruto" style="font-family: monospace; color: #0f172a;">R$ 0,00</strong></div>
+          <div id="modal-parcelas-ret-wrap" style="display:none;"><span style="color: #7c3aed;">Retenções:</span> <strong id="modal-parcelas-ret" style="font-family: monospace; color: #7c3aed;">R$ 0,00</strong></div>
           <div><span style="color: #475569;">Soma Parcelas:</span> <strong id="modal-parcelas-soma" style="font-family: monospace; color: #0369a1;">R$ 0,00</strong></div>
           <div><span style="color: #475569;">Diferença:</span> <strong id="modal-parcelas-dif" style="font-family: monospace; color: #059669;">R$ 0,00</strong></div>
+        </div>
+
+        <div id="modal-parcelas-ret-modo-bar" style="display: none; padding: 7px 16px; background: #f5f3ff; border-bottom: 1px solid #ddd6fe; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 11px;">
+          <strong style="color: #5b21b6;">Retenção na Fonte nas Parcelas:</strong>
+          <select id="parc-modo-retencao" onchange="recalcularResumoParcelasModal()" style="padding: 3px 7px; border: 1px solid #c4b5fd; border-radius: 4px; font-size: 11px; font-weight: 600; color: #4c1d95; background: #fff;">
+            <option value="PROPORCIONAL">Proporcional em cada parcela (Recomendado)</option>
+            <option value="PARCELAS_JA_LIQUIDAS">Parcelas já estão pelo valor líquido (não deduzir de novo)</option>
+            <option value="PRIMEIRA_PARCELA">Deduzir 100% na 1ª parcela</option>
+          </select>
+          <span id="parc-modo-retencao-dica" style="color: #6d28d9;"></span>
         </div>
 
         <div style="padding: 9px 16px; background: #eff6ff; border-bottom: 1px solid #dbeafe; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 11px;">
@@ -3917,8 +3928,8 @@
 
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 8px;">
           <div class="form-field">
-            <label style="font-size: 11px; font-weight: 700; color: #004b87;">Valor do Lançamento (R$) *</label>
-            <input type="number" step="0.01" id="edit-valor" style="font-size: 13px; font-weight: 800; color: #004b87; width: 100%;">
+            <label style="font-size: 11px; font-weight: 700; color: #004b87;">Valor Bruto do Lançamento (R$) *</label>
+            <input type="number" step="0.01" id="edit-valor" oninput="atualizarPreviewLiquidoEdicao()" style="font-size: 13px; font-weight: 800; color: #004b87; width: 100%;">
           </div>
           <div class="form-field">
             <label style="font-size: 11px; font-weight: 700;">Forma de Pagamento</label>
@@ -3937,6 +3948,20 @@
               <option value="PIX QR Code / Copia e Cola">PIX QR Code / Copia e Cola (GFD / FGTS Digital)</option>
             </select>
           </div>
+        </div>
+
+        <div id="edit-retencoes-box" style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 5px; padding: 8px 10px; margin-bottom: 8px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
+            <div style="font-size: 11px; font-weight: 700; color: #4c1d95;">
+              Retenções na Fonte (IRRF / ISS / PCC / INSS)
+              <span id="edit-valor-liquido-preview" style="margin-left: 8px; font-family: monospace; color: #065f46; background: #dcfce7; padding: 2px 7px; border-radius: 999px;">Líquido: R$ 0,00</span>
+            </div>
+            <div style="display: flex; gap: 6px;">
+              <button type="button" class="tool-btn" onclick="adicionarRetencaoEdicao()" style="font-size: 10.5px; padding: 2px 8px; border-color: #c4b5fd; color: #5b21b6; background: #fff;">+ Retenção</button>
+              <button type="button" class="tool-btn" onclick="zerarRetencoesEdicao()" style="font-size: 10.5px; padding: 2px 8px; border-color: #fecaca; color: #b91c1c; background: #fff;">Zerar Retenções</button>
+            </div>
+          </div>
+          <div id="edit-retencoes-lista" style="display: flex; flex-direction: column; gap: 5px;"></div>
         </div>
 
         <div class="form-field" style="margin-bottom: 8px;">
@@ -8097,7 +8122,75 @@
     }
 
     const modal = document.getElementById('bimer-modal-edicao-titulo');
+    const retBox = document.getElementById('edit-retencoes-box');
+    const ehGuiaImposto = String(t.origem || '').toUpperCase() === 'IMPOSTO' || String(t.id || '').startsWith('IMPOSTO_');
+    window._edicaoImpostosAtuais = ehGuiaImposto ? [] : (Array.isArray(t.impostos) ? t.impostos.map(im => ({
+      id: im.id || '',
+      tipo: String(im.tipo || 'IRRF').toUpperCase(),
+      aliquota: Number(im.aliquota || 0),
+      valor: Number(im.valor || 0),
+      dt_venc_imp: im.dt_venc_imp || (t.vencimento ? t.vencimento.split('T')[0] : ''),
+      status: String(im.status || 'PENDENTE').toUpperCase()
+    })) : []);
+    if (retBox) retBox.style.display = ehGuiaImposto ? 'none' : 'block';
+    renderizarRetencoesEdicao();
     if (modal) modal.style.display = 'flex';
+  }
+
+  function renderizarRetencoesEdicao() {
+    const lista = document.getElementById('edit-retencoes-lista');
+    if (!lista) return;
+    const itens = window._edicaoImpostosAtuais || [];
+    if (!itens.length) {
+      lista.innerHTML = '<div style="font-size:10.5px;color:#64748b;">Nenhuma retenção vinculada a este título.</div>';
+      atualizarPreviewLiquidoEdicao();
+      return;
+    }
+    const tipos = ['IRRF', 'ISS', 'PIS', 'COFINS', 'CSLL', 'CSRF', 'INSS'];
+    lista.innerHTML = itens.map((im, idx) => {
+      const pago = im.status === 'PAGO';
+      const opts = tipos.map(tp => `<option value="${tp}" ${im.tipo === tp ? 'selected' : ''}>${tp}</option>`).join('');
+      return `
+        <div style="display:grid;grid-template-columns:110px 1fr 125px auto;gap:6px;align-items:center;">
+          <select ${pago ? 'disabled' : ''} onchange="window._edicaoImpostosAtuais[${idx}].tipo=this.value" style="font-size:11px;padding:3px 5px;border:1px solid #cbd5e1;border-radius:4px;font-weight:700;">${opts}</select>
+          <input type="number" step="0.01" min="0" ${pago ? 'disabled' : ''} value="${Number(im.valor || 0).toFixed(2)}" oninput="window._edicaoImpostosAtuais[${idx}].valor=parseFloat(this.value)||0;atualizarPreviewLiquidoEdicao();" style="font-size:11.5px;padding:3px 6px;border:1px solid #cbd5e1;border-radius:4px;font-family:monospace;font-weight:700;text-align:right;">
+          <input type="date" ${pago ? 'disabled' : ''} value="${escapeHtml(im.dt_venc_imp || '')}" onchange="window._edicaoImpostosAtuais[${idx}].dt_venc_imp=this.value" style="font-size:11px;padding:3px 5px;border:1px solid #cbd5e1;border-radius:4px;">
+          ${pago
+            ? '<span style="font-size:10px;color:#166534;font-weight:700;padding:2px 6px;background:#dcfce7;border-radius:4px;">Pago</span>'
+            : `<button type="button" onclick="removerRetencaoEdicao(${idx})" style="background:none;border:none;color:#dc2626;cursor:pointer;font-weight:800;font-size:13px;" title="Remover retenção">✕</button>`}
+        </div>
+      `;
+    }).join('');
+    atualizarPreviewLiquidoEdicao();
+  }
+
+  function adicionarRetencaoEdicao() {
+    window._edicaoImpostosAtuais = window._edicaoImpostosAtuais || [];
+    const venc = document.getElementById('edit-vencimento')?.value || new Date().toISOString().slice(0, 10);
+    window._edicaoImpostosAtuais.push({ tipo: 'IRRF', aliquota: 0, valor: 0, dt_venc_imp: venc, status: 'PENDENTE' });
+    renderizarRetencoesEdicao();
+  }
+
+  function removerRetencaoEdicao(idx) {
+    if (!Array.isArray(window._edicaoImpostosAtuais)) return;
+    window._edicaoImpostosAtuais.splice(idx, 1);
+    renderizarRetencoesEdicao();
+  }
+
+  function zerarRetencoesEdicao() {
+    window._edicaoImpostosAtuais = (window._edicaoImpostosAtuais || []).filter(im => im.status === 'PAGO');
+    renderizarRetencoesEdicao();
+  }
+
+  function atualizarPreviewLiquidoEdicao() {
+    const el = document.getElementById('edit-valor-liquido-preview');
+    if (!el) return;
+    const bruto = parseFloat(document.getElementById('edit-valor')?.value) || 0;
+    const totRet = (window._edicaoImpostosAtuais || []).reduce((acc, im) => acc + (parseFloat(im.valor) || 0), 0);
+    const liq = Math.max(0, Number((bruto - totRet).toFixed(2)));
+    el.textContent = totRet > 0
+      ? `Retenções: ${formatarMoeda(totRet)} → Líquido: ${formatarMoeda(liq)}`
+      : `Líquido: ${formatarMoeda(liq)}`;
   }
 
   function fecharModalEdicaoTitulo() {
@@ -8144,7 +8237,19 @@
       descricao: document.getElementById('edit-descricao')?.value.trim() || '',
       historico: document.getElementById('edit-descricao')?.value.trim() || '',
       linha_dig: document.getElementById('edit-linha-dig')?.value.trim() || '',
-      pix_chave: document.getElementById('edit-pix-chave')?.value.trim() || ''
+      pix_chave: document.getElementById('edit-pix-chave')?.value.trim() || '',
+      ...(Array.isArray(window._edicaoImpostosAtuais) && !String(id).startsWith('IMPOSTO_')
+        ? {
+            impostos: window._edicaoImpostosAtuais
+              .filter(im => im.status !== 'PAGO' && (parseFloat(im.valor) || 0) > 0)
+              .map(im => ({
+                tipo: im.tipo || 'IRRF',
+                aliquota: parseFloat(im.aliquota) || 0,
+                valor: Number((parseFloat(im.valor) || 0).toFixed(2)),
+                dt_venc_imp: im.dt_venc_imp || document.getElementById('edit-vencimento')?.value || ''
+              }))
+          }
+        : {})
     };
 
     if (payload.favorecido) {
@@ -8190,7 +8295,9 @@
       ...(respJson.historico !== undefined ? { historico: respJson.historico } : {}),
       centro_custo: respJson.ccusto || payload.ccusto || payload.categoria,
       valor: respJson.valor_liquido !== undefined ? Number(respJson.valor_liquido) : payload.valor,
-      valor_bruto: respJson.valor_bruto !== undefined ? Number(respJson.valor_bruto) : payload.valor
+      valor_bruto: respJson.valor_bruto !== undefined ? Number(respJson.valor_bruto) : payload.valor,
+      ...(Array.isArray(respJson.impostos) ? { impostos: respJson.impostos } : {}),
+      ...(respJson.total_retencoes !== undefined ? { total_retencoes: Number(respJson.total_retencoes) } : {})
     };
 
     // Atualizar no array local titulos
@@ -8221,7 +8328,10 @@
     if (typeof atualizarAgendaFinanceira === 'function') atualizarAgendaFinanceira();
 
     fecharModalEdicaoTitulo();
-    mostrarToastSucesso('Lançamento e CFOP atualizados com sucesso!');
+    if (Array.isArray(payload.impostos) && typeof carregarDadosIniciais === 'function') {
+      await carregarDadosIniciais();
+    }
+    mostrarToastSucesso('Lançamento e retenções atualizados com sucesso!');
   }
 
   function mostrarToastSucesso(msg) {
@@ -10853,6 +10963,7 @@
         impostos: it.impostos || [],
         itens: it.itens || [],
         parcelas: it.parcelas || [],
+        modo_retencao_parcelas: it.modo_retencao_parcelas || 'PROPORCIONAL',
         rateios: it.rateios || []
       };
 
@@ -13552,6 +13663,8 @@
     if (inpVenc1) inpVenc1.value = _parcelasRascunho[0]?.vencimento || vencBase;
     const inpQtd = document.getElementById('parc-gen-qtd');
     if (inpQtd) inpQtd.value = Math.max(2, _parcelasRascunho.length);
+    const selModo = document.getElementById('parc-modo-retencao');
+    if (selModo) selModo.value = window.xmlModoRetencaoParcelasAtual || 'PROPORCIONAL';
     renderizarTabelaParcelasModal();
     const modal = document.getElementById('modal-parcelas-xml');
     if (modal) modal.style.display = 'flex';
@@ -13586,6 +13699,8 @@
     if (inpVenc1) inpVenc1.value = _parcelasRascunho[0]?.vencimento || item.vencimento || new Date().toISOString().slice(0, 10);
     const inpQtd = document.getElementById('parc-gen-qtd');
     if (inpQtd) inpQtd.value = Math.max(2, _parcelasRascunho.length);
+    const selModo = document.getElementById('parc-modo-retencao');
+    if (selModo) selModo.value = item.modo_retencao_parcelas || 'PROPORCIONAL';
     renderizarTabelaParcelasModal();
     const modal = document.getElementById('modal-parcelas-xml');
     if (modal) modal.style.display = 'flex';
@@ -13623,14 +13738,43 @@
     recalcularResumoParcelasModal();
   }
 
+  function _obterRetencoesAtualParcelas() {
+    if (_parcelasAlvoLoteIdx !== null && _xmlLoteItens[_parcelasAlvoLoteIdx]) {
+      return (_xmlLoteItens[_parcelasAlvoLoteIdx].impostos || []).reduce((acc, im) => acc + (parseFloat(im.valor) || 0), 0);
+    }
+    const ids = ['val-irrf', 'val-pis', 'val-cofins', 'val-csll', 'val-iss', 'val-inss'];
+    return ids.reduce((acc, id) => {
+      const txt = (document.getElementById(id)?.innerText || document.getElementById(id)?.value || '0').replace(/[^\d,.-]/g, '').replace(/\./g, '').replace(',', '.');
+      return acc + (parseFloat(txt) || 0);
+    }, 0);
+  }
+
   function recalcularResumoParcelasModal() {
     const bruto = _obterBrutoAtualParcelas();
+    const totRet = Number(_obterRetencoesAtualParcelas().toFixed(2));
+    const liqEsperado = Math.max(0, Number((bruto - totRet).toFixed(2)));
+    const modo = document.getElementById('parc-modo-retencao')?.value || 'PROPORCIONAL';
     const soma = _parcelasRascunho.reduce((acc, p) => acc + (parseFloat(p.valor) || 0), 0);
-    const dif = Number((bruto - soma).toFixed(2));
+    const alvoRef = modo === 'PARCELAS_JA_LIQUIDAS' ? liqEsperado : bruto;
+    const dif = Number((alvoRef - soma).toFixed(2));
     const elB = document.getElementById('modal-parcelas-bruto');
+    const elRetWrap = document.getElementById('modal-parcelas-ret-wrap');
+    const elRet = document.getElementById('modal-parcelas-ret');
+    const elModoBar = document.getElementById('modal-parcelas-ret-modo-bar');
+    const elDica = document.getElementById('parc-modo-retencao-dica');
     const elS = document.getElementById('modal-parcelas-soma');
     const elD = document.getElementById('modal-parcelas-dif');
     if (elB) elB.innerText = formatarMoeda(bruto);
+    if (elRetWrap) elRetWrap.style.display = totRet > 0 ? 'block' : 'none';
+    if (elRet) elRet.innerText = formatarMoeda(totRet);
+    if (elModoBar) elModoBar.style.display = (totRet > 0 && _parcelasRascunho.length > 1) ? 'flex' : 'none';
+    if (elDica) {
+      elDica.innerText = modo === 'PROPORCIONAL'
+        ? `Cada parcela terá o imposto abatido proporcionalmente (Líquido total: ${formatarMoeda(liqEsperado)}).`
+        : (modo === 'PARCELAS_JA_LIQUIDAS'
+          ? `As parcelas serão gravadas no valor exato digitado (esperado: ${formatarMoeda(liqEsperado)}).`
+          : `100% da retenção (${formatarMoeda(totRet)}) será deduzida apenas da 1ª parcela.`);
+    }
     if (elS) elS.innerText = formatarMoeda(soma);
     if (elD) {
       if (Math.abs(dif) <= 0.05) {
@@ -13707,6 +13851,9 @@
 
   function confirmarModalParcelasXML() {
     const bruto = _obterBrutoAtualParcelas();
+    const totRet = Number(_obterRetencoesAtualParcelas().toFixed(2));
+    const liqEsperado = Math.max(0, Number((bruto - totRet).toFixed(2)));
+    const modoRet = document.getElementById('parc-modo-retencao')?.value || 'PROPORCIONAL';
     const validas = _parcelasRascunho.filter(p => (parseFloat(p.valor) || 0) > 0 && p.vencimento);
     if (validas.length === 0) {
       alert('Informe ao menos 1 parcela válida com vencimento e valor.');
@@ -13717,8 +13864,9 @@
       alert(`A soma das parcelas (${formatarMoeda(soma)}) excede o Valor Bruto (${formatarMoeda(bruto)}).`);
       return;
     }
+    const ehSomaLiquida = totRet > 0 && (modoRet === 'PARCELAS_JA_LIQUIDAS' || Math.abs(soma - liqEsperado) <= 0.05);
     let novoBruto = bruto;
-    if (bruto - soma > 0.05) {
+    if (!ehSomaLiquida && bruto - soma > 0.05) {
       const okSaldo = confirm(
         `A soma das parcelas selecionadas (${formatarMoeda(soma)}) é menor que o Valor Bruto da nota (${formatarMoeda(bruto)}).\n\nDeseja atualizar o valor do lançamento para apenas este saldo em aberto (caso haja parcelas já quitadas)?`
       );
@@ -13737,11 +13885,13 @@
       const item = _xmlLoteItens[_parcelasAlvoLoteIdx];
       item.valor_bruto = novoBruto;
       item.parcelas = parcelasMapeadas;
+      item.modo_retencao_parcelas = ehSomaLiquida ? 'PARCELAS_JA_LIQUIDAS' : modoRet;
       if (validas[0]?.linha_dig) item.linha_dig = validas[0].linha_dig.trim();
       item.vencimento = validas[0].vencimento;
       renderizarTabelaXMLLote();
     } else {
       window.xmlParcelasNFeAtual = parcelasMapeadas;
+      window.xmlModoRetencaoParcelasAtual = ehSomaLiquida ? 'PARCELAS_JA_LIQUIDAS' : modoRet;
       const elBruto = document.getElementById('valor_bruto');
       if (elBruto && novoBruto !== bruto) {
         elBruto.value = novoBruto.toFixed(2);
@@ -15178,6 +15328,7 @@
       impostos,
       itens: itensPayload,
       parcelas: window.xmlParcelasNFeAtual || [],
+      modo_retencao_parcelas: window.xmlModoRetencaoParcelasAtual || 'PROPORCIONAL',
       rateios: window.rateioLancamentoAtual || []
     };
 

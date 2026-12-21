@@ -178,3 +178,104 @@ def test_api_lancar_encargos_folha_gfd_consignado_e_dctfweb_reais(client):
     assert resp_dup.status_code == 200
     assert len(resp_dup.json()["lancados"]) == 0
     assert len(resp_dup.json()["duplicados"]) == 2
+
+
+def test_nfse_parcelada_retencoes_proporcionais_liquidas_e_edicao(client):
+    reg = client.post(
+        "/api/v2/auth/register-tenant",
+        json={
+            "nome_empresa": "LALUA Retencoes Parcelas",
+            "cnpj": "10436619000105",
+            "is_bpo_partner": False,
+            "admin_nome": "Roberto Fiscal",
+            "admin_email": "roberto.retparc@boah.com.br",
+            "admin_senha": "SenhaEnterprise@2026",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    hdr = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+
+    # 1) Padrão PROPORCIONAL: NF R$ 3.000,00 com R$ 184,50 de retenção em 3x de R$ 1.000,00
+    r1 = client.post(
+        "/api/v2/erp/gravar-documento",
+        headers=hdr,
+        json={
+            "tipo_doc": "NFSE",
+            "numero_doc": "9001",
+            "favorecido": "CONSULTORIA MODA LTDA",
+            "cnpj": "47292795000112",
+            "data_emissao": "2026-12-21",
+            "vencimento": "2026-12-30",
+            "valor_bruto": 3000.00,
+            "impostos": [
+                {"tipo": "IRRF", "aliquota": 1.5, "valor": 45.00, "dt_venc_imp": "2027-01-20"},
+                {"tipo": "CSRF", "aliquota": 4.65, "valor": 139.50, "dt_venc_imp": "2027-01-20"},
+            ],
+            "parcelas": [
+                {"numero": "1", "vencimento": "2026-12-30", "valor": 1000.00},
+                {"numero": "2", "vencimento": "2027-01-30", "valor": 1000.00},
+                {"numero": "3", "vencimento": "2027-02-28", "valor": 1000.00},
+            ],
+        },
+    )
+    assert r1.status_code == 200, r1.text
+    tits = client.get("/api/v2/erp/titulos", headers=hdr).json()["titulos"]
+    notas_9001 = [t for t in tits if t.get("origem") == "NOTA" and str(t.get("numero_doc") or "").startswith("9001")]
+    assert len(notas_9001) == 3
+    for t in notas_9001:
+        assert t["valor_bruto"] == 1000.00
+        assert t["valor"] == 938.50
+        assert t["total_retencoes"] == 61.50
+        assert len(t["impostos"]) == 2
+
+    # 2) Auto-detecção PARCELAS_JA_LIQUIDAS: parcelas já digitadas pelo líquido (938,50) não sofrem dupla dedução
+    r2 = client.post(
+        "/api/v2/erp/gravar-documento",
+        headers=hdr,
+        json={
+            "tipo_doc": "NFSE",
+            "numero_doc": "9002",
+            "favorecido": "CONSULTORIA MODA LTDA",
+            "cnpj": "47292795000112",
+            "data_emissao": "2026-12-21",
+            "vencimento": "2026-12-30",
+            "valor_bruto": 3000.00,
+            "impostos": [
+                {"tipo": "IRRF", "aliquota": 1.5, "valor": 45.00, "dt_venc_imp": "2027-01-20"},
+                {"tipo": "CSRF", "aliquota": 4.65, "valor": 139.50, "dt_venc_imp": "2027-01-20"},
+            ],
+            "parcelas": [
+                {"numero": "1", "vencimento": "2026-12-30", "valor": 938.50},
+                {"numero": "2", "vencimento": "2027-01-30", "valor": 938.50},
+                {"numero": "3", "vencimento": "2027-02-28", "valor": 938.50},
+            ],
+        },
+    )
+    assert r2.status_code == 200, r2.text
+    tits2 = client.get("/api/v2/erp/titulos", headers=hdr).json()["titulos"]
+    notas_9002 = [t for t in tits2 if t.get("origem") == "NOTA" and str(t.get("numero_doc") or "").startswith("9002")]
+    assert len(notas_9002) == 3
+    for t in notas_9002:
+        assert t["valor"] == 938.50
+        assert t["valor_bruto"] == 1000.00
+        assert t["total_retencoes"] == 61.50
+
+    # 3) Edição das retenções na 1ª parcela: remove CSRF e mantém apenas IRRF R$ 15,00 -> líquido vira R$ 985,00
+    p1 = next(t for t in notas_9001 if "(1/3)" in t["numero_doc"])
+    r_ed = client.post(
+        f"/api/v2/erp/titulos/{p1['id']}/editar",
+        headers=hdr,
+        json={
+            "valor": 1000.00,
+            "impostos": [
+                {"tipo": "IRRF", "aliquota": 1.5, "valor": 15.00, "dt_venc_imp": "2027-01-20"},
+            ],
+        },
+    )
+    assert r_ed.status_code == 200, r_ed.text
+    d_ed = r_ed.json()
+    assert d_ed["valor_bruto"] == 1000.00
+    assert d_ed["valor_liquido"] == 985.00
+    assert d_ed["total_retencoes"] == 15.00
+    assert len(d_ed["impostos"]) == 1
+    assert d_ed["impostos"][0]["tipo"] == "IRRF"

@@ -157,6 +157,7 @@ class DocumentoCompatEntrada(BaseModel):
     impostos: Optional[List[ImpostoCompatItem]] = []
     itens: Optional[List[ItemNFCompatItem]] = []
     parcelas: Optional[List[ParcelaCompatItem]] = []
+    modo_retencao_parcelas: Optional[str] = "PROPORCIONAL"
     rateios: Optional[List[RateioCompatItem]] = []
     forcar_duplicidade: Optional[bool] = False
 
@@ -260,6 +261,7 @@ class TituloCompatEdicao(BaseModel):
     linha_dig: Optional[str] = None
     pix_chave: Optional[str] = None
     dados_banco: Optional[str] = None
+    impostos: Optional[List[ImpostoCompatItem]] = None
 
 
 class PrevisaoCompatEntrada(BaseModel):
@@ -1028,6 +1030,18 @@ def compat_listar_titulos(
             "vencimento": t.dt_vencimento.isoformat(),
             "valor": float(to_dec(t.valor_liquido)),
             "valor_bruto": float(to_dec(t.valor_bruto)),
+            "total_retencoes": float(sum((to_dec(im.valor) for im in impostos_map.get(t.id, [])), Decimal("0.00"))),
+            "impostos": [
+                {
+                    "id": im.id,
+                    "tipo": im.tipo,
+                    "aliquota": float(im.aliquota or 0),
+                    "valor": float(to_dec(im.valor)),
+                    "dt_venc_imp": im.dt_vencimento.isoformat() if im.dt_vencimento else t.dt_vencimento.isoformat(),
+                    "status": im.status or "PENDENTE",
+                }
+                for im in impostos_map.get(t.id, [])
+            ],
             "historico": t.observacao or "",
             "descricao": t.descricao or "",
             "ccusto": cc_label,
@@ -1186,9 +1200,55 @@ def compat_gravar_documento(
 
     if len(parcelas_lista) > 1:
         total_parc = len(parcelas_lista)
+        soma_parcelas = sum((to_dec(p.valor) for p in parcelas_lista), Decimal("0.00"))
+        modo_ret = (doc.modo_retencao_parcelas or "PROPORCIONAL").strip().upper()
+        if modo_ret not in ("PROPORCIONAL", "PRIMEIRA_PARCELA", "PARCELAS_JA_LIQUIDAS"):
+            modo_ret = "PROPORCIONAL"
+        # Auto-detecção: se as parcelas já foram informadas pelo valor líquido, evita dupla dedução
+        if (
+            total_impostos > Decimal("0.00")
+            and modo_ret != "PRIMEIRA_PARCELA"
+            and abs(soma_parcelas - valor_liquido) <= Decimal("0.05")
+            and abs(soma_parcelas - bruto) > Decimal("0.05")
+        ):
+            modo_ret = "PARCELAS_JA_LIQUIDAS"
+
+        # Rateio exato de cada imposto entre as parcelas (fechando centavos na última)
+        impostos_por_parc: list[list[tuple[ImpostoCompatItem, Decimal]]] = [[] for _ in range(total_parc)]
+        if modo_ret == "PRIMEIRA_PARCELA":
+            for imp in impostos_lista:
+                v_imp = to_dec(imp.valor)
+                if v_imp > Decimal("0.00"):
+                    impostos_por_parc[0].append((imp, v_imp))
+        else:
+            for imp in impostos_lista:
+                v_imp_total = to_dec(imp.valor)
+                if v_imp_total <= Decimal("0.00"):
+                    continue
+                acum_imp = Decimal("0.00")
+                for i_p, parc_it in enumerate(parcelas_lista):
+                    if i_p == total_parc - 1:
+                        v_imp_p = max(Decimal("0.00"), v_imp_total - acum_imp)
+                    else:
+                        peso = (to_dec(parc_it.valor) / soma_parcelas) if soma_parcelas > Decimal("0.00") else (Decimal("1") / Decimal(total_parc))
+                        v_imp_p = (v_imp_total * peso).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                        acum_imp += v_imp_p
+                    if v_imp_p > Decimal("0.00"):
+                        impostos_por_parc[i_p].append((imp, v_imp_p))
+
         for idx, parc in enumerate(parcelas_lista, start=1):
-            v_parc_bruto = to_dec(parc.valor)
-            v_parc_liq = max(Decimal("0.00"), v_parc_bruto - total_impostos) if idx == 1 else v_parc_bruto
+            v_parc_in = to_dec(parc.valor)
+            tot_imp_p = sum((v for _, v in impostos_por_parc[idx - 1]), Decimal("0.00"))
+            if modo_ret == "PARCELAS_JA_LIQUIDAS":
+                v_parc_liq = v_parc_in
+                v_parc_bruto = v_parc_in + tot_imp_p
+            elif modo_ret == "PRIMEIRA_PARCELA":
+                v_parc_bruto = v_parc_in
+                v_parc_liq = max(Decimal("0.00"), v_parc_bruto - total_impostos) if idx == 1 else v_parc_bruto
+            else:
+                v_parc_bruto = v_parc_in
+                v_parc_liq = max(Decimal("0.00"), v_parc_bruto - tot_imp_p)
+
             dt_venc_parc = _parse_date(parc.vencimento, dt_venc) or dt_venc
             num_doc_parc = f"{doc.numero_doc.strip()} ({idx}/{total_parc})"[:60]
             parc_linha = (parc.linha_dig or (linha_dig_raw if idx == 1 else "") or "").strip()
@@ -1223,6 +1283,20 @@ def compat_gravar_documento(
             titulos_criados.append(t_parc)
         db.flush()
         titulo = titulos_criados[0]
+
+        for i_p, t_p in enumerate(titulos_criados):
+            for imp_item, v_imp_p in impostos_por_parc[i_p]:
+                db.add(
+                    TituloImposto(
+                        tenant_id=ctx.tenant_id,
+                        titulo_id=t_p.id,
+                        tipo=imp_item.tipo.strip().upper()[:20],
+                        aliquota=Decimal(str(imp_item.aliquota or 0)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP),
+                        valor=v_imp_p,
+                        dt_vencimento=_parse_date(imp_item.dt_venc_imp, t_p.dt_vencimento),
+                        status="PENDENTE",
+                    )
+                )
     else:
         titulo = Titulo(
             tenant_id=ctx.tenant_id,
@@ -1255,18 +1329,20 @@ def compat_gravar_documento(
         db.flush()
         titulos_criados.append(titulo)
 
-    for imp in impostos_lista:
-        db.add(
-            TituloImposto(
-                tenant_id=ctx.tenant_id,
-                titulo_id=titulo.id,
-                tipo=imp.tipo.strip().upper()[:20],
-                aliquota=Decimal(str(imp.aliquota or 0)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP),
-                valor=to_dec(imp.valor),
-                dt_vencimento=_parse_date(imp.dt_venc_imp, dt_venc),
-                status="PENDENTE",
+        for imp in impostos_lista:
+            if to_dec(imp.valor) <= Decimal("0.00"):
+                continue
+            db.add(
+                TituloImposto(
+                    tenant_id=ctx.tenant_id,
+                    titulo_id=titulo.id,
+                    tipo=imp.tipo.strip().upper()[:20],
+                    aliquota=Decimal(str(imp.aliquota or 0)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP),
+                    valor=to_dec(imp.valor),
+                    dt_vencimento=_parse_date(imp.dt_venc_imp, dt_venc),
+                    status="PENDENTE",
+                )
             )
-        )
 
     for idx_it, it in enumerate(itens_lista, start=1):
         desc_it = (it.descricao or "").strip()[:300]
@@ -1460,16 +1536,43 @@ def compat_editar_titulo(
         if not cc_resolvido_label:
             cc_resolvido_label = cat_ou_cc
 
-    if dados.valor is not None:
-        impostos = (
+    if dados.impostos is not None:
+        impostos_existentes = (
             db.query(TituloImposto)
             .filter(TituloImposto.titulo_id == titulo.id, TituloImposto.tenant_id == ctx.tenant_id)
             .all()
         )
-        tot_imp = sum((to_dec(i.valor) for i in impostos), Decimal("0.00"))
-        bruto = to_dec(dados.valor)
-        titulo.valor_bruto = bruto
-        titulo.valor_liquido = max(Decimal("0.00"), bruto - tot_imp)
+        for imp_ex in impostos_existentes:
+            if (imp_ex.status or "").upper() != "PAGO":
+                db.delete(imp_ex)
+        db.flush()
+        for imp_novo in dados.impostos:
+            v_imp = to_dec(imp_novo.valor)
+            if v_imp <= Decimal("0.00"):
+                continue
+            db.add(
+                TituloImposto(
+                    tenant_id=ctx.tenant_id,
+                    titulo_id=titulo.id,
+                    tipo=(imp_novo.tipo or "IRRF").strip().upper()[:20],
+                    aliquota=Decimal(str(imp_novo.aliquota or 0)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP),
+                    valor=v_imp,
+                    dt_vencimento=_parse_date(imp_novo.dt_venc_imp, titulo.dt_vencimento),
+                    status="PENDENTE",
+                )
+            )
+        db.flush()
+
+    impostos_atuais = (
+        db.query(TituloImposto)
+        .filter(TituloImposto.titulo_id == titulo.id, TituloImposto.tenant_id == ctx.tenant_id)
+        .all()
+    )
+    tot_imp = sum((to_dec(i.valor) for i in impostos_atuais), Decimal("0.00"))
+    if dados.valor is not None:
+        titulo.valor_bruto = to_dec(dados.valor)
+    if dados.valor is not None or dados.impostos is not None:
+        titulo.valor_liquido = max(Decimal("0.00"), to_dec(titulo.valor_bruto) - tot_imp)
 
     if dados.favorecido:
         eh_emv = bool((dados.pix_chave or "").strip().startswith("000201"))
@@ -1503,6 +1606,18 @@ def compat_editar_titulo(
         "message": "Título atualizado com sucesso!",
         "valor_bruto": float(to_dec(titulo.valor_bruto)),
         "valor_liquido": float(to_dec(titulo.valor_liquido)),
+        "total_retencoes": float(tot_imp),
+        "impostos": [
+            {
+                "id": im.id,
+                "tipo": im.tipo,
+                "aliquota": float(im.aliquota or 0),
+                "valor": float(to_dec(im.valor)),
+                "dt_venc_imp": im.dt_vencimento.isoformat() if im.dt_vencimento else titulo.dt_vencimento.isoformat(),
+                "status": im.status or "PENDENTE",
+            }
+            for im in impostos_atuais
+        ],
         "numero_doc": titulo.numero_documento or "",
         "tipo_doc": titulo.tipo_documento or "",
         "favorecido": titulo.favorecido_nome or "",
