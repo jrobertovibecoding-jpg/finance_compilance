@@ -318,10 +318,17 @@ export interface GuiaRetencaoAnalisada {
 export interface FolhaDpLote {
   id_lote?: string;
   titulo?: string;
+  filial: string;
+  categoria: string;
+  numero_doc: string;
   tipo_pdf?: string;
   subtipo_dp?: string;
   favorecido: string;
   cnpj_favorecido?: string;
+  cnpj_empresa?: string;
+  eh_solar?: boolean;
+  linha_dig?: string;
+  pix_chave?: string;
   competencia?: string;
   vencimento: string;
   valor_total: number;
@@ -337,6 +344,7 @@ export interface FolhaDpLote {
     filial?: string;
     conta_ok?: boolean;
     dados_banco?: string;
+    pix_chave?: string;
   }>;
 }
 

@@ -204,8 +204,26 @@ export function PessoalDpView({ tenantId }: { tenantId: string }) {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <div className="text-sm font-bold text-slate-900">{lote.titulo || lote.favorecido}</div>
-                      <div className="text-xs text-slate-500">
-                        Vencimento: {formatDateBR(lote.vencimento)} • {lote.qtd_com_conta || 0}/{lote.qtd_total || lote.colaboradores.length} com conta bancária
+                      <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2 mt-1">
+                        <span>Doc: <strong>{lote.numero_doc}</strong></span>
+                        <span>•</span>
+                        <label className="inline-flex items-center gap-1">
+                          <span>Vencimento:</span>
+                          <input
+                            type="date"
+                            value={lote.vencimento}
+                            onChange={(e) =>
+                              setLotes((prev) =>
+                                prev.map((x, i) => (i === idx ? { ...x, vencimento: e.target.value } : x))
+                              )
+                            }
+                            className="rounded border border-slate-300 px-1.5 py-0.5 text-xs text-slate-800"
+                          />
+                        </label>
+                        <span>•</span>
+                        <span className="text-emerald-700 font-semibold">
+                          {lote.qtd_com_conta || 0}/{lote.qtd_total || lote.colaboradores.length} com conta bancária
+                        </span>
                       </div>
                     </div>
                     <div className="text-base font-bold text-emerald-700 tabular-nums">{formatBRL(lote.valor_total)}</div>

@@ -730,7 +730,51 @@ export async function parseFolhaDpArquivo(file: File): Promise<FolhaDpLote[]> {
   });
   if (!resp.ok) throw new Error(await parseError(resp));
   const data = await resp.json();
-  return Array.isArray(data?.lotes) ? data.lotes : [];
+  const rawLotes = Array.isArray(data?.lotes) ? data.lotes : [];
+  const hoje = new Date().toISOString().slice(0, 10);
+
+  return rawLotes.map((l: Record<string, unknown>, idx: number): FolhaDpLote => {
+    const rawColabs = Array.isArray(l.colaboradores) ? (l.colaboradores as Array<Record<string, unknown>>) : [];
+    const colaboradores = rawColabs.map((c) => ({
+      nome: String(c.nome || ""),
+      cpf: c.cpf ? String(c.cpf) : "",
+      valor: Number(c.liquido ?? c.valor ?? 0),
+      filial: c.filial ? String(c.filial) : "",
+      conta_ok: Boolean(c.conta_ok),
+      dados_banco: c.dados_banco ? String(c.dados_banco) : "",
+      pix_chave: c.pix_chave ? String(c.pix_chave) : "",
+    }));
+    const somaColabs = colaboradores.reduce((a, c) => a + c.valor, 0);
+    const total = Number(l.total_liquido ?? l.valor_total ?? l.total ?? somaColabs);
+    const filial = String(l.filial || (l.eh_solar ? "SOLAR - Adm" : "LALUA - Matriz"));
+    const categoria = String(l.categoria || "21401 - Salários");
+    const comp = String(l.competencia || "").replace(/\D/g, "") || hoje.replace(/-/g, "").slice(0, 6);
+    const slugFil = filial.replace(/[^A-Za-z0-9]/g, "").slice(-6).toUpperCase() || String(idx + 1);
+    const tipoTag = String(l.tipo_pdf || "FOLHA").slice(0, 8).toUpperCase();
+
+    return {
+      filial,
+      categoria,
+      titulo: String(l.titulo || `${categoria} — ${filial}`),
+      numero_doc: String(l.numero_doc || `${tipoTag}-${comp}-${slugFil}`),
+      tipo_pdf: l.tipo_pdf ? String(l.tipo_pdf) : undefined,
+      subtipo_dp: l.subtipo_dp ? String(l.subtipo_dp) : undefined,
+      favorecido: String(l.favorecido || `${categoria.split(" - ")[1] || "Folha"} — ${filial}`),
+      cnpj_favorecido: l.cnpj_favorecido ? String(l.cnpj_favorecido) : "",
+      cnpj_empresa: l.cnpj ? String(l.cnpj) : "",
+      eh_solar: Boolean(l.eh_solar),
+      linha_dig: l.linha_dig ? String(l.linha_dig) : "",
+      pix_chave: l.pix_chave ? String(l.pix_chave) : "",
+      competencia: l.competencia ? String(l.competencia) : "",
+      vencimento: l.vencimento ? String(l.vencimento).slice(0, 10) : hoje,
+      valor_total: Number.isFinite(total) && total > 0 ? total : somaColabs,
+      forma_pgto: String(l.forma_pgto || "FOLHA ITAÚ (C/C)"),
+      ccusto: l.ccusto ? String(l.ccusto) : filial,
+      qtd_com_conta: Number(l.qtd_com_conta ?? colaboradores.filter((c) => c.conta_ok).length),
+      qtd_total: Number(l.qtd_total ?? colaboradores.length),
+      colaboradores,
+    };
+  });
 }
 
 export async function gravarLotesFolhaDp(lotes: FolhaDpLote[]): Promise<{ gravados?: number }> {
