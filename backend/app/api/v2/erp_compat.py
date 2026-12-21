@@ -1521,8 +1521,9 @@ class MicrovixExportRequest(BaseModel):
     modo_categoria: str = "BRANCO"  # BRANCO | JR | FIXO
     categoria_fixa: Optional[str] = ""
     preencher_origem: bool = False
-    expandir_rateios: bool = False
+    expandir_rateios: bool = True
     usar_valor_bruto: bool = False
+    historicos_por_titulo: Optional[dict[str, str]] = None
 
 
 def _formatar_doc_microvix(doc: Optional[str]) -> str:
@@ -1710,6 +1711,7 @@ def compat_exportar_microvix_xlsx(
             val_t = to_dec(t.valor_bruto) if req.usar_valor_bruto else to_dec(t.valor_liquido)
             slices = [(val_t, obs_base, cc_jr, cat_jr)]
 
+        hist_titulo = ((req.historicos_por_titulo or {}).get(t.id) or hist_val).strip()
         for val_dec, obs_item, cc_item, cat_item in slices:
             if val_dec <= Decimal("0.00"):
                 continue
@@ -1730,7 +1732,7 @@ def compat_exportar_microvix_xlsx(
                 tot_parc,
                 val_float,
                 obs_item,
-                hist_val,
+                hist_titulo,
                 conta_fluxo_val,
                 origem_val,
                 cc_final,

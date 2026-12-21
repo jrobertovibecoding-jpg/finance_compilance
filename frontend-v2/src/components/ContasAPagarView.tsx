@@ -7,6 +7,7 @@ import {
   Clock,
   Download,
   FileCheck2,
+  FolderArchive,
   Paperclip,
   Pencil,
   RefreshCw,
@@ -16,9 +17,9 @@ import {
 } from "lucide-react";
 import {
   alterarTitulosLote,
+  baixarFechamentoContabilZip,
   baixarTitulo,
   excluirTitulosLote,
-  exportarMicrovixXlsx,
   fetchTitulos,
 } from "../lib/api";
 import {
@@ -34,6 +35,7 @@ import type { TituloCompat } from "../types/api";
 import { AnexosTituloModal } from "./AnexosTituloModal";
 import { AutorizacaoPagamentoModal } from "./AutorizacaoPagamentoModal";
 import { EditarTituloModal } from "./EditarTituloModal";
+import { MicrovixExportModal } from "./MicrovixExportModal";
 
 type TabStatus = "ABERTOS" | "PAGOS" | "TODOS";
 type SortMode = "VENC_ASC" | "VENC_DESC" | "VALOR_DESC";
@@ -60,6 +62,7 @@ export function ContasAPagarView({
   const [editando, setEditando] = useState<TituloCompat | null>(null);
   const [anexosDe, setAnexosDe] = useState<TituloCompat | null>(null);
   const [autorizacaoAberta, setAutorizacaoAberta] = useState(false);
+  const [microvixAberto, setMicrovixAberto] = useState(false);
   const [banner, setBanner] = useState<{ tipo: "ok" | "erro"; texto: string } | null>(null);
 
   const { data: titulos = [], isLoading, isFetching, error, refetch } = useQuery({
@@ -197,15 +200,10 @@ export function ContasAPagarView({
     }
   }
 
-  async function handleExportarMicrovix() {
-    const ids = selecionados.size > 0 ? Array.from(selecionados) : filtrados.map((t) => t.id);
-    if (!ids.length) return;
-    try {
-      await exportarMicrovixXlsx(ids);
-      setBanner({ tipo: "ok", texto: `Planilha Microvix exportada para ${ids.length} título(s).` });
-    } catch (e) {
-      setBanner({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao exportar Microvix." });
-    }
+  function handleExportarMicrovix() {
+    const lista = selecionados.size > 0 ? filtrados.filter((t) => selecionados.has(t.id)) : filtrados;
+    if (!lista.length) return;
+    setMicrovixAberto(true);
   }
 
   function renderSituacao(t: TituloCompat) {
@@ -342,6 +340,22 @@ export function ContasAPagarView({
             >
               <Download className="w-3.5 h-3.5 text-emerald-600" />
               Microvix (.xlsx)
+            </button>
+
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await baixarFechamentoContabilZip(dataIni || undefined, dataFim || undefined);
+                  setBanner({ tipo: "ok", texto: "Pacote .ZIP de Fechamento Contábil gerado e baixado!" });
+                } catch (e) {
+                  setBanner({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao gerar fechamento ZIP." });
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+            >
+              <FolderArchive className="w-3.5 h-3.5 text-indigo-600" />
+              Fechamento .ZIP
             </button>
 
             <button
@@ -606,6 +620,17 @@ export function ContasAPagarView({
             : filtrados
         }
         onClose={() => setAutorizacaoAberta(false)}
+      />
+      <MicrovixExportModal
+        open={microvixAberto}
+        workspaceNome={workspaceNome}
+        titulos={
+          selecionados.size > 0
+            ? filtrados.filter((t) => selecionados.has(t.id))
+            : filtrados
+        }
+        onClose={() => setMicrovixAberto(false)}
+        onSuccess={(msg) => setBanner({ tipo: "ok", texto: msg })}
       />
     </div>
   );

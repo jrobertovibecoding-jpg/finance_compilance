@@ -281,12 +281,22 @@ export async function excluirTitulosLote(ids: string[]): Promise<{ excluidos?: n
   return resp.json();
 }
 
-export async function exportarMicrovixXlsx(tituloIds: string[]): Promise<void> {
+export async function exportarMicrovixXlsx(payload: {
+  titulo_ids: string[];
+  conta_fluxo: string;
+  historico_contabil: string;
+  historicos_por_titulo?: Record<string, string>;
+  expandir_rateios?: boolean;
+  serie_padrao?: string;
+  empresa_override?: string;
+  usar_valor_bruto?: boolean;
+}): Promise<void> {
   const resp = await apiFetch("/api/v2/erp/titulos/exportar-microvix", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      titulo_ids: tituloIds,
+      ...payload,
+      expandir_rateios: payload.expandir_rateios ?? true,
       modo_centro_custo: "JR",
       modo_forma_pgto: "JR",
       modo_categoria: "JR",
@@ -941,4 +951,50 @@ export async function fetchAuditLogs(): Promise<Array<{ id: string; usuario_emai
   if (!resp.ok) throw new Error(await parseError(resp));
   const data = await resp.json();
   return Array.isArray(data?.logs) ? data.logs : [];
+}
+
+export async function conferirPdfItau(
+  file: File,
+  dataPagamento?: string
+): Promise<{
+  resumo: {
+    qtd_itau: number;
+    total_itau: number;
+    qtd_batidos: number;
+    total_batidos: number;
+    qtd_so_itau: number;
+    total_so_itau: number;
+    qtd_so_sistema: number;
+    total_so_sistema: number;
+  };
+  so_itau: Array<{ favorecido?: string; valor: number; data?: string }>;
+  so_sistema: Array<{ numero_doc?: string; fornecedor?: string; valor: number; dt_vencimento?: string }>;
+}> {
+  const fd = new FormData();
+  fd.append("arquivo", file);
+  const qs = dataPagamento ? `?data_pagamento=${encodeURIComponent(dataPagamento)}` : "";
+  const resp = await apiFetch(`/api/v2/erp/remessa/conferir-pdf-itau${qs}`, {
+    method: "POST",
+    body: fd,
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function baixarFechamentoContabilZip(dataIni?: string, dataFim?: string): Promise<void> {
+  const resp = await apiFetch("/api/v2/erp/relatorios/exportar-fechamento-zip", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ data_ini: dataIni || null, data_fim: dataFim || null }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `fechamento_contabil_${dataIni || new Date().toISOString().slice(0, 7)}.zip`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
