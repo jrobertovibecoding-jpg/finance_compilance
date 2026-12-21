@@ -53,6 +53,31 @@ export interface DocumentoEntradaPayload {
   forma_pgto?: string;
   linha_dig?: string;
   pix_chave?: string;
+  modo_retencao_parcelas?: "PRIMEIRA" | "PROPORCIONAL";
+  impostos?: Array<{ tipo: string; aliquota?: number; valor: number }>;
+  parcelas?: Array<{ numero?: string; vencimento: string; valor: number }>;
+}
+
+export interface TituloEdicaoPayload {
+  numero_doc?: string;
+  favorecido?: string;
+  cnpj?: string;
+  descricao?: string;
+  historico?: string;
+  ccusto?: string;
+  vencimento?: string;
+  valor?: number;
+  forma_pgto?: string;
+  linha_dig?: string;
+  pix_chave?: string;
+}
+
+export interface AnexoTituloItem {
+  id: string;
+  nome_arquivo: string;
+  content_type?: string;
+  tamanho_bytes?: number;
+  criado_em?: string;
 }
 
 export interface RecebivelItem {

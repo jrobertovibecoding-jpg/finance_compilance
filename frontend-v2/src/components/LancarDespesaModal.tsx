@@ -1,8 +1,9 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { X, Save } from "lucide-react";
+import { FileCode2, Plus, Save, Trash2, X } from "lucide-react";
 import { gravarDocumento } from "../lib/api";
-import { todayISO } from "../lib/format";
+import { formatBRL, todayISO } from "../lib/format";
+import { parseXmlFiscal, type XmlImpostoParsed, type XmlParcelaParsed } from "../lib/xmlParser";
 
 interface LancarDespesaModalProps {
   open: boolean;
@@ -12,10 +13,12 @@ interface LancarDespesaModalProps {
 
 export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaModalProps) {
   const queryClient = useQueryClient();
+  const xmlInputRef = useRef<HTMLInputElement | null>(null);
   const hoje = todayISO();
 
   const [tipoDoc, setTipoDoc] = useState("NFSE");
   const [numeroDoc, setNumeroDoc] = useState("");
+  const [dataEmissao, setDataEmissao] = useState(hoje);
   const [favorecido, setFavorecido] = useState("");
   const [cnpj, setCnpj] = useState("");
   const [vencimento, setVencimento] = useState(hoje);
@@ -24,6 +27,10 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
   const [ccusto, setCcusto] = useState("Geral");
   const [descricao, setDescricao] = useState("");
   const [pixOuBarras, setPixOuBarras] = useState("");
+  const [modoRetencao, setModoRetencao] = useState<"PROPORCIONAL" | "PRIMEIRA">("PROPORCIONAL");
+  const [impostos, setImpostos] = useState<XmlImpostoParsed[]>([]);
+  const [parcelas, setParcelas] = useState<XmlParcelaParsed[]>([]);
+  const [xmlInfo, setXmlInfo] = useState("");
   const [erro, setErro] = useState("");
 
   const mutation = useMutation({
@@ -39,12 +46,42 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
 
   if (!open) return null;
 
+  const valorNum = Number(valorBruto.replace(",", ".")) || 0;
+  const totalRetencoes = impostos.reduce((acc, i) => acc + (Number(i.valor) || 0), 0);
+  const valorLiquido = Math.max(0, valorNum - totalRetencoes);
+
+  async function handleXmlUpload(file: File | undefined) {
+    if (!file) return;
+    setErro("");
+    setXmlInfo("");
+    try {
+      const txt = await file.text();
+      const parsed = parseXmlFiscal(txt, hoje);
+      setTipoDoc(parsed.tipo_doc);
+      setNumeroDoc(parsed.numero_doc);
+      setDataEmissao(parsed.data_emissao);
+      setVencimento(parsed.vencimento);
+      setFavorecido(parsed.favorecido);
+      setCnpj(parsed.cnpj);
+      setValorBruto(parsed.valor_bruto.toFixed(2));
+      setDescricao(parsed.descricao);
+      setImpostos(parsed.impostos);
+      setParcelas(parsed.parcelas);
+      setXmlInfo(
+        `XML ${parsed.tipo_doc} #${parsed.numero_doc} lido (${parsed.parcelas.length} parcela(s), ${parsed.impostos.length} retenção(ões)).`
+      );
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : "Erro ao ler XML.");
+    } finally {
+      if (xmlInputRef.current) xmlInputRef.current.value = "";
+    }
+  }
+
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setErro("");
-    const val = Number(valorBruto.replace(",", "."));
-    if (!Number.isFinite(val) || val <= 0) {
-      setErro("Informe um valor maior que zero.");
+    if (!Number.isFinite(valorNum) || valorNum <= 0) {
+      setErro("Informe um valor bruto maior que zero.");
       return;
     }
     const isBoleto = formaPgto.includes("BOLETO");
@@ -53,49 +90,74 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
       numero_doc: numeroDoc.trim() || `DOC-${Date.now().toString().slice(-6)}`,
       favorecido: favorecido.trim(),
       cnpj: cnpj.replace(/\D/g, "") || "00000000000000",
-      data_emissao: hoje,
+      data_emissao: dataEmissao || hoje,
       vencimento,
-      valor_bruto: val,
+      valor_bruto: valorNum,
       descricao: descricao.trim(),
       historico: descricao.trim(),
       ccusto: ccusto.trim() || "Geral",
       forma_pgto: formaPgto,
       linha_dig: isBoleto ? pixOuBarras.trim() : "",
       pix_chave: !isBoleto ? pixOuBarras.trim() : "",
+      modo_retencao_parcelas: modoRetencao,
+      impostos: impostos.filter((i) => i.valor > 0),
+      parcelas: parcelas.filter((p) => p.valor > 0),
     });
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="w-full max-w-2xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+      <div className="w-full max-w-3xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-auto">
         <div className="bg-slate-900 px-6 py-4 flex items-center justify-between text-white">
           <div>
-            <h2 className="text-base font-bold">Lançar Despesa / Nota Fiscal</h2>
-            <p className="text-xs text-slate-400">Gravação idempotente direto no Contas a Pagar</p>
+            <h2 className="text-base font-bold">Lançar Despesa / Nota Fiscal (XML ou Manual)</h2>
+            <p className="text-xs text-slate-400">Suporta NF-e, NFS-e com retenções editáveis e múltiplas parcelas</p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            <input
+              ref={xmlInputRef}
+              type="file"
+              accept=".xml"
+              className="hidden"
+              onChange={(e) => handleXmlUpload(e.target.files?.[0])}
+            />
+            <button
+              type="button"
+              onClick={() => xmlInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+            >
+              <FileCode2 className="w-3.5 h-3.5" />
+              Importar XML
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+        <form onSubmit={handleSubmit} className="p-6 space-y-4 max-h-[82vh] overflow-y-auto">
+          {xmlInfo && (
+            <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-3.5 py-2 text-xs font-semibold text-emerald-800">
+              {xmlInfo}
+            </div>
+          )}
           {erro && (
-            <div className="rounded-lg bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-red-700">
+            <div className="rounded-lg bg-red-50 border border-red-200 px-3.5 py-2 text-xs text-red-700">
               {erro}
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
             <div>
               <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">Tipo</label>
               <select
                 value={tipoDoc}
                 onChange={(e) => setTipoDoc(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
               >
                 <option value="NFSE">NFS-e (Serviço)</option>
                 <option value="NFE">NF-e (Produto)</option>
@@ -112,7 +174,16 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
                 value={numeroDoc}
                 onChange={(e) => setNumeroDoc(e.target.value)}
                 placeholder="Ex: 14735"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">Emissão</label>
+              <input
+                type="date"
+                value={dataEmissao}
+                onChange={(e) => setDataEmissao(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
               />
             </div>
             <div>
@@ -122,7 +193,7 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
                 required
                 value={vencimento}
                 onChange={(e) => setVencimento(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
               />
             </div>
           </div>
@@ -136,7 +207,7 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
                 value={favorecido}
                 onChange={(e) => setFavorecido(e.target.value)}
                 placeholder="Nome do fornecedor ou prestador"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
               />
             </div>
             <div>
@@ -147,21 +218,21 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
                 value={cnpj}
                 onChange={(e) => setCnpj(e.target.value)}
                 placeholder="00.000.000/0001-00"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">Valor (R$)</label>
+              <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">Valor Bruto (R$)</label>
               <input
                 type="text"
                 required
                 value={valorBruto}
                 onChange={(e) => setValorBruto(e.target.value)}
                 placeholder="0,00"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs tabular-nums"
               />
             </div>
             <div>
@@ -169,7 +240,7 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
               <select
                 value={formaPgto}
                 onChange={(e) => setFormaPgto(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
               >
                 <option value="PIX">PIX</option>
                 <option value="BOLETO">BOLETO</option>
@@ -184,10 +255,134 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
                 type="text"
                 value={ccusto}
                 onChange={(e) => setCcusto(e.target.value)}
-                placeholder="Ex: Marketing, Produção, Adm..."
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                placeholder="Marketing, Produção, Adm..."
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
               />
             </div>
+          </div>
+
+          {/* Retenções na Fonte */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold text-slate-800">
+                Retenções na Fonte ({impostos.length}) • Líquido: <span className="text-emerald-700">{formatBRL(valorLiquido)}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <select
+                  value={modoRetencao}
+                  onChange={(e) => setModoRetencao(e.target.value as "PROPORCIONAL" | "PRIMEIRA")}
+                  className="text-[11px] rounded-md border border-slate-300 bg-white px-2 py-1"
+                >
+                  <option value="PROPORCIONAL">Ratear retenção proporcional nas parcelas</option>
+                  <option value="PRIMEIRA">Deduzir retenção na 1ª parcela</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setImpostos((prev) => [...prev, { tipo: "IRRF", aliquota: 0, valor: 0 }])}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-semibold cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                  Retenção
+                </button>
+              </div>
+            </div>
+
+            {impostos.map((imp, idx) => (
+              <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                <select
+                  value={imp.tipo}
+                  onChange={(e) =>
+                    setImpostos((prev) => prev.map((x, i) => (i === idx ? { ...x, tipo: e.target.value } : x)))
+                  }
+                  className="col-span-5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                >
+                  {["IRRF", "ISS", "PIS", "COFINS", "CSLL", "INSS", "CSRF"].map((t) => (
+                    <option key={t} value={t}>{t}</option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={imp.valor}
+                  onChange={(e) =>
+                    setImpostos((prev) =>
+                      prev.map((x, i) => (i === idx ? { ...x, valor: Number(e.target.value) || 0 } : x))
+                    )
+                  }
+                  placeholder="Valor R$"
+                  className="col-span-5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs tabular-nums"
+                />
+                <button
+                  type="button"
+                  onClick={() => setImpostos((prev) => prev.filter((_, i) => i !== idx))}
+                  className="col-span-2 inline-flex justify-center p-1.5 rounded-lg text-red-600 hover:bg-red-50 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          {/* Parcelas */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div className="text-xs font-bold text-slate-800">
+                Parcelas ({parcelas.length || 1}x)
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setParcelas((prev) => [
+                    ...prev,
+                    { numero: String(prev.length + 1).padStart(2, "0"), vencimento, valor: valorLiquido },
+                  ])
+                }
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-semibold cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+                Parcela
+              </button>
+            </div>
+
+            {parcelas.map((p, idx) => (
+              <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                <input
+                  type="text"
+                  value={p.numero}
+                  onChange={(e) =>
+                    setParcelas((prev) => prev.map((x, i) => (i === idx ? { ...x, numero: e.target.value } : x)))
+                  }
+                  className="col-span-2 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                  placeholder="01"
+                />
+                <input
+                  type="date"
+                  value={p.vencimento}
+                  onChange={(e) =>
+                    setParcelas((prev) => prev.map((x, i) => (i === idx ? { ...x, vencimento: e.target.value } : x)))
+                  }
+                  className="col-span-4 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                />
+                <input
+                  type="number"
+                  step="0.01"
+                  value={p.valor}
+                  onChange={(e) =>
+                    setParcelas((prev) =>
+                      prev.map((x, i) => (i === idx ? { ...x, valor: Number(e.target.value) || 0 } : x))
+                    )
+                  }
+                  className="col-span-4 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs tabular-nums"
+                />
+                <button
+                  type="button"
+                  onClick={() => setParcelas((prev) => prev.filter((_, i) => i !== idx))}
+                  className="col-span-2 inline-flex justify-center p-1.5 rounded-lg text-red-600 hover:bg-red-50 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
           </div>
 
           <div>
@@ -199,7 +394,7 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
               value={pixOuBarras}
               onChange={(e) => setPixOuBarras(e.target.value)}
               placeholder={formaPgto.includes("BOLETO") ? "47 ou 48 dígitos" : "CNPJ, e-mail, telefone ou chave aleatória"}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono"
             />
           </div>
 
@@ -211,7 +406,7 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
               value={descricao}
               onChange={(e) => setDescricao(e.target.value)}
               placeholder="Descreva a despesa ou serviço"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
             />
           </div>
 

@@ -1,4 +1,5 @@
 import type {
+  AnexoTituloItem,
   AuthSession,
   BackgroundJob,
   ContaBancariaItem,
@@ -14,6 +15,7 @@ import type {
   RemessaPreviewResponse,
   TenantInfo,
   TituloCompat,
+  TituloEdicaoPayload,
   VndaAuditoriasResponse,
 } from "../types/api";
 
@@ -232,6 +234,87 @@ export async function gravarDocumento(payload: DocumentoEntradaPayload): Promise
       "Idempotency-Key": generateIdempotencyKey(),
     },
     body: JSON.stringify(payload),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function editarTitulo(id: string, payload: TituloEdicaoPayload): Promise<void> {
+  const resp = await apiFetch(`/api/v2/erp/titulos/${encodeURIComponent(id)}/editar`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function alterarTitulosLote(payload: {
+  ids: string[];
+  vencimento?: string;
+  forma_pgto?: string;
+  ccusto?: string;
+}): Promise<{ alterados?: number }> {
+  const resp = await apiFetch("/api/v2/erp/titulos/alterar-lote", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function excluirTitulosLote(ids: string[]): Promise<{ excluidos?: number }> {
+  const resp = await apiFetch("/api/v2/erp/titulos/excluir-lote", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ids }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function exportarMicrovixXlsx(tituloIds: string[]): Promise<void> {
+  const resp = await apiFetch("/api/v2/erp/titulos/exportar-microvix", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      titulo_ids: tituloIds,
+      modo_centro_custo: "JR",
+      modo_forma_pgto: "JR",
+      modo_categoria: "JR",
+    }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `microvix_faturas_${new Date().toISOString().slice(0, 10)}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export async function fetchAnexosTitulo(tituloId: string): Promise<AnexoTituloItem[]> {
+  const resp = await apiFetch(`/api/v2/erp/titulos/${encodeURIComponent(tituloId)}/anexos`);
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const data = await resp.json();
+  return Array.isArray(data?.anexos) ? data.anexos : Array.isArray(data) ? data : [];
+}
+
+export async function uploadAnexoTitulo(tituloId: string, file: File): Promise<void> {
+  const fd = new FormData();
+  fd.append("arquivo", file);
+  const resp = await apiFetch(`/api/v2/erp/titulos/${encodeURIComponent(tituloId)}/anexos`, {
+    method: "POST",
+    body: fd,
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function excluirAnexoTitulo(anexoId: string): Promise<void> {
+  const resp = await apiFetch(`/api/v2/erp/anexos/${encodeURIComponent(anexoId)}`, {
+    method: "DELETE",
   });
   if (!resp.ok) throw new Error(await parseError(resp));
 }

@@ -1,0 +1,154 @@
+export interface XmlImpostoParsed {
+  tipo: string;
+  aliquota: number;
+  valor: number;
+}
+
+export interface XmlParcelaParsed {
+  numero: string;
+  vencimento: string;
+  valor: number;
+}
+
+export interface XmlFiscalParsed {
+  tipo_doc: "NFE" | "NFSE";
+  numero_doc: string;
+  data_emissao: string;
+  vencimento: string;
+  favorecido: string;
+  cnpj: string;
+  valor_bruto: number;
+  descricao: string;
+  impostos: XmlImpostoParsed[];
+  parcelas: XmlParcelaParsed[];
+}
+
+function textOf(parent: Element | Document | null, ...tags: string[]): string {
+  if (!parent) return "";
+  for (const tag of tags) {
+    const els = parent.getElementsByTagName(tag);
+    if (els.length > 0 && els[0].textContent) {
+      return els[0].textContent.trim();
+    }
+    // fallback namespace-agnostic localName match
+    const all = parent.getElementsByTagName("*");
+    for (let i = 0; i < all.length; i++) {
+      if (all[i].localName === tag && all[i].textContent) {
+        return all[i].textContent.trim();
+      }
+    }
+  }
+  return "";
+}
+
+function firstEl(parent: Element | Document | null, ...tags: string[]): Element | null {
+  if (!parent) return null;
+  for (const tag of tags) {
+    const els = parent.getElementsByTagName(tag);
+    if (els.length > 0) return els[0];
+    const all = parent.getElementsByTagName("*");
+    for (let i = 0; i < all.length; i++) {
+      if (all[i].localName === tag) return all[i];
+    }
+  }
+  return null;
+}
+
+function numOf(raw: string): number {
+  const n = Number((raw || "").replace(",", "."));
+  return Number.isFinite(n) ? n : 0;
+}
+
+export function parseXmlFiscal(xmlText: string, fallbackDateIso: string): XmlFiscalParsed {
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(xmlText, "application/xml");
+  if (doc.getElementsByTagName("parsererror").length > 0) {
+    throw new Error("Arquivo XML inválido ou corrompido.");
+  }
+
+  const infNFe = firstEl(doc, "infNFe");
+  if (infNFe) {
+    const emit = firstEl(infNFe, "emit");
+    const ide = firstEl(infNFe, "ide");
+    const total = firstEl(infNFe, "ICMSTot");
+
+    const numeroDoc = textOf(ide, "nNF") || "0";
+    const emissaoRaw = textOf(ide, "dhEmi", "dEmi");
+    const dataEmissao = emissaoRaw ? emissaoRaw.slice(0, 10) : fallbackDateIso;
+    const favorecido = textOf(emit, "xNome", "xFant");
+    const cnpj = textOf(emit, "CNPJ", "CPF");
+    const valorBruto = numOf(textOf(total, "vNF", "vProd"));
+
+    const prods: string[] = [];
+    const dets = infNFe.getElementsByTagName("det");
+    for (let i = 0; i < Math.min(dets.length, 3); i++) {
+      const xp = textOf(dets[i], "xProd");
+      if (xp) prods.push(xp);
+    }
+    const extra = dets.length > 3 ? ` (+${dets.length - 3} itens)` : "";
+    const descricao = prods.length ? `Ref. NF-e ${numeroDoc}: ${prods.join("; ")}${extra}` : `NF-e ${numeroDoc}`;
+
+    const parcelas: XmlParcelaParsed[] = [];
+    const dups = infNFe.getElementsByTagName("dup");
+    for (let i = 0; i < dups.length; i++) {
+      const vDup = numOf(textOf(dups[i], "vDup"));
+      const dVenc = textOf(dups[i], "dVenc").slice(0, 10) || dataEmissao;
+      const nDup = textOf(dups[i], "nDup") || String(i + 1).padStart(3, "0");
+      if (vDup > 0) parcelas.push({ numero: nDup, vencimento: dVenc, valor: vDup });
+    }
+
+    return {
+      tipo_doc: "NFE",
+      numero_doc: numeroDoc,
+      data_emissao: dataEmissao,
+      vencimento: parcelas[0]?.vencimento || dataEmissao,
+      favorecido,
+      cnpj,
+      valor_bruto: valorBruto,
+      descricao,
+      impostos: [],
+      parcelas,
+    };
+  }
+
+  // NFS-e (ABRASF ou Padrão Nacional DPS/InfNFSe)
+  const prest = firstEl(doc, "PrestadorServico", "Prestador", "prest");
+  const numeroDoc = textOf(doc, "nNFSe", "Numero", "nDPS") || "0";
+  const emissaoRaw = textOf(doc, "dhEmi", "DataEmissao", "dhProc");
+  const dataEmissao = emissaoRaw ? emissaoRaw.slice(0, 10) : fallbackDateIso;
+  const favorecido = textOf(prest || doc, "RazaoSocial", "xNome", "NomeFantasia");
+  const cnpj = textOf(prest || doc, "Cnpj", "CNPJ", "Cpf", "CPF");
+
+  const valores = firstEl(doc, "Valores", "ValoresNfse", "valores", "vServPrest") || doc;
+  const valorBruto = numOf(textOf(valores, "ValorServicos", "vServ", "vLiq", "ValorLiquidoNfse"));
+  const discriminacao = textOf(doc, "Discriminacao", "xDescServ", "xServ");
+
+  const impostos: XmlImpostoParsed[] = [];
+  const candidatos: Array<[string, string[]]> = [
+    ["IRRF", ["ValorIr", "vRetIRRF", "vIRRF"]],
+    ["ISS", ["ValorIssRetido", "vISSQNRet", "ValorIss"]],
+    ["PIS", ["ValorPis", "vRetPIS", "vPis"]],
+    ["COFINS", ["ValorCofins", "vRetCOFINS", "vCofins"]],
+    ["CSLL", ["ValorCsll", "vRetCSLL", "vCsll"]],
+    ["INSS", ["ValorInss", "vRetINSS", "vInss"]],
+  ];
+  const issRetidoFlag = textOf(doc, "IssRetido", "tpRetISSQN");
+  for (const [tipo, tags] of candidatos) {
+    if (tipo === "ISS" && issRetidoFlag === "2") continue; // 2 = não retido no ABRASF
+    const v = numOf(textOf(doc, ...tags));
+    if (v > 0) impostos.push({ tipo, aliquota: 0, valor: v });
+  }
+
+  return {
+    tipo_doc: "NFSE",
+    numero_doc: numeroDoc,
+    data_emissao: dataEmissao,
+    vencimento: dataEmissao,
+    favorecido,
+    cnpj,
+    valor_bruto: valorBruto,
+    descricao: discriminacao ? discriminacao.slice(0, 240) : `NFS-e ${numeroDoc}`,
+    impostos,
+    parcelas: [],
+  };
+}

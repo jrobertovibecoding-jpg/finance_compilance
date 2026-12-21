@@ -5,11 +5,21 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock,
+  Download,
+  Paperclip,
+  Pencil,
   RefreshCw,
   Search,
+  Trash2,
   Wallet,
 } from "lucide-react";
-import { baixarTitulo, fetchTitulos } from "../lib/api";
+import {
+  alterarTitulosLote,
+  baixarTitulo,
+  excluirTitulosLote,
+  exportarMicrovixXlsx,
+  fetchTitulos,
+} from "../lib/api";
 import {
   addDaysISO,
   endOfMonthISO,
@@ -20,15 +30,26 @@ import {
   todayISO,
 } from "../lib/format";
 import type { TituloCompat } from "../types/api";
+import { AnexosTituloModal } from "./AnexosTituloModal";
+import { EditarTituloModal } from "./EditarTituloModal";
 
 type TabStatus = "ABERTOS" | "PAGOS" | "TODOS";
+type SortMode = "VENC_ASC" | "VENC_DESC" | "VALOR_DESC";
 
 export function ContasAPagarView({ tenantId }: { tenantId: string }) {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<TabStatus>("ABERTOS");
   const [busca, setBusca] = useState("");
   const [meioFiltro, setMeioFiltro] = useState("TODOS");
+  const [dataIni, setDataIni] = useState("");
+  const [dataFim, setDataFim] = useState("");
+  const [ordem, setOrdem] = useState<SortMode>("VENC_ASC");
+  const [selecionados, setSelecionados] = useState<Set<string>>(new Set());
+  const [novaDataLote, setNovaDataLote] = useState("");
   const [baixandoId, setBaixandoId] = useState<string | null>(null);
+  const [editando, setEditando] = useState<TituloCompat | null>(null);
+  const [anexosDe, setAnexosDe] = useState<TituloCompat | null>(null);
+  const [banner, setBanner] = useState<{ tipo: "ok" | "erro"; texto: string } | null>(null);
 
   const { data: titulos = [], isLoading, isFetching, error, refetch } = useQuery({
     queryKey: ["titulos", tenantId],
@@ -43,6 +64,27 @@ export function ContasAPagarView({ tenantId }: { tenantId: string }) {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["titulos", tenantId] });
     },
+  });
+
+  const excluirLoteMut = useMutation({
+    mutationFn: (ids: string[]) => excluirTitulosLote(ids),
+    onSuccess: (res) => {
+      setSelecionados(new Set());
+      setBanner({ tipo: "ok", texto: `${res.excluidos ?? 0} título(s) excluído(s).` });
+      queryClient.invalidateQueries({ queryKey: ["titulos", tenantId] });
+    },
+    onError: (e) => setBanner({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao excluir." }),
+  });
+
+  const alterarLoteMut = useMutation({
+    mutationFn: (payload: { ids: string[]; vencimento?: string }) => alterarTitulosLote(payload),
+    onSuccess: (res) => {
+      setSelecionados(new Set());
+      setNovaDataLote("");
+      setBanner({ tipo: "ok", texto: `${res.alterados ?? 0} título(s) atualizado(s).` });
+      queryClient.invalidateQueries({ queryKey: ["titulos", tenantId] });
+    },
+    onError: (e) => setBanner({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao alterar em lote." }),
   });
 
   const hoje = todayISO();
@@ -84,18 +126,7 @@ export function ContasAPagarView({ tenantId }: { tenantId: string }) {
         mesQtd += 1;
       }
     }
-    return {
-      vencidosVal,
-      vencidosQtd,
-      hojeVal,
-      hojeQtd,
-      prox7Val,
-      prox7Qtd,
-      mesVal,
-      mesQtd,
-      abertosQtd,
-      pagosQtd,
-    };
+    return { vencidosVal, vencidosQtd, hojeVal, hojeQtd, prox7Val, prox7Qtd, mesVal, mesQtd, abertosQtd, pagosQtd };
   }, [titulos, hoje, em7Dias, fimMes]);
 
   const meiosDisponiveis = useMemo(() => {
@@ -113,6 +144,8 @@ export function ContasAPagarView({ tenantId }: { tenantId: string }) {
         if (tab === "ABERTOS" && !isTituloAberto(t.status)) return false;
         if (tab === "PAGOS" && isTituloAberto(t.status)) return false;
         if (meioFiltro !== "TODOS" && (t.meio_pgto || "") !== meioFiltro) return false;
+        if (dataIni && (!t.vencimento || t.vencimento < dataIni)) return false;
+        if (dataFim && (!t.vencimento || t.vencimento > dataFim)) return false;
         if (!q) return true;
         return (
           t.favorecido.toLowerCase().includes(q) ||
@@ -121,13 +154,48 @@ export function ContasAPagarView({ tenantId }: { tenantId: string }) {
           t.descricao.toLowerCase().includes(q)
         );
       })
-      .sort((a, b) => (a.vencimento || "").localeCompare(b.vencimento || ""));
-  }, [titulos, tab, busca, meioFiltro]);
+      .sort((a, b) => {
+        if (ordem === "VENC_DESC") return (b.vencimento || "").localeCompare(a.vencimento || "");
+        if (ordem === "VALOR_DESC") return Number(b.valor || 0) - Number(a.valor || 0);
+        return (a.vencimento || "").localeCompare(b.vencimento || "");
+      });
+  }, [titulos, tab, busca, meioFiltro, dataIni, dataFim, ordem]);
 
   const subtotalFiltrado = useMemo(
     () => filtrados.reduce((acc, t) => acc + Number(t.valor || 0), 0),
     [filtrados]
   );
+
+  const visiveis = filtrados.slice(0, 200);
+  const todosVisiveisMarcados = visiveis.length > 0 && visiveis.every((t) => selecionados.has(t.id));
+
+  function toggleUm(id: string) {
+    setSelecionados((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleTodosVisiveis() {
+    if (todosVisiveisMarcados) {
+      setSelecionados(new Set());
+    } else {
+      setSelecionados(new Set(visiveis.map((t) => t.id)));
+    }
+  }
+
+  async function handleExportarMicrovix() {
+    const ids = selecionados.size > 0 ? Array.from(selecionados) : filtrados.map((t) => t.id);
+    if (!ids.length) return;
+    try {
+      await exportarMicrovixXlsx(ids);
+      setBanner({ tipo: "ok", texto: `Planilha Microvix exportada para ${ids.length} título(s).` });
+    } catch (e) {
+      setBanner({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao exportar Microvix." });
+    }
+  }
 
   function renderSituacao(t: TituloCompat) {
     if (!isTituloAberto(t.status)) {
@@ -162,7 +230,7 @@ export function ContasAPagarView({ tenantId }: { tenantId: string }) {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs border-l-4 border-l-red-500">
@@ -170,9 +238,7 @@ export function ContasAPagarView({ tenantId }: { tenantId: string }) {
             <span>Vencidos (Atraso)</span>
             <AlertCircle className="w-4 h-4" />
           </div>
-          <div className="mt-2 text-2xl font-bold text-red-700 tabular-nums">
-            {formatBRL(kpis.vencidosVal)}
-          </div>
+          <div className="mt-2 text-2xl font-bold text-red-700 tabular-nums">{formatBRL(kpis.vencidosVal)}</div>
           <div className="mt-1 text-xs text-slate-500">{kpis.vencidosQtd} conta(s)</div>
         </div>
 
@@ -181,9 +247,7 @@ export function ContasAPagarView({ tenantId }: { tenantId: string }) {
             <span>Vence Hoje</span>
             <Clock className="w-4 h-4" />
           </div>
-          <div className="mt-2 text-2xl font-bold text-amber-700 tabular-nums">
-            {formatBRL(kpis.hojeVal)}
-          </div>
+          <div className="mt-2 text-2xl font-bold text-amber-700 tabular-nums">{formatBRL(kpis.hojeVal)}</div>
           <div className="mt-1 text-xs text-slate-500">{kpis.hojeQtd} conta(s)</div>
         </div>
 
@@ -192,9 +256,7 @@ export function ContasAPagarView({ tenantId }: { tenantId: string }) {
             <span>Próximos 7 Dias</span>
             <CalendarClock className="w-4 h-4" />
           </div>
-          <div className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
-            {formatBRL(kpis.prox7Val)}
-          </div>
+          <div className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">{formatBRL(kpis.prox7Val)}</div>
           <div className="mt-1 text-xs text-slate-500">{kpis.prox7Qtd} conta(s)</div>
         </div>
 
@@ -203,87 +265,189 @@ export function ContasAPagarView({ tenantId }: { tenantId: string }) {
             <span>Restante do Mês</span>
             <Wallet className="w-4 h-4" />
           </div>
-          <div className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
-            {formatBRL(kpis.mesVal)}
-          </div>
+          <div className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">{formatBRL(kpis.mesVal)}</div>
           <div className="mt-1 text-xs text-slate-500">{kpis.mesQtd} conta(s)</div>
         </div>
       </div>
 
       {/* Filter Bar */}
-      <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-lg">
-          <button
-            type="button"
-            onClick={() => setTab("ABERTOS")}
-            className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-              tab === "ABERTOS"
-                ? "bg-emerald-600 text-white shadow-xs"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            Em Aberto ({kpis.abertosQtd})
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("PAGOS")}
-            className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-              tab === "PAGOS"
-                ? "bg-emerald-600 text-white shadow-xs"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            Baixados ({kpis.pagosQtd})
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("TODOS")}
-            className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-              tab === "TODOS"
-                ? "bg-emerald-600 text-white shadow-xs"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            Todos ({titulos.length})
-          </button>
+      <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-lg">
+            <button
+              type="button"
+              onClick={() => setTab("ABERTOS")}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer ${
+                tab === "ABERTOS" ? "bg-emerald-600 text-white shadow-xs" : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Em Aberto ({kpis.abertosQtd})
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab("PAGOS")}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer ${
+                tab === "PAGOS" ? "bg-emerald-600 text-white shadow-xs" : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Baixados ({kpis.pagosQtd})
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab("TODOS")}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer ${
+                tab === "TODOS" ? "bg-emerald-600 text-white shadow-xs" : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Todos ({titulos.length})
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 flex-1 justify-end">
+            <div className="relative min-w-56 max-w-sm flex-1">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="search"
+                value={busca}
+                onChange={(e) => setBusca(e.target.value)}
+                placeholder="Buscar favorecido, CNPJ, doc..."
+                className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={handleExportarMicrovix}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 text-emerald-600" />
+              Microvix (.xlsx)
+            </button>
+
+            <button
+              type="button"
+              onClick={() => refetch()}
+              disabled={isFetching}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? "animate-spin" : ""}`} />
+              Atualizar
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 flex-1 justify-end">
+        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 text-xs">
           <select
             value={meioFiltro}
             onChange={(e) => setMeioFiltro(e.target.value)}
-            className="text-xs rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-slate-700"
           >
             <option value="TODOS">Meio Pgto: Todos</option>
             {meiosDisponiveis.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
+              <option key={m} value={m}>{m}</option>
             ))}
           </select>
 
-          <div className="relative min-w-60 max-w-sm flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="search"
-              value={busca}
-              onChange={(e) => setBusca(e.target.value)}
-              placeholder="Buscar favorecido, CNPJ, doc..."
-              className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-            />
-          </div>
+          <span className="text-slate-400">Venc:</span>
+          <input
+            type="date"
+            value={dataIni}
+            onChange={(e) => setDataIni(e.target.value)}
+            className="rounded-lg border border-slate-300 px-2.5 py-1.5"
+          />
+          <span className="text-slate-400">até</span>
+          <input
+            type="date"
+            value={dataFim}
+            onChange={(e) => setDataFim(e.target.value)}
+            className="rounded-lg border border-slate-300 px-2.5 py-1.5"
+          />
 
-          <button
-            type="button"
-            onClick={() => refetch()}
-            disabled={isFetching}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer disabled:opacity-50"
+          <select
+            value={ordem}
+            onChange={(e) => setOrdem(e.target.value as SortMode)}
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-slate-700 ml-auto"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? "animate-spin" : ""}`} />
-            Atualizar
-          </button>
+            <option value="VENC_ASC">Vencimento (Mais antigos)</option>
+            <option value="VENC_DESC">Vencimento (Mais recentes)</option>
+            <option value="VALOR_DESC">Maior Valor</option>
+          </select>
+
+          {(dataIni || dataFim || meioFiltro !== "TODOS" || busca) && (
+            <button
+              type="button"
+              onClick={() => {
+                setDataIni("");
+                setDataFim("");
+                setMeioFiltro("TODOS");
+                setBusca("");
+              }}
+              className="px-2.5 py-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 cursor-pointer"
+            >
+              Limpar
+            </button>
+          )}
         </div>
       </div>
+
+      {/* Batch Actions Bar */}
+      {selecionados.size > 0 && (
+        <div className="bg-slate-900 text-white rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="font-semibold">
+            {selecionados.size} título(s) selecionado(s)
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="date"
+              value={novaDataLote}
+              onChange={(e) => setNovaDataLote(e.target.value)}
+              className="rounded-lg bg-slate-800 border border-slate-700 px-2.5 py-1.5 text-xs text-white"
+            />
+            <button
+              type="button"
+              disabled={!novaDataLote || alterarLoteMut.isPending}
+              onClick={() =>
+                alterarLoteMut.mutate({ ids: Array.from(selecionados), vencimento: novaDataLote })
+              }
+              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 font-semibold cursor-pointer"
+            >
+              Alterar Vencimento
+            </button>
+            <button
+              type="button"
+              disabled={excluirLoteMut.isPending}
+              onClick={() => {
+                if (window.confirm(`Excluir ${selecionados.size} título(s) selecionado(s)?`)) {
+                  excluirLoteMut.mutate(Array.from(selecionados));
+                }
+              }}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 font-semibold cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Excluir
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelecionados(new Set())}
+              className="px-2.5 py-1.5 rounded-lg text-slate-400 hover:text-white cursor-pointer"
+            >
+              Limpar
+            </button>
+          </div>
+        </div>
+      )}
+
+      {banner && (
+        <div
+          className={`rounded-xl border px-4 py-2.5 text-xs font-semibold ${
+            banner.tipo === "ok"
+              ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+              : "bg-red-50 border-red-200 text-red-700"
+          }`}
+        >
+          {banner.texto}
+        </div>
+      )}
 
       {/* Table */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
@@ -293,7 +457,7 @@ export function ContasAPagarView({ tenantId }: { tenantId: string }) {
           </div>
         ) : isLoading ? (
           <div className="p-10 text-center text-sm text-slate-500">Carregando títulos do workspace...</div>
-        ) : filtrados.length === 0 ? (
+        ) : visiveis.length === 0 ? (
           <div className="p-10 text-center text-sm text-slate-500">
             Nenhum título encontrado para os filtros aplicados.
           </div>
@@ -302,27 +466,43 @@ export function ContasAPagarView({ tenantId }: { tenantId: string }) {
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  <th className="px-4 py-3">Doc / Tipo</th>
-                  <th className="px-4 py-3">Favorecido / CNPJ</th>
-                  <th className="px-4 py-3">Descrição & Pgto</th>
-                  <th className="px-4 py-3">Vencimento</th>
-                  <th className="px-4 py-3 text-right">Valor (R$)</th>
-                  <th className="px-4 py-3">Situação</th>
-                  <th className="px-4 py-3 text-right">Ações</th>
+                  <th className="px-3 py-3 w-8">
+                    <input
+                      type="checkbox"
+                      checked={todosVisiveisMarcados}
+                      onChange={toggleTodosVisiveis}
+                      className="rounded border-slate-300"
+                    />
+                  </th>
+                  <th className="px-3 py-3">Doc / Tipo</th>
+                  <th className="px-3 py-3">Favorecido / CNPJ</th>
+                  <th className="px-3 py-3">Descrição & Pgto</th>
+                  <th className="px-3 py-3">Vencimento</th>
+                  <th className="px-3 py-3 text-right">Valor (R$)</th>
+                  <th className="px-3 py-3">Situação</th>
+                  <th className="px-3 py-3 text-right">Ações</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
-                {filtrados.slice(0, 200).map((t) => (
+                {visiveis.map((t) => (
                   <tr key={t.id} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="px-4 py-3 align-top">
+                    <td className="px-3 py-3 align-top">
+                      <input
+                        type="checkbox"
+                        checked={selecionados.has(t.id)}
+                        onChange={() => toggleUm(t.id)}
+                        className="rounded border-slate-300"
+                      />
+                    </td>
+                    <td className="px-3 py-3 align-top">
                       <div className="font-semibold text-emerald-700 text-xs">{t.doc || "—"}</div>
                       <div className="text-[11px] text-slate-500 mt-0.5">{t.tipo || "OUTROS"}</div>
                     </td>
-                    <td className="px-4 py-3 align-top">
+                    <td className="px-3 py-3 align-top">
                       <div className="font-semibold text-slate-900 text-xs">{t.favorecido}</div>
                       <div className="text-[11px] text-slate-500 tabular-nums">{formatDocBr(t.cnpj)}</div>
                     </td>
-                    <td className="px-4 py-3 align-top max-w-md">
+                    <td className="px-3 py-3 align-top max-w-md">
                       {t.meio_pgto && (
                         <span className="inline-block rounded bg-blue-50 text-blue-700 px-1.5 py-0.5 text-[10px] font-semibold mr-1.5">
                           {t.meio_pgto}
@@ -335,39 +515,55 @@ export function ContasAPagarView({ tenantId }: { tenantId: string }) {
                         </div>
                       )}
                     </td>
-                    <td className="px-4 py-3 align-top text-xs text-slate-700 tabular-nums whitespace-nowrap">
+                    <td className="px-3 py-3 align-top text-xs text-slate-700 tabular-nums whitespace-nowrap">
                       {formatDateBR(t.vencimento)}
                     </td>
-                    <td className="px-4 py-3 align-top text-right font-bold text-slate-900 text-xs tabular-nums whitespace-nowrap">
+                    <td className="px-3 py-3 align-top text-right font-bold text-slate-900 text-xs tabular-nums whitespace-nowrap">
                       {formatBRL(t.valor)}
                     </td>
-                    <td className="px-4 py-3 align-top whitespace-nowrap">{renderSituacao(t)}</td>
-                    <td className="px-4 py-3 align-top text-right whitespace-nowrap">
-                      {isTituloAberto(t.status) && (
+                    <td className="px-3 py-3 align-top whitespace-nowrap">{renderSituacao(t)}</td>
+                    <td className="px-3 py-3 align-top text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1">
                         <button
                           type="button"
-                          disabled={baixandoId === t.id}
-                          onClick={() => baixaMutation.mutate(t.id)}
-                          title="Dar baixa neste título"
-                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-700 transition-colors cursor-pointer disabled:opacity-50"
+                          onClick={() => setEditando(t)}
+                          title="Editar título"
+                          className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 cursor-pointer"
                         >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          {baixandoId === t.id ? "..." : "Baixar"}
+                          <Pencil className="w-3.5 h-3.5" />
                         </button>
-                      )}
+                        <button
+                          type="button"
+                          onClick={() => setAnexosDe(t)}
+                          title="Anexos / Comprovantes"
+                          className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 cursor-pointer"
+                        >
+                          <Paperclip className="w-3.5 h-3.5" />
+                        </button>
+                        {isTituloAberto(t.status) && (
+                          <button
+                            type="button"
+                            disabled={baixandoId === t.id}
+                            onClick={() => baixaMutation.mutate(t.id)}
+                            title="Dar baixa neste título"
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 px-2 py-1 text-xs font-semibold text-emerald-700 cursor-pointer disabled:opacity-50"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            {baixandoId === t.id ? "..." : "Baixar"}
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
               </tbody>
               <tfoot>
                 <tr className="bg-slate-50 border-t border-slate-200 text-xs font-bold text-slate-800">
-                  <td colSpan={4} className="px-4 py-3 text-right uppercase tracking-wide text-slate-500">
+                  <td colSpan={5} className="px-4 py-3 text-right uppercase tracking-wide text-slate-500">
                     Subtotal do filtro ({filtrados.length} título(s)
                     {filtrados.length > 200 ? " • exibindo 200" : ""})
                   </td>
-                  <td className="px-4 py-3 text-right text-emerald-700 tabular-nums">
-                    {formatBRL(subtotalFiltrado)}
-                  </td>
+                  <td className="px-4 py-3 text-right text-emerald-700 tabular-nums">{formatBRL(subtotalFiltrado)}</td>
                   <td colSpan={2} />
                 </tr>
               </tfoot>
@@ -375,6 +571,11 @@ export function ContasAPagarView({ tenantId }: { tenantId: string }) {
           </div>
         )}
       </div>
+
+      {editando && (
+        <EditarTituloModal titulo={editando} tenantId={tenantId} onClose={() => setEditando(null)} />
+      )}
+      {anexosDe && <AnexosTituloModal titulo={anexosDe} onClose={() => setAnexosDe(null)} />}
     </div>
   );
 }
