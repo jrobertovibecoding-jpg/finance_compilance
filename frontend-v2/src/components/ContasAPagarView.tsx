@@ -15,6 +15,7 @@ import {
   endOfMonthISO,
   formatBRL,
   formatDateBR,
+  formatDocBr,
   isTituloAberto,
   todayISO,
 } from "../lib/format";
@@ -319,7 +320,7 @@ export function ContasAPagarView({ tenantId }: { tenantId: string }) {
                     </td>
                     <td className="px-4 py-3 align-top">
                       <div className="font-semibold text-slate-900 text-xs">{t.favorecido}</div>
-                      <div className="text-[11px] text-slate-500 tabular-nums">{t.cnpj || "—"}</div>
+                      <div className="text-[11px] text-slate-500 tabular-nums">{formatDocBr(t.cnpj)}</div>
                     </td>
                     <td className="px-4 py-3 align-top max-w-md">
                       {t.meio_pgto && (

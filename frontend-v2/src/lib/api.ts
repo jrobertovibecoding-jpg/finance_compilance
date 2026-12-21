@@ -95,7 +95,7 @@ export async function logoutV2(): Promise<void> {
 
 async function fetchWorkspaces(token: string): Promise<TenantInfo[]> {
   try {
-    const resp = await fetch("/api/v2/auth/workspaces", {
+    const resp = await fetch("/api/v2/workspaces", {
       headers: { Authorization: `Bearer ${token}` },
       credentials: "include",
     });
@@ -164,21 +164,21 @@ export async function fetchTitulos(): Promise<TituloCompat[]> {
   const rows = Array.isArray(data) ? data : data?.titulos || [];
   return rows.map((t: Record<string, unknown>) => ({
     id: String(t.id ?? t.id_ref ?? ""),
-    doc: String(t.doc ?? t.numero_documento ?? ""),
+    doc: String(t.numero_doc ?? t.doc ?? t.numero_documento ?? ""),
     tipo: String(t.tipo ?? t.tipo_documento ?? ""),
     favorecido: String(t.favorecido ?? t.fornecedor ?? ""),
     cnpj: String(t.cnpj ?? t.cpf_cnpj ?? ""),
     descricao: String(t.descricao ?? t.historico ?? ""),
     plano: t.plano ? String(t.plano) : undefined,
     ccusto: t.ccusto ? String(t.ccusto) : undefined,
-    meio_pgto: t.meio_pgto ? String(t.meio_pgto) : undefined,
+    meio_pgto: (t.forma_pgto ?? t.meio_pgto) ? String(t.forma_pgto ?? t.meio_pgto) : undefined,
     vencimento: String(t.vencimento ?? t.data_vencimento ?? "").slice(0, 10),
-    emissao: t.emissao ? String(t.emissao).slice(0, 10) : undefined,
+    emissao: (t.data_emissao ?? t.emissao) ? String(t.data_emissao ?? t.emissao).slice(0, 10) : undefined,
     valor: Number(t.valor ?? t.valor_liquido ?? 0),
     valor_bruto: t.valor_bruto !== undefined ? Number(t.valor_bruto) : undefined,
     status: String(t.status ?? "ABERTO").toUpperCase(),
-    conciliado: Boolean(t.conciliado),
-    data_pagamento: t.data_pagamento ? String(t.data_pagamento).slice(0, 10) : null,
+    conciliado: Boolean(t.conciliada ?? t.conciliado),
+    data_pagamento: (t.data_baixa ?? t.data_pagamento) ? String(t.data_baixa ?? t.data_pagamento).slice(0, 10) : null,
   }));
 }
 
