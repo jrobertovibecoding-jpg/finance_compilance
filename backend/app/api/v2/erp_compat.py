@@ -433,8 +433,18 @@ def compat_listar_titulos(
         for c in db.query(CentroCusto).filter(CentroCusto.tenant_id == ctx.tenant_id).all()
     }
     planos_db = db.query(PlanoConta).filter(PlanoConta.tenant_id == ctx.tenant_id).all()
-    pc_map = {p.id: f"{p.codigo} - {p.nome}" for p in planos_db}
-    pc_by_code = {str(p.codigo).strip(): f"{p.codigo} - {p.nome}" for p in planos_db}
+
+    def _fmt_pc(p: PlanoConta) -> str:
+        cod = str(p.codigo or "").strip()
+        nom = str(p.nome or "").strip()
+        if not cod:
+            return nom
+        if nom.startswith(f"{cod} -") or nom.startswith(f"{cod}-") or nom == cod:
+            return nom
+        return f"{cod} - {nom}"
+
+    pc_map = {p.id: _fmt_pc(p) for p in planos_db}
+    pc_by_code = {str(p.codigo).strip(): _fmt_pc(p) for p in planos_db}
 
     saida = []
     for t in titulos_db:
@@ -1621,8 +1631,18 @@ def compat_exportar_microvix_xlsx(
         for c in db.query(CentroCusto).filter(CentroCusto.tenant_id == ctx.tenant_id).all()
     }
     planos_db = db.query(PlanoConta).filter(PlanoConta.tenant_id == ctx.tenant_id).all()
-    pc_map = {p.id: f"{p.codigo} - {p.nome}" for p in planos_db}
-    pc_by_code = {str(p.codigo).strip(): f"{p.codigo} - {p.nome}" for p in planos_db}
+
+    def _fmt_pc(p: PlanoConta) -> str:
+        cod = str(p.codigo or "").strip()
+        nom = str(p.nome or "").strip()
+        if not cod:
+            return nom
+        if nom.startswith(f"{cod} -") or nom.startswith(f"{cod}-") or nom == cod:
+            return nom
+        return f"{cod} - {nom}"
+
+    pc_map = {p.id: _fmt_pc(p) for p in planos_db}
+    pc_by_code = {str(p.codigo).strip(): _fmt_pc(p) for p in planos_db}
 
     rateios_map: dict[str, list[TituloRateio]] = {}
     if req.expandir_rateios:
@@ -1704,8 +1724,15 @@ def compat_exportar_microvix_xlsx(
             slices = []
             for r in rats_t:
                 cat_r = _rotulo_categoria_rateio(r, pc_map, pc_by_code, cc_map, cat_jr)
-                cc_r = cc_map.get(r.centro_custo_id or "") or cc_jr
+                cc_r = cc_map.get(r.centro_custo_id or "") or ""
                 extra_obs = (r.observacao or r.rubrica or "").strip()
+                # Se o rateio veio de beneficiários/filial (ex: "Rateio Beneficiários (Boah - Vilas)")
+                # e não tem centro_custo_id próprio (ou herdou o do pai), extrai a loja da observação
+                m_loja_rat = re.search(r"Rateio\s+Benefici[aá]rios\s*\(([^)]+)\)", extra_obs, re.IGNORECASE)
+                if m_loja_rat and (not r.centro_custo_id or r.centro_custo_id == t.centro_custo_id):
+                    cc_r = m_loja_rat.group(1).strip()
+                if not cc_r:
+                    cc_r = cc_jr
                 obs_r = f"{obs_base} | {extra_obs}".strip(" |")[:300] if extra_obs else obs_base
                 slices.append((to_dec(r.valor), obs_r, cc_r, cat_r))
         else:

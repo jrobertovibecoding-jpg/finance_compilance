@@ -13,26 +13,31 @@ interface MicrovixExportModalProps {
 }
 
 const HISTORICOS_PADRAO = [
-  "Pagamento de Fornecedores",
-  "Pagamento de DARF / Tributos",
-  "Pagamento de FGTS / Encargos Sociais",
-  "Pagamento de Folha / Salários",
-  "Pagamento de Serviços / Terceiros",
-  "Pagamento de Fretes / Logística",
-  "Pagamento de Despesas Administrativas",
+  "539 - Pagamento de Fornecedores / Geral",
 ];
 
-function sugerirHistorico(t: TituloCompat, padrao: string): string {
+function extrairCodigoMicrovix(valor: string): string {
+  const v = (valor || "").trim();
+  const m = v.match(/^(\d+)\s*[-–—]\s*/);
+  return m ? m[1] : v;
+}
+
+function sugerirHistorico(t: TituloCompat, padrao: string, salvos: string[]): string {
   const blob = `${t.doc} ${t.tipo} ${t.favorecido} ${t.descricao} ${t.ccusto || ""}`.toUpperCase();
-  if (blob.includes("FGTS") || blob.includes("GFD")) return "Pagamento de FGTS / Encargos Sociais";
-  if (blob.includes("DARF") || blob.includes("GNRE") || blob.includes("DARE") || blob.includes("INSS") || blob.includes("IRRF")) {
-    return "Pagamento de DARF / Tributos";
+  const findBy = (keywords: string[]) =>
+    salvos.find((h) => keywords.some((k) => h.toUpperCase().includes(k)));
+
+  if (blob.includes("FGTS") || blob.includes("GFD")) {
+    return findBy(["FGTS", "GFD", "ENCARGO"]) || padrao;
   }
-  if (blob.includes("FOLHA") || blob.includes("SALARIO") || blob.includes("SALÁRIO") || blob.includes("FERIAS") || blob.includes("FÉRIAS")) {
-    return "Pagamento de Folha / Salários";
+  if (blob.includes("DARF") || blob.includes("GNRE") || blob.includes("DARE") || blob.includes("INSS") || blob.includes("IRRF") || blob.includes("DCTF")) {
+    return findBy(["DARF", "TRIBUTO", "IMPOSTO", "INSS", "IRRF", "GNRE"]) || padrao;
   }
-  if (blob.includes("FRETE") || blob.includes("TRANSPORTE") || blob.includes("MTLOG") || blob.includes("CT-E")) {
-    return "Pagamento de Fretes / Logística";
+  if (blob.includes("FOLHA") || blob.includes("SALARIO") || blob.includes("SALÁRIO") || blob.includes("FERIAS") || blob.includes("FÉRIAS") || blob.includes("RESCIS")) {
+    return findBy(["FOLHA", "SALAR", "PESSOAL", "FERIAS", "RESCIS"]) || padrao;
+  }
+  if (blob.includes("FRETE") || blob.includes("TRANSPORTE") || blob.includes("MTLOG") || blob.includes("CT-E") || blob.includes("ENTREGA")) {
+    return findBy(["FRETE", "LOGIST", "ENTREG", "TRANSP"]) || padrao;
   }
   return padrao;
 }
@@ -54,6 +59,7 @@ export function MicrovixExportModal({
   const [levarCcCategoria, setLevarCcCategoria] = useState(true);
   const [usarValorBruto, setUsarValorBruto] = useState(false);
   const [seriePadrao, setSeriePadrao] = useState("");
+  const [empresaOverride, setEmpresaOverride] = useState("");
   const [histPorTitulo, setHistPorTitulo] = useState<Record<string, string>>({});
   const [erro, setErro] = useState("");
   const [exportando, setExportando] = useState(false);
@@ -80,10 +86,10 @@ export function MicrovixExportModal({
     if (!open) return;
     const mapa: Record<string, string> = {};
     for (const t of titulos) {
-      mapa[t.id] = sugerirHistorico(t, historicoPadrao);
+      mapa[t.id] = sugerirHistorico(t, historicoPadrao, historicosSalvos);
     }
     setHistPorTitulo(mapa);
-  }, [open, titulos, historicoPadrao]);
+  }, [open, titulos, historicoPadrao, historicosSalvos]);
 
   if (!open) return null;
 
@@ -127,15 +133,20 @@ export function MicrovixExportModal({
     salvarPreferencias();
     setExportando(true);
     try {
+      const historicosLimpos: Record<string, string> = {};
+      for (const [tid, val] of Object.entries(histPorTitulo)) {
+        historicosLimpos[tid] = extrairCodigoMicrovix(val);
+      }
       await exportarMicrovixXlsx({
         titulo_ids: titulos.map((t) => t.id),
-        conta_fluxo: contaFluxo.trim(),
-        historico_contabil: historicoPadrao.trim(),
-        historicos_por_titulo: histPorTitulo,
+        conta_fluxo: extrairCodigoMicrovix(contaFluxo),
+        historico_contabil: extrairCodigoMicrovix(historicoPadrao),
+        historicos_por_titulo: historicosLimpos,
         expandir_rateios: expandirRateios,
         modo_centro_custo: levarCcCategoria ? "JR" : "BRANCO",
         modo_categoria: levarCcCategoria ? "JR" : "BRANCO",
         serie_padrao: seriePadrao.trim(),
+        empresa_override: empresaOverride.trim(),
         usar_valor_bruto: usarValorBruto,
       });
       onSuccess(
@@ -178,7 +189,7 @@ export function MicrovixExportModal({
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
             <div>
               <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">
                 Conta Fluxo (Obrigatório)
@@ -187,7 +198,7 @@ export function MicrovixExportModal({
                 type="text"
                 value={contaFluxo}
                 onChange={(e) => setContaFluxo(e.target.value)}
-                placeholder="Ex: 101 ou Banco Itaú"
+                placeholder="Ex: 482"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
               />
             </div>
@@ -219,6 +230,19 @@ export function MicrovixExportModal({
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
               />
             </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">
+                CNPJ Empresa (Opcional)
+              </label>
+              <input
+                type="text"
+                value={empresaOverride}
+                onChange={(e) => setEmpresaOverride(e.target.value)}
+                placeholder="Vazio = Matriz do título"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
           </div>
 
           {/* Adicionar novo histórico contábil personalizado */}
@@ -228,7 +252,7 @@ export function MicrovixExportModal({
               value={novoHistorico}
               onChange={(e) => setNovoHistorico(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handleAddHistorico()}
-              placeholder="Cadastrar novo histórico contábil (ex: 105 - Pagamento DARF Federal)..."
+              placeholder="Cadastrar código + nome (ex: 540 - Pagamento DARF, 541 - FGTS)... Na planilha vai só o código!"
               className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
             />
             <button
