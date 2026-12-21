@@ -39,6 +39,7 @@ export interface TituloCompat {
   data_pagamento?: string | null;
   loteId?: string;
   cod_operacao?: string;
+  solicitante?: string;
 }
 
 export interface DocumentoEntradaPayload {

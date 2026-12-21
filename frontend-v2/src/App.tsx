@@ -163,6 +163,9 @@ export function App() {
   }
 
   const tenantId = session.tenant?.id || "default";
+  const activeWs = session.workspaces.find((w) => w.id === tenantId) || session.tenant;
+  const workspaceNomeAtivo = activeWs?.nome || "JR FinCloud";
+  const workspaceCnpjAtivo = activeWs?.cnpj || null;
   const meta = PAGE_META[activeTab];
 
   const navBtn = (tab: ActiveTab, label: string, Icon: typeof CreditCard) => (
@@ -299,8 +302,8 @@ export function App() {
             {activeTab === "contas-a-pagar" && (
               <ContasAPagarView
                 tenantId={tenantId}
-                workspaceNome={session.tenant?.nome || "JR FinCloud"}
-                workspaceCnpj={session.tenant?.cnpj}
+                workspaceNome={workspaceNomeAtivo}
+                workspaceCnpj={workspaceCnpjAtivo}
               />
             )}
             {activeTab === "contas-a-receber" && <ContasAReceberView tenantId={tenantId} />}

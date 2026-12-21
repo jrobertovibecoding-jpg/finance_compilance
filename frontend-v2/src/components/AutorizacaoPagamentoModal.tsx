@@ -41,6 +41,39 @@ function extrairCfop(codOp?: string): string {
   return m ? `CFOP ${m[1]}` : "";
 }
 
+function resolverCategoriaEArea(t: TituloCompat): { categoria: string; grupo: string; area: string } {
+  const catRaw = (t.plano || t.ccusto || "").trim();
+  const cod = (catRaw.match(/^(\d{3,5})/) || [])[1] || "";
+  let grupo = "";
+  let area = (t.solicitante || "").trim();
+
+  if (cod.startsWith("121")) {
+    grupo = "121 - Custo Variável - Produção";
+    if (!area) area = cod === "12111" || cod === "12113" ? "Produção" : "Compras";
+  } else if (cod.startsWith("211")) {
+    grupo = "211 - Despesa Fixa - Administrativas";
+    if (!area) area = "Financeiro / Administrativo";
+  } else if (cod.startsWith("212")) {
+    grupo = "212 - Despesa Fixa - Operacional";
+    if (!area) area = "Financeiro / Administrativo";
+  } else if (cod.startsWith("214")) {
+    grupo = "214 - Despesa Fixa - Pessoal";
+    if (!area) area = "Financeiro / Administrativo";
+  } else if (cod.startsWith("222")) {
+    grupo = "222 - Despesa Variável - Com Vendas";
+    if (!area) area = "Planejamento / OPP";
+  } else if (cod.startsWith("223")) {
+    grupo = "223 - Impostos & Tributos";
+    if (!area) area = "Fiscal / Financeiro";
+  }
+
+  return {
+    categoria: catRaw || "Geral",
+    grupo,
+    area: area || "Financeiro / Administrativo",
+  };
+}
+
 export function AutorizacaoPagamentoModal({
   open,
   titulos,
@@ -132,6 +165,7 @@ export function AutorizacaoPagamentoModal({
         const rows = sec.itens
           .map((t) => {
             const cfop = extrairCfop(t.cod_operacao);
+            const { categoria, grupo, area } = resolverCategoriaEArea(t);
             const meio = (t.meio_pgto || "PIX").toUpperCase();
             const badgeCls = meio.includes("PIX")
               ? "badge-pix"
@@ -153,10 +187,11 @@ export function AutorizacaoPagamentoModal({
                   ${cfop ? `<span class="cfop-pill">${cfop}</span>` : ""}
                 </td>
                 <td class="col-cat">
-                  <div class="cat-nome">${t.plano || "—"}</div>
+                  <div class="cat-nome">${categoria}</div>
+                  ${grupo ? `<div class="cat-sub">${grupo}</div>` : ""}
                 </td>
                 <td class="col-area">
-                  <span class="area-pill">${t.ccusto || "Geral"}</span>
+                  <span class="area-pill">${area}</span>
                 </td>
                 <td class="col-tipo">
                   <span class="tipo-pill ${badgeCls}">${meio}</span>
@@ -205,8 +240,11 @@ export function AutorizacaoPagamentoModal({
   <title>Autorização de Pagamentos — ${workspaceNome} (${formatDateBR(dataLote)})</title>
   <style>
     @page { size: A4 landscape; margin: 10mm; }
-    * { box-sizing: border-box; }
-    body { font-family: "Segoe UI", Arial, Helvetica, sans-serif; color: #0f172a; margin: 0; font-size: 10px; line-height: 1.35; }
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; color-adjust: exact !important; }
+    body { font-family: "Segoe UI", Arial, Helvetica, sans-serif; color: #0f172a; margin: 0; font-size: 10px; line-height: 1.35; background: #ffffff; }
+    thead { display: table-header-group; }
+    tfoot { display: table-row-group; }
+    .cat-sub { font-size: 8.5px; color: #64748b; margin-top: 2px; }
     .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2.5px solid #065f46; padding-bottom: 10px; margin-bottom: 12px; }
     .brand { display: flex; align-items: center; gap: 10px; }
     .logo { width: 34px; height: 34px; border-radius: 7px; background: #059669; color: #fff; font-weight: 800; font-size: 14px; display: flex; align-items: center; justify-content: center; }

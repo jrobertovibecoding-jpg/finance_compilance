@@ -201,6 +201,7 @@ export async function fetchTitulos(): Promise<TituloCompat[]> {
     data_pagamento: (t.data_baixa ?? t.data_pagamento) ? String(t.data_baixa ?? t.data_pagamento).slice(0, 10) : null,
     loteId: t.loteId ? String(t.loteId) : undefined,
     cod_operacao: t.cod_operacao ? String(t.cod_operacao) : undefined,
+    solicitante: t.solicitante ? String(t.solicitante) : undefined,
   }));
 }
 
