@@ -62,7 +62,6 @@ def configurar_observabilidade() -> bool:
             environment=ENV,
             release=f"jr-fincloud@{VERSION}",
             traces_sample_rate=SENTRY_TRACES_SAMPLE_RATE,
-            send_default_pii=False,
             integrations=[FastApiIntegration(), SqlalchemyIntegration()],
         )
         _SENTRY_ATIVADO = True
