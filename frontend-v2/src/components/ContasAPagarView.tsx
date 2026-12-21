@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  FileCheck2,
   Paperclip,
   Pencil,
   RefreshCw,
@@ -31,12 +32,19 @@ import {
 } from "../lib/format";
 import type { TituloCompat } from "../types/api";
 import { AnexosTituloModal } from "./AnexosTituloModal";
+import { AutorizacaoPagamentoModal } from "./AutorizacaoPagamentoModal";
 import { EditarTituloModal } from "./EditarTituloModal";
 
 type TabStatus = "ABERTOS" | "PAGOS" | "TODOS";
 type SortMode = "VENC_ASC" | "VENC_DESC" | "VALOR_DESC";
 
-export function ContasAPagarView({ tenantId }: { tenantId: string }) {
+export function ContasAPagarView({
+  tenantId,
+  workspaceNome = "JR FinCloud",
+}: {
+  tenantId: string;
+  workspaceNome?: string;
+}) {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<TabStatus>("ABERTOS");
   const [busca, setBusca] = useState("");
@@ -49,6 +57,7 @@ export function ContasAPagarView({ tenantId }: { tenantId: string }) {
   const [baixandoId, setBaixandoId] = useState<string | null>(null);
   const [editando, setEditando] = useState<TituloCompat | null>(null);
   const [anexosDe, setAnexosDe] = useState<TituloCompat | null>(null);
+  const [autorizacaoAberta, setAutorizacaoAberta] = useState(false);
   const [banner, setBanner] = useState<{ tipo: "ok" | "erro"; texto: string } | null>(null);
 
   const { data: titulos = [], isLoading, isFetching, error, refetch } = useQuery({
@@ -317,6 +326,15 @@ export function ContasAPagarView({ tenantId }: { tenantId: string }) {
 
             <button
               type="button"
+              onClick={() => setAutorizacaoAberta(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer"
+            >
+              <FileCheck2 className="w-3.5 h-3.5" />
+              Autorização de Pagamentos
+            </button>
+
+            <button
+              type="button"
               onClick={handleExportarMicrovix}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
             >
@@ -576,6 +594,16 @@ export function ContasAPagarView({ tenantId }: { tenantId: string }) {
         <EditarTituloModal titulo={editando} tenantId={tenantId} onClose={() => setEditando(null)} />
       )}
       {anexosDe && <AnexosTituloModal titulo={anexosDe} onClose={() => setAnexosDe(null)} />}
+      <AutorizacaoPagamentoModal
+        open={autorizacaoAberta}
+        workspaceNome={workspaceNome}
+        titulos={
+          selecionados.size > 0
+            ? filtrados.filter((t) => selecionados.has(t.id))
+            : filtrados
+        }
+        onClose={() => setAutorizacaoAberta(false)}
+      />
     </div>
   );
 }

@@ -296,7 +296,9 @@ export function App() {
 
         <main className="flex-1 p-6 max-w-7xl w-full mx-auto">
           <ErrorBoundary key={`${tenantId}-${activeTab}`}>
-            {activeTab === "contas-a-pagar" && <ContasAPagarView tenantId={tenantId} />}
+            {activeTab === "contas-a-pagar" && (
+              <ContasAPagarView tenantId={tenantId} workspaceNome={session.tenant?.nome || "JR FinCloud"} />
+            )}
             {activeTab === "contas-a-receber" && <ContasAReceberView tenantId={tenantId} />}
             {activeTab === "fluxo-caixa" && <FluxoCaixaView tenantId={tenantId} />}
             {activeTab === "remessa-cnab" && <RemessaCnabView tenantId={tenantId} />}
