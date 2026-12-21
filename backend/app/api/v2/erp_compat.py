@@ -1524,6 +1524,7 @@ class MicrovixExportRequest(BaseModel):
     expandir_rateios: bool = True
     usar_valor_bruto: bool = False
     historicos_por_titulo: Optional[dict[str, str]] = None
+    contas_fluxo_por_titulo: Optional[dict[str, str]] = None
 
 
 def _formatar_doc_microvix(doc: Optional[str]) -> str:
@@ -1712,28 +1713,54 @@ def compat_exportar_microvix_xlsx(
             slices = [(val_t, obs_base, cc_jr, cat_jr)]
 
         hist_titulo = ((req.historicos_por_titulo or {}).get(t.id) or hist_val).strip()
-        for val_dec, obs_item, cc_item, cat_item in slices:
-            if val_dec <= Decimal("0.00"):
-                continue
+        cf_titulo = ((req.contas_fluxo_por_titulo or {}).get(t.id) or conta_fluxo_val).strip()
+        slices_validos = [s for s in slices if s[0] > Decimal("0.00")]
+        total_slices = len(slices_validos)
+        for idx_s, (val_dec, obs_item, cc_item, cat_item) in enumerate(slices_validos, start=1):
             cc_final = cc_fixo if modo_cc == "FIXO" else (cc_item if modo_cc == "JR" else "")
             forma_final = forma_fixa if modo_forma == "FIXO" else (forma_jr if modo_forma == "JR" else "")
             cat_final = cat_fixa if modo_cat == "FIXO" else (cat_item if modo_cat == "JR" else "")
+
+            # Evita chave duplicada no Linx Microvix quando um título com rateio gera múltiplas linhas
+            if total_slices > 1:
+                parc_row = idx_s
+                tot_parc_row = total_slices
+                if idx_s == 1:
+                    doc_row = num_doc_int
+                    usados_doc.add((empresa_doc, fornecedor_doc, serie_val, parc_row, doc_row))
+                else:
+                    chave_s = (empresa_doc, fornecedor_doc, serie_val, parc_row, num_doc_int)
+                    if chave_s in usados_doc:
+                        doc_row, _ = _normalizar_numero_doc_microvix(
+                            base_doc=base_doc,
+                            dt_ref=dt_emissao_ref,
+                            fallback_seed=f"{t.id}:{base_doc}:{idx_s}",
+                            chave_dup=(empresa_doc, fornecedor_doc, serie_val, parc_row),
+                            usados=usados_doc,
+                        )
+                    else:
+                        doc_row = num_doc_int
+                        usados_doc.add(chave_s)
+            else:
+                parc_row = num_parc
+                tot_parc_row = tot_parc
+                doc_row = num_doc_int
 
             val_float = float(val_dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
             ws.append([
                 empresa_doc,
                 fornecedor_doc,
-                num_doc_int,
+                doc_row,
                 serie_val,
                 dt_emissao_str,
                 dt_venc_str,
                 dt_lanc_str,
-                num_parc,
-                tot_parc,
+                parc_row,
+                tot_parc_row,
                 val_float,
                 obs_item,
                 hist_titulo,
-                conta_fluxo_val,
+                cf_titulo,
                 origem_val,
                 cc_final,
                 "",

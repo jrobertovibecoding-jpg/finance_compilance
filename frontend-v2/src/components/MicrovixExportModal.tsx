@@ -51,6 +51,7 @@ export function MicrovixExportModal({
   const [historicosSalvos, setHistoricosSalvos] = useState<string[]>(HISTORICOS_PADRAO);
   const [novoHistorico, setNovoHistorico] = useState("");
   const [expandirRateios, setExpandirRateios] = useState(true);
+  const [levarCcCategoria, setLevarCcCategoria] = useState(true);
   const [usarValorBruto, setUsarValorBruto] = useState(false);
   const [seriePadrao, setSeriePadrao] = useState("");
   const [histPorTitulo, setHistPorTitulo] = useState<Record<string, string>>({});
@@ -68,6 +69,7 @@ export function MicrovixExportModal({
           setHistoricosSalvos(cfg.historicosSalvos);
         }
         if (cfg.seriePadrao !== undefined) setSeriePadrao(cfg.seriePadrao);
+        if (typeof cfg.levarCcCategoria === "boolean") setLevarCcCategoria(cfg.levarCcCategoria);
       }
     } catch {
       // ignore
@@ -94,6 +96,7 @@ export function MicrovixExportModal({
           historicoPadrao,
           historicosSalvos: novosHists,
           seriePadrao,
+          levarCcCategoria,
         })
       );
     } catch {
@@ -130,6 +133,8 @@ export function MicrovixExportModal({
         historico_contabil: historicoPadrao.trim(),
         historicos_por_titulo: histPorTitulo,
         expandir_rateios: expandirRateios,
+        modo_centro_custo: levarCcCategoria ? "JR" : "BRANCO",
+        modo_categoria: levarCcCategoria ? "JR" : "BRANCO",
         serie_padrao: seriePadrao.trim(),
         usar_valor_bruto: usarValorBruto,
       });
@@ -245,7 +250,17 @@ export function MicrovixExportModal({
                 onChange={(e) => setExpandirRateios(e.target.checked)}
                 className="rounded border-emerald-400"
               />
-              Expandir automaticamente os rateios (DARF, FGTS, Folha, Lojas) em linhas separadas
+              Expandir rateios (DARF, FGTS, Folha, Lojas) em linhas separadas
+            </label>
+
+            <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={levarCcCategoria}
+                onChange={(e) => setLevarCcCategoria(e.target.checked)}
+                className="rounded border-slate-300"
+              />
+              Preencher Centro de Custo e Categoria do JR/Rateio
             </label>
 
             <label className="inline-flex items-center gap-2 text-slate-600 cursor-pointer">

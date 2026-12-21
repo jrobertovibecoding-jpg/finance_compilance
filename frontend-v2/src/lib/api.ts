@@ -286,7 +286,10 @@ export async function exportarMicrovixXlsx(payload: {
   conta_fluxo: string;
   historico_contabil: string;
   historicos_por_titulo?: Record<string, string>;
+  contas_fluxo_por_titulo?: Record<string, string>;
   expandir_rateios?: boolean;
+  modo_centro_custo?: "BRANCO" | "JR" | "FIXO";
+  modo_categoria?: "BRANCO" | "JR" | "FIXO";
   serie_padrao?: string;
   empresa_override?: string;
   usar_valor_bruto?: boolean;
