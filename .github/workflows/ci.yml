@@ -88,6 +88,33 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build
 
+      - name: Configurar Python 3.12 para E2E
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Executar testes E2E Playwright (Chromium contra FastAPI real)
+        env:
+          TESTING: "1"
+          ENV: "test"
+          DATABASE_URL: sqlite:///./ci_e2e.db
+          DATABASE_PATH: ./ci_e2e_legacy.db
+          JWT_SECRET_KEY: chave-secreta-ci-playwright-e2e-2026-jrfincloud
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+          alembic -c backend/alembic.ini upgrade head
+          uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000 &
+          SERVER_PID=$!
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8000/health > /dev/null; then break; fi
+            sleep 1
+          done
+          npm --prefix frontend-v2 install --no-save @playwright/test
+          npx --prefix frontend-v2 playwright install chromium
+          npx --prefix frontend-v2 playwright test -c frontend-v2/playwright.config.ts
+          kill $SERVER_PID || true
+
   postgres-rls-integration:
     runs-on: ubuntu-latest
     services:

@@ -1,10 +1,11 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Download, FileSpreadsheet, Landmark, RefreshCw } from "lucide-react";
-import { baixarArquivoRemessa, fetchContasBancarias, previewRemessaCnab } from "../lib/api";
+import { AlertTriangle, CheckCircle2, Download, FileSearch, FileSpreadsheet, Landmark, RefreshCw } from "lucide-react";
+import { baixarArquivoRemessa, conferirPdfItau, fetchContasBancarias, previewRemessaCnab } from "../lib/api";
 import { formatBRL, formatDateBR, todayISO } from "../lib/format";
 
 export function RemessaCnabView({ tenantId }: { tenantId: string }) {
+  const pdfItauRef = useRef<HTMLInputElement | null>(null);
   const [dataPgto, setDataPgto] = useState(todayISO());
   const [todosPendentes, setTodosPendentes] = useState(false);
   const [contaId, setContaId] = useState("");
@@ -12,6 +13,7 @@ export function RemessaCnabView({ tenantId }: { tenantId: string }) {
   const [finalidadeItau, setFinalidadeItau] = useState(0);
   const [msg, setMsg] = useState<{ tipo: "ok" | "erro"; texto: string } | null>(null);
   const [gerando, setGerando] = useState(false);
+  const [confItau, setConfItau] = useState<Awaited<ReturnType<typeof conferirPdfItau>> | null>(null);
 
   const { data: contas = [] } = useQuery({
     queryKey: ["contas-bancarias", tenantId],
@@ -140,6 +142,41 @@ export function RemessaCnabView({ tenantId }: { tenantId: string }) {
               Conferir Lote
             </button>
 
+            <input
+              ref={pdfItauRef}
+              type="file"
+              accept=".pdf"
+              className="hidden"
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                if (!f) return;
+                setGerando(true);
+                setMsg(null);
+                try {
+                  const res = await conferirPdfItau(f, dataPgto);
+                  setConfItau(res);
+                  setMsg({
+                    tipo: "ok",
+                    texto: `PDF Itaú conferido: ${res.resumo.qtd_batidos} batido(s) (${formatBRL(res.resumo.total_batidos)}), ${res.resumo.qtd_so_itau} só no Itaú, ${res.resumo.qtd_so_sistema} só no sistema.`,
+                  });
+                } catch (err) {
+                  setMsg({ tipo: "erro", texto: err instanceof Error ? err.message : "Erro ao conferir PDF Itaú." });
+                } finally {
+                  setGerando(false);
+                  if (pdfItauRef.current) pdfItauRef.current.value = "";
+                }
+              }}
+            />
+            <button
+              type="button"
+              disabled={gerando}
+              onClick={() => pdfItauRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+            >
+              <FileSearch className="w-3.5 h-3.5" />
+              Conferir PDF Itaú
+            </button>
+
             <button
               type="button"
               disabled={gerando || !validosFiltrados.length}
@@ -196,6 +233,41 @@ export function RemessaCnabView({ tenantId }: { tenantId: string }) {
           }`}
         >
           {msg.texto}
+        </div>
+      )}
+
+      {confItau && (
+        <div className="bg-white rounded-xl border border-teal-200 p-4 shadow-xs space-y-3 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="font-bold text-teal-800 flex items-center gap-1.5">
+              <CheckCircle2 className="w-4 h-4" />
+              Conferência PDF Itaú vs Sistema
+            </span>
+            <button
+              type="button"
+              onClick={() => setConfItau(null)}
+              className="text-slate-400 hover:text-slate-700 cursor-pointer"
+            >
+              Fechar
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-3">
+              <div className="text-[11px] font-semibold text-emerald-700 uppercase">Batidos (OK)</div>
+              <div className="text-base font-bold text-emerald-800 tabular-nums">{formatBRL(confItau.resumo.total_batidos)}</div>
+              <div className="text-[11px] text-slate-500">{confItau.resumo.qtd_batidos} título(s)</div>
+            </div>
+            <div className="rounded-lg bg-amber-50 border border-amber-200 p-3">
+              <div className="text-[11px] font-semibold text-amber-700 uppercase">Só no PDF Itaú</div>
+              <div className="text-base font-bold text-amber-800 tabular-nums">{formatBRL(confItau.resumo.total_so_itau)}</div>
+              <div className="text-[11px] text-slate-500">{confItau.resumo.qtd_so_itau} item(ns)</div>
+            </div>
+            <div className="rounded-lg bg-red-50 border border-red-200 p-3">
+              <div className="text-[11px] font-semibold text-red-700 uppercase">Só no Sistema</div>
+              <div className="text-base font-bold text-red-800 tabular-nums">{formatBRL(confItau.resumo.total_so_sistema)}</div>
+              <div className="text-[11px] text-slate-500">{confItau.resumo.qtd_so_sistema} título(s)</div>
+            </div>
+          </div>
         </div>
       )}
 

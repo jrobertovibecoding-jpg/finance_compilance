@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
@@ -21,25 +21,26 @@ import {
   User,
   Users,
 } from "lucide-react";
-import { AdminCadastrosView } from "./components/AdminCadastrosView";
-import { BancosOfxView } from "./components/BancosOfxView";
 import { ContasAPagarView } from "./components/ContasAPagarView";
-import { ContasAReceberView } from "./components/ContasAReceberView";
-import { DreGerencialView } from "./components/DreGerencialView";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import { FixasRecorrenciasView } from "./components/FixasRecorrenciasView";
-import { FluxoCaixaView } from "./components/FluxoCaixaView";
-import { GnreView } from "./components/GnreView";
-import { JobsMonitorView } from "./components/JobsMonitorView";
 import { LancarDespesaModal } from "./components/LancarDespesaModal";
 import { LoginView } from "./components/LoginView";
-import { OrcamentoGestorView } from "./components/OrcamentoGestorView";
-import { PessoalDpView } from "./components/PessoalDpView";
-import { RemessaCnabView } from "./components/RemessaCnabView";
-import { RetencoesView } from "./components/RetencoesView";
-import { VndaAuditoriaView } from "./components/VndaAuditoriaView";
 import { logoutV2, refreshSession, switchWorkspace } from "./lib/api";
 import type { AuthSession } from "./types/api";
+
+const AdminCadastrosView = lazy(() => import("./components/AdminCadastrosView").then((m) => ({ default: m.AdminCadastrosView })));
+const BancosOfxView = lazy(() => import("./components/BancosOfxView").then((m) => ({ default: m.BancosOfxView })));
+const ContasAReceberView = lazy(() => import("./components/ContasAReceberView").then((m) => ({ default: m.ContasAReceberView })));
+const DreGerencialView = lazy(() => import("./components/DreGerencialView").then((m) => ({ default: m.DreGerencialView })));
+const FixasRecorrenciasView = lazy(() => import("./components/FixasRecorrenciasView").then((m) => ({ default: m.FixasRecorrenciasView })));
+const FluxoCaixaView = lazy(() => import("./components/FluxoCaixaView").then((m) => ({ default: m.FluxoCaixaView })));
+const GnreView = lazy(() => import("./components/GnreView").then((m) => ({ default: m.GnreView })));
+const JobsMonitorView = lazy(() => import("./components/JobsMonitorView").then((m) => ({ default: m.JobsMonitorView })));
+const OrcamentoGestorView = lazy(() => import("./components/OrcamentoGestorView").then((m) => ({ default: m.OrcamentoGestorView })));
+const PessoalDpView = lazy(() => import("./components/PessoalDpView").then((m) => ({ default: m.PessoalDpView })));
+const RemessaCnabView = lazy(() => import("./components/RemessaCnabView").then((m) => ({ default: m.RemessaCnabView })));
+const RetencoesView = lazy(() => import("./components/RetencoesView").then((m) => ({ default: m.RetencoesView })));
+const VndaAuditoriaView = lazy(() => import("./components/VndaAuditoriaView").then((m) => ({ default: m.VndaAuditoriaView })));
 
 type ActiveTab =
   | "contas-a-pagar"
@@ -302,26 +303,34 @@ export function App() {
 
         <main className="flex-1 p-6 max-w-7xl w-full mx-auto">
           <ErrorBoundary key={`${tenantId}-${activeTab}`}>
-            {activeTab === "contas-a-pagar" && (
-              <ContasAPagarView
-                tenantId={tenantId}
-                workspaceNome={workspaceNomeAtivo}
-                workspaceCnpj={workspaceCnpjAtivo}
-              />
-            )}
-            {activeTab === "contas-a-receber" && <ContasAReceberView tenantId={tenantId} />}
-            {activeTab === "fluxo-caixa" && <FluxoCaixaView tenantId={tenantId} />}
-            {activeTab === "remessa-cnab" && <RemessaCnabView tenantId={tenantId} />}
-            {activeTab === "bancos-ofx" && <BancosOfxView tenantId={tenantId} />}
-            {activeTab === "fixas" && <FixasRecorrenciasView tenantId={tenantId} />}
-            {activeTab === "orcamento" && <OrcamentoGestorView tenantId={tenantId} />}
-            {activeTab === "dre" && <DreGerencialView tenantId={tenantId} />}
-            {activeTab === "gnre" && <GnreView tenantId={tenantId} />}
-            {activeTab === "retencoes" && <RetencoesView tenantId={tenantId} />}
-            {activeTab === "pessoal" && <PessoalDpView tenantId={tenantId} />}
-            {activeTab === "vnda" && <VndaAuditoriaView tenantId={tenantId} />}
-            {activeTab === "jobs" && <JobsMonitorView tenantId={tenantId} />}
-            {activeTab === "admin" && <AdminCadastrosView tenantId={tenantId} />}
+            <Suspense
+              fallback={
+                <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-sm text-slate-500">
+                  Carregando módulo...
+                </div>
+              }
+            >
+              {activeTab === "contas-a-pagar" && (
+                <ContasAPagarView
+                  tenantId={tenantId}
+                  workspaceNome={workspaceNomeAtivo}
+                  workspaceCnpj={workspaceCnpjAtivo}
+                />
+              )}
+              {activeTab === "contas-a-receber" && <ContasAReceberView tenantId={tenantId} />}
+              {activeTab === "fluxo-caixa" && <FluxoCaixaView tenantId={tenantId} />}
+              {activeTab === "remessa-cnab" && <RemessaCnabView tenantId={tenantId} />}
+              {activeTab === "bancos-ofx" && <BancosOfxView tenantId={tenantId} />}
+              {activeTab === "fixas" && <FixasRecorrenciasView tenantId={tenantId} />}
+              {activeTab === "orcamento" && <OrcamentoGestorView tenantId={tenantId} />}
+              {activeTab === "dre" && <DreGerencialView tenantId={tenantId} />}
+              {activeTab === "gnre" && <GnreView tenantId={tenantId} />}
+              {activeTab === "retencoes" && <RetencoesView tenantId={tenantId} />}
+              {activeTab === "pessoal" && <PessoalDpView tenantId={tenantId} />}
+              {activeTab === "vnda" && <VndaAuditoriaView tenantId={tenantId} />}
+              {activeTab === "jobs" && <JobsMonitorView tenantId={tenantId} />}
+              {activeTab === "admin" && <AdminCadastrosView tenantId={tenantId} />}
+            </Suspense>
           </ErrorBoundary>
         </main>
       </div>
