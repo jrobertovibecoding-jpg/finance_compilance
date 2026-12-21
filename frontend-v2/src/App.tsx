@@ -137,7 +137,10 @@ export function App() {
     setSwitching(true);
     try {
       const updated = await switchWorkspace(tenantId);
-      setSession(updated);
+      setSession((prev) => ({
+        ...updated,
+        usuario: updated.usuario?.email ? updated.usuario : prev?.usuario || updated.usuario,
+      }));
       queryClient.clear();
     } finally {
       setSwitching(false);

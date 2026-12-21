@@ -125,7 +125,7 @@ async function fetchWorkspaces(token: string): Promise<TenantInfo[]> {
     return list.map((w: Record<string, unknown>) => ({
       id: String(w.tenant_id || w.id || ""),
       nome: String(w.nome || w.nome_fantasia || w.razao_social || "Workspace"),
-      cnpj: w.cnpj ? String(w.cnpj) : null,
+      cnpj: (w.documento || w.cnpj) ? String(w.documento || w.cnpj) : null,
       role: w.role ? String(w.role) : undefined,
     }));
   } catch {
@@ -137,16 +137,21 @@ export async function switchWorkspace(tenantId: string): Promise<AuthSession> {
   const resp = await apiFetch("/api/v2/auth/switch-tenant", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ tenant_id: tenantId }),
+    body: JSON.stringify({ target_tenant_id: tenantId }),
   });
   if (!resp.ok) throw new Error(await parseError(resp));
   const data = await resp.json();
   setAccessToken(data.access_token);
   const workspaces = await fetchWorkspaces(data.access_token);
+  const matched = workspaces.find((w) => w.id === tenantId) || null;
   return {
     accessToken: data.access_token,
     usuario: data.usuario || { id: "", nome: "Usuário", email: "" },
-    tenant: data.tenant || workspaces.find((w) => w.id === tenantId) || null,
+    tenant: matched || (data.tenant ? {
+      id: String(data.tenant.id || tenantId),
+      nome: String(data.tenant.nome_fantasia || data.tenant.nome || "Workspace"),
+      cnpj: data.tenant.documento ? String(data.tenant.documento) : null,
+    } : null),
     workspaces,
   };
 }
