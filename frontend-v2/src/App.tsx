@@ -14,7 +14,10 @@ import {
   Plus,
   Repeat,
   Send,
+  ShieldCheck,
+  ShoppingCart,
   User,
+  Users,
 } from "lucide-react";
 import { BancosOfxView } from "./components/BancosOfxView";
 import { ContasAPagarView } from "./components/ContasAPagarView";
@@ -26,7 +29,10 @@ import { JobsMonitorView } from "./components/JobsMonitorView";
 import { LancarDespesaModal } from "./components/LancarDespesaModal";
 import { LoginView } from "./components/LoginView";
 import { OrcamentoGestorView } from "./components/OrcamentoGestorView";
+import { PessoalDpView } from "./components/PessoalDpView";
 import { RemessaCnabView } from "./components/RemessaCnabView";
+import { RetencoesView } from "./components/RetencoesView";
+import { VndaAuditoriaView } from "./components/VndaAuditoriaView";
 import { logoutV2, refreshSession, switchWorkspace } from "./lib/api";
 import type { AuthSession } from "./types/api";
 
@@ -39,6 +45,9 @@ type ActiveTab =
   | "orcamento"
   | "dre"
   | "gnre"
+  | "retencoes"
+  | "pessoal"
+  | "vnda"
   | "jobs";
 
 const PAGE_META: Record<ActiveTab, { title: string; subtitle: string }> = {
@@ -73,6 +82,18 @@ const PAGE_META: Record<ActiveTab, { title: string; subtitle: string }> = {
   gnre: {
     title: "Guias DIFAL — GNRE • DUA-ES • DARE-SP",
     subtitle: "Importação de XMLs e emissão assíncrona em segundo plano (sem timeout 502)",
+  },
+  retencoes: {
+    title: "Guias de Retenção Tributária",
+    subtitle: "Leitura automática de DARF, DAM ISS, INSS e IBS/CBS com cruzamento de NFS-e",
+  },
+  pessoal: {
+    title: "Pessoal & Folha DP",
+    subtitle: "Extração automática de pacotes PDF/.ZIP da contabilidade com validação Itaú",
+  },
+  vnda: {
+    title: "Auditoria Olist / Vnda",
+    subtitle: "Conferência de faturas e-commerce e lançamento direto no Contas a Pagar",
   },
   jobs: {
     title: "Fila de Jobs (Assíncrono)",
@@ -189,6 +210,9 @@ export function App() {
             Especializados
           </div>
           {navBtn("gnre", "GNRE / DUA-ES / SP", FileSpreadsheet)}
+          {navBtn("retencoes", "Guias Retenções", ShieldCheck)}
+          {navBtn("pessoal", "Pessoal & Folha DP", Users)}
+          {navBtn("vnda", "Auditoria Olist/Vnda", ShoppingCart)}
           {navBtn("jobs", "Fila de Jobs (Async)", Activity)}
 
           <div className="px-2.5 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
@@ -258,6 +282,9 @@ export function App() {
           {activeTab === "orcamento" && <OrcamentoGestorView tenantId={tenantId} />}
           {activeTab === "dre" && <DreGerencialView tenantId={tenantId} />}
           {activeTab === "gnre" && <GnreView tenantId={tenantId} />}
+          {activeTab === "retencoes" && <RetencoesView tenantId={tenantId} />}
+          {activeTab === "pessoal" && <PessoalDpView tenantId={tenantId} />}
+          {activeTab === "vnda" && <VndaAuditoriaView tenantId={tenantId} />}
           {activeTab === "jobs" && <JobsMonitorView tenantId={tenantId} />}
         </main>
       </div>

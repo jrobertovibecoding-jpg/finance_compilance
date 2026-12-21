@@ -5,13 +5,16 @@ import type {
   DocumentoEntradaPayload,
   DreGerencialData,
   ExtratoTxItem,
+  FolhaDpLote,
   GnreGuiaItem,
+  GuiaRetencaoAnalisada,
   OrcamentoPainelData,
   PrevisaoItem,
   ReceberResponse,
   RemessaPreviewResponse,
   TenantInfo,
   TituloCompat,
+  VndaAuditoriasResponse,
 } from "../types/api";
 
 let _accessToken = "";
@@ -444,6 +447,93 @@ export async function reabrirPrevisao(id: string): Promise<void> {
 
 export async function excluirPrevisao(id: string): Promise<void> {
   const resp = await apiFetch(`/api/v2/erp/previsoes/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function analisarGuiasRetencao(files: File[]): Promise<{
+  qtd_guias: number;
+  total_retencoes_abertas: number;
+  guias: GuiaRetencaoAnalisada[];
+}> {
+  const fd = new FormData();
+  for (const f of files) fd.append("files", f);
+  const resp = await apiFetch("/api/v2/retencoes/analisar-guias", {
+    method: "POST",
+    body: fd,
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function confirmarAssociacaoRetencoes(guias: GuiaRetencaoAnalisada[]): Promise<{ lancadas?: number; detail?: string }> {
+  const payload = {
+    itens: guias.map((g) => ({
+      tipo_tributo: g.tipo_tributo || "DARF",
+      codigo_receita: g.codigo_receita || "",
+      competencia: g.competencia || "",
+      vencimento: g.vencimento || new Date().toISOString().slice(0, 10),
+      valor_guia: g.valor_guia,
+      codigo_barras: g.codigo_barras || "",
+      retencao_ids: (g.retencoes_vinculadas || []).map((r) => r.retencao_id),
+    })),
+  };
+  const resp = await apiFetch("/api/v2/retencoes/confirmar-associacao", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function parseFolhaDpArquivo(file: File): Promise<FolhaDpLote[]> {
+  const fd = new FormData();
+  fd.append("file", file);
+  const resp = await apiFetch("/api/v2/erp/pessoal/parse-folha-dp", {
+    method: "POST",
+    body: fd,
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const data = await resp.json();
+  return Array.isArray(data?.lotes) ? data.lotes : [];
+}
+
+export async function gravarLotesFolhaDp(lotes: FolhaDpLote[]): Promise<{ gravados?: number }> {
+  const resp = await apiFetch("/api/v2/erp/pessoal/gravar-lotes", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Idempotency-Key": generateIdempotencyKey(),
+    },
+    body: JSON.stringify({ lotes }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function fetchVndaAuditorias(): Promise<VndaAuditoriasResponse> {
+  const resp = await apiFetch("/api/v2/vnda/auditorias");
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const data = await resp.json();
+  return {
+    auditorias: Array.isArray(data?.auditorias) ? data.auditorias : [],
+    resumo: data?.resumo || { total: 0, aprovadas: 0, atencao: 0, divergentes: 0, lancadas_cp: 0 },
+  };
+}
+
+export async function lancarVndaNoCp(auditoriaId: string): Promise<void> {
+  const resp = await apiFetch(`/api/v2/vnda/auditorias/${encodeURIComponent(auditoriaId)}/lancar-cp`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function excluirVndaAuditoria(auditoriaId: string): Promise<void> {
+  const resp = await apiFetch(`/api/v2/vnda/auditorias/${encodeURIComponent(auditoriaId)}`, {
     method: "DELETE",
   });
   if (!resp.ok) throw new Error(await parseError(resp));

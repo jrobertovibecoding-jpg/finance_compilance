@@ -256,3 +256,72 @@ export interface PrevisaoItem {
   status: "PREVISAO" | "EFETIVADA" | string;
   obs: string;
 }
+
+export interface GuiaRetencaoAnalisada {
+  nome_arquivo?: string;
+  tipo_tributo?: string;
+  codigo_receita?: string;
+  competencia?: string;
+  vencimento?: string;
+  valor_guia: number;
+  codigo_barras?: string;
+  status_match: "EXATO" | "PARCIAL" | "NAO_ENCONTRADO" | string;
+  soma_retencoes?: number;
+  diferenca?: number;
+  retencoes_vinculadas?: Array<{
+    retencao_id: string;
+    fornecedor?: string;
+    numero_nf?: string;
+    tipo?: string;
+    valor: number;
+  }>;
+}
+
+export interface FolhaDpLote {
+  id_lote?: string;
+  titulo?: string;
+  tipo_pdf?: string;
+  subtipo_dp?: string;
+  favorecido: string;
+  cnpj_favorecido?: string;
+  competencia?: string;
+  vencimento: string;
+  valor_total: number;
+  forma_pgto?: string;
+  ccusto?: string;
+  plano?: string;
+  qtd_com_conta?: number;
+  qtd_total?: number;
+  colaboradores: Array<{
+    nome: string;
+    cpf?: string;
+    valor: number;
+    filial?: string;
+    conta_ok?: boolean;
+    dados_banco?: string;
+  }>;
+}
+
+export interface VndaAuditoriaItem {
+  id: string;
+  competencia?: string;
+  numero_fatura?: string;
+  dt_vencimento?: string;
+  valor_fatura: number;
+  valor_calculado?: number;
+  diferenca?: number;
+  status_auditoria: string;
+  titulo_id?: string | null;
+  criado_em?: string | null;
+}
+
+export interface VndaAuditoriasResponse {
+  auditorias: VndaAuditoriaItem[];
+  resumo: {
+    total: number;
+    aprovadas: number;
+    atencao: number;
+    divergentes: number;
+    lancadas_cp: number;
+  };
+}
