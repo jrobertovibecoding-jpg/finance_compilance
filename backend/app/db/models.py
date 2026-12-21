@@ -887,6 +887,25 @@ class OrcamentoMeta(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     )
 
 
+class BackgroundJob(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
+    __tablename__ = "background_jobs"
+
+    tipo_job: Mapped[str] = mapped_column(String(60), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(20), default="PENDING", nullable=False, index=True)
+    progresso_pct: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    etapa_atual: Mapped[Optional[str]] = mapped_column(String(240), nullable=True)
+    criado_por_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    payload_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    resultado_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    erro_msg: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    iniciado_em: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    finalizado_em: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("ix_background_jobs_tenant_status", "tenant_id", "status", "criado_em"),
+    )
+
+
 TENANT_SCOPED_TABLES = [
     "empresas",
     "centros_custo",
@@ -924,4 +943,5 @@ TENANT_SCOPED_TABLES = [
     "vnda_auditorias",
     "dre_receitas_mensais",
     "orcamento_metas",
+    "background_jobs",
 ]

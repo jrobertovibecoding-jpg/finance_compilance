@@ -773,34 +773,92 @@
     const avisosTotais = [];
 
     try {
-      for (let i = 0; i < lotes.length; i++) {
-        const lote = lotes[i];
-        setStatusMsg(
-          `Transmitindo lote ${i + 1}/${lotes.length} (UF ${lote.uf} • ${lote.ids.length} guia(s)) com Certificado A1 (${ambiente})...`,
-          "info"
-        );
-        try {
-          const resp = await reqAuth(`${GNRE_API}/emitir`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              guia_ids: lote.ids,
-              ambiente: ambiente,
-              dt_vencimento: dtVenc,
-              dt_pagamento: dtVenc,
-              lancar_automatico: lancarAuto,
-            }),
-          });
-          const data = await _lerJsonSeguro(resp);
-          emitidasTotais.push(...(data.emitidas || []));
-          errosTotais.push(...(data.erros || []));
-          avisosTotais.push(...(data.avisos || []));
-        } catch (loteErr) {
-          const msg = loteErr?.message || "Falha na transmissão do lote";
-          if (loteErr?.status === 400 && /certificado/i.test(msg)) {
-            throw loteErr;
+      const todosIds = lotes.flatMap((l) => l.ids);
+      let usouAsync = false;
+
+      setStatusMsg(
+        `Enfileirando emissão de ${todosIds.length} guia(s) com Certificado A1 (${ambiente})...`,
+        "info"
+      );
+
+      const respAsync = await reqAuth(`${GNRE_API}/emitir-async`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          guia_ids: todosIds,
+          ambiente: ambiente,
+          dt_vencimento: dtVenc,
+          dt_pagamento: dtVenc,
+          lancar_automatico: lancarAuto,
+        }),
+      });
+
+      if (respAsync.status === 202 || respAsync.ok) {
+        const asyncData = await _lerJsonSeguro(respAsync);
+        if (asyncData && asyncData.job_id) {
+          usouAsync = true;
+          const jobId = asyncData.job_id;
+          let finalizado = false;
+          for (let tentativa = 0; tentativa < 180; tentativa++) {
+            await new Promise((r) => setTimeout(r, 1200));
+            const rJob = await reqAuth(`/api/v2/jobs/${encodeURIComponent(jobId)}`, {
+              method: "GET",
+            });
+            const job = await _lerJsonSeguro(rJob);
+            const pct = Number(job.progresso_pct || 0);
+            const etapa = job.etapa_atual || "Processando na SEFAZ...";
+            setStatusMsg(`[${pct}%] ${etapa}`, "info");
+
+            if (job.status === "DONE") {
+              const res = job.resultado || {};
+              emitidasTotais.push(...(res.emitidas || []));
+              errosTotais.push(...(res.erros || []));
+              avisosTotais.push(...(res.avisos || []));
+              finalizado = true;
+              break;
+            }
+            if (job.status === "FAILED") {
+              throw new Error(job.erro_msg || "Falha no processamento em segundo plano.");
+            }
           }
-          errosTotais.push({ uf: lote.uf, erro: `${lote.uf}: ${msg}` });
+          if (!finalizado) {
+            throw new Error("A emissão ainda está rodando em segundo plano. Clique em Atualizar em instantes.");
+          }
+        }
+      } else if (respAsync.status !== 404) {
+        await _lerJsonSeguro(respAsync);
+      }
+
+      if (!usouAsync) {
+        for (let i = 0; i < lotes.length; i++) {
+          const lote = lotes[i];
+          setStatusMsg(
+            `Transmitindo lote ${i + 1}/${lotes.length} (UF ${lote.uf} • ${lote.ids.length} guia(s)) com Certificado A1 (${ambiente})...`,
+            "info"
+          );
+          try {
+            const resp = await reqAuth(`${GNRE_API}/emitir`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                guia_ids: lote.ids,
+                ambiente: ambiente,
+                dt_vencimento: dtVenc,
+                dt_pagamento: dtVenc,
+                lancar_automatico: lancarAuto,
+              }),
+            });
+            const data = await _lerJsonSeguro(resp);
+            emitidasTotais.push(...(data.emitidas || []));
+            errosTotais.push(...(data.erros || []));
+            avisosTotais.push(...(data.avisos || []));
+          } catch (loteErr) {
+            const msg = loteErr?.message || "Falha na transmissão do lote";
+            if (loteErr?.status === 400 && /certificado/i.test(msg)) {
+              throw loteErr;
+            }
+            errosTotais.push({ uf: lote.uf, erro: `${lote.uf}: ${msg}` });
+          }
         }
       }
 

@@ -7,7 +7,7 @@ import io
 import os
 import re
 import time
-from typing import Any, List, Optional
+from typing import Any, Callable, List, Optional
 import zipfile
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
@@ -17,8 +17,14 @@ from sqlalchemy.orm import Session
 
 from ...core import gnre_engine
 from ...core.auth_v2 import TenantContext, require_v2_roles
+from ...core.jobs_engine import (
+    atualizar_progresso_job,
+    criar_job,
+    disparar_job_background,
+    finalizar_job_sucesso,
+)
 from ...core.sefaz_dfe import criptografar_texto, descriptografar_bytes, descriptografar_texto
-from ...db.models import CertificadoDigital, Empresa, GnreGuia, GnreMicrovixConfig, PlanoConta, SefazDocumentoDFe, Titulo
+from ...db.models import CertificadoDigital, Empresa, GnreGuia, GnreMicrovixConfig, PlanoConta, SefazDocumentoDFe, Titulo, Usuario
 from ...db.session import get_db, set_rls_context
 from .deps import extrair_ip, registrar_audit_v2, to_dec
 
@@ -736,15 +742,19 @@ def _consultar_recibo_gnre_grupo(
         return [], erros_exc, []
 
 
-@router.post("/emitir")
-def emitir_guias_gnre(
+_MAX_GUIAS_POR_LOTE_GNRE = 8
+
+
+def _executar_emissao_guias(
+    db: Session,
+    ctx: TenantContext,
     req: EmitirGuiasRequest,
-    request: Request,
-    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
-    db: Session = Depends(get_db),
-):
-    if not req.guia_ids:
-        raise HTTPException(status_code=400, detail="Selecione ao menos uma guia para emissão.")
+    ip: str,
+    on_progress: Optional[Callable[[int, str], None]] = None,
+) -> dict[str, Any]:
+    def _report(pct: int, msg: str) -> None:
+        if on_progress:
+            on_progress(pct, msg)
 
     guias = (
         db.query(GnreGuia)
@@ -760,7 +770,6 @@ def emitir_guias_gnre(
     if precisa_cert:
         pfx_bytes, senha_cert, _ = _obter_certificado_a1(db, ctx.tenant_id)
 
-    ip = extrair_ip(request)
     emitidas: list[dict[str, Any]] = []
     erros: list[dict[str, Any]] = []
     avisos_sp: list[dict[str, Any]] = []
@@ -803,17 +812,31 @@ def emitir_guias_gnre(
     if avisos_sp:
         _commit_mantendo_rls(db, ctx.tenant_id)
 
+    chunks_gnre: list[tuple[str, list[GnreGuia]]] = []
+    for uf, grupo_uf in grupos_gnre.items():
+        for idx in range(0, len(grupo_uf), _MAX_GUIAS_POR_LOTE_GNRE):
+            chunks_gnre.append((uf, grupo_uf[idx:idx + _MAX_GUIAS_POR_LOTE_GNRE]))
+
+    total_etapas = max(1, len(grupos_consulta_existente) + len(guias_es) + len(chunks_gnre))
+    etapa_atual_idx = 0
+
+    def _pct_etapa() -> int:
+        return min(95, 10 + int((etapa_atual_idx / total_etapas) * 85))
+
     # 0) Consulta recibos já transmitidos (PROCESSANDO) sem reenviar lote duplicado
     for (recibo_ex, amb_ex), grupo_ex in grupos_consulta_existente.items():
+        _report(_pct_etapa(), f"Consultando recibo SEFAZ {recibo_ex} ({len(grupo_ex)} guia(s))...")
         em_ex, er_ex, proc_ex = _consultar_recibo_gnre_grupo(
             db, ctx, grupo_ex, recibo_ex, amb_ex, pfx_bytes, senha_cert, req.lancar_automatico, ip
         )
         emitidas.extend(em_ex)
         erros.extend(er_ex)
         avisos_sp.extend(proc_ex)
+        etapa_atual_idx += 1
 
     # 1) DUA-ES (SEFAZ-ES SOAP 1.2)
     for g in guias_es:
+        _report(_pct_etapa(), f"Emitindo DUA-ES NF {g.numero_nf}...")
         try:
             dados_dua = _guia_para_engine_dict(g, req.dt_vencimento, req.dt_pagamento)
             res_es = gnre_engine.emitir_dua_es(dados_dua, pfx_bytes, senha_cert, ambiente=req.ambiente)
@@ -844,9 +867,11 @@ def emitir_guias_gnre(
             g.mensagem_sefaz = str(exc)
             _commit_mantendo_rls(db, ctx.tenant_id)
             erros.append({"guia_id": g.id, "numero_nf": g.numero_nf, "uf": g.uf_favorecida, "erro": str(exc)})
+        etapa_atual_idx += 1
 
-    # 2) GNRE v2.00 (SEFAZ-PE Webservice Nacional) agrupada por UF
-    for uf, grupo in grupos_gnre.items():
+    # 2) GNRE v2.00 (SEFAZ-PE Webservice Nacional) agrupada por UF em fatias de até 8 guias
+    for uf, grupo in chunks_gnre:
+        _report(_pct_etapa(), f"Transmitindo lote GNRE UF {uf} ({len(grupo)} guia(s))...")
         dados_emp = _obter_dados_empresa(db, ctx.tenant_id, grupo[0].emit_cnpj)
         lista_dicts = [_guia_para_engine_dict(g, req.dt_vencimento, req.dt_pagamento) for g in grupo]
         try:
@@ -873,6 +898,7 @@ def emitir_guias_gnre(
                     g.mensagem_sefaz = f"Lote {recibo} ainda em processamento na SEFAZ."
                     avisos_sp.append(_guia_para_dict(g))
                 _commit_mantendo_rls(db, ctx.tenant_id)
+                etapa_atual_idx += 1
                 continue
 
             em_lote, er_lote = _aplicar_resultado_lote_gnre(
@@ -892,9 +918,90 @@ def emitir_guias_gnre(
                     g.mensagem_sefaz = str(exc)
                 erros.append({"guia_id": g.id, "numero_nf": g.numero_nf, "uf": uf, "erro": str(exc)})
             _commit_mantendo_rls(db, ctx.tenant_id)
+        etapa_atual_idx += 1
 
-    db.commit()
+    _commit_mantendo_rls(db, ctx.tenant_id)
     return {"emitidas": emitidas, "erros": erros, "avisos": avisos_sp}
+
+
+@router.post("/emitir")
+def emitir_guias_gnre(
+    req: EmitirGuiasRequest,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    if not req.guia_ids:
+        raise HTTPException(status_code=400, detail="Selecione ao menos uma guia para emissão.")
+    return _executar_emissao_guias(db, ctx, req, extrair_ip(request))
+
+
+@router.post("/emitir-async", status_code=202)
+def emitir_guias_gnre_async(
+    req: EmitirGuiasRequest,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    """
+    Enfileira a emissão de guias GNRE/DUA-ES em background (PostgreSQL-backed queue)
+    e retorna 202 Accepted imediatamente com o job_id para acompanhamento em tempo real.
+    """
+    if not req.guia_ids:
+        raise HTTPException(status_code=400, detail="Selecione ao menos uma guia para emissão.")
+
+    guias_check = (
+        db.query(GnreGuia)
+        .filter(GnreGuia.tenant_id == ctx.tenant_id, GnreGuia.id.in_(req.guia_ids))
+        .all()
+    )
+    if not guias_check:
+        raise HTTPException(status_code=404, detail="Nenhuma guia encontrada para os IDs informados.")
+
+    precisa_cert = any(g.uf_favorecida != "SP" and g.status not in ("EMITIDA", "LANCADO") for g in guias_check)
+    if precisa_cert:
+        # Falha rápida antes de enfileirar caso o Certificado A1 não esteja cadastrado
+        _obter_certificado_a1(db, ctx.tenant_id)
+
+    job = criar_job(
+        db,
+        ctx.tenant_id,
+        tipo_job="GNRE_EMITIR_LOTE",
+        criado_por_id=ctx.usuario.id,
+        payload={"qtd_guias": len(req.guia_ids), "ambiente": req.ambiente},
+        etapa_inicial=f"Enfileirado: {len(req.guia_ids)} guia(s) para emissão ({req.ambiente})...",
+    )
+
+    tenant_id = ctx.tenant_id
+    usuario_id = ctx.usuario.id
+    role = ctx.role
+    req_copy = req.model_copy()
+    ip = extrair_ip(request)
+    job_id = job.id
+
+    def _run_gnre_job(bg_db: Session, tid: str, jid: str) -> None:
+        usr = bg_db.query(Usuario).filter(Usuario.id == usuario_id).first()
+        bg_ctx = TenantContext(usuario=usr, tenant_id=tid, role=role)
+        resultado = _executar_emissao_guias(
+            bg_db,
+            bg_ctx,
+            req_copy,
+            ip,
+            on_progress=lambda pct, msg: atualizar_progresso_job(bg_db, tid, jid, pct, msg),
+        )
+        qtd_ok = len(resultado.get("emitidas") or [])
+        qtd_err = len(resultado.get("erros") or [])
+        qtd_av = len(resultado.get("avisos") or [])
+        finalizar_job_sucesso(
+            bg_db,
+            tid,
+            jid,
+            resultado,
+            etapa_final=f"Concluído: {qtd_ok} emitida(s), {qtd_av} aviso(s), {qtd_err} erro(s).",
+        )
+
+    disparar_job_background(tenant_id, job_id, _run_gnre_job)
+    return {"job_id": job_id, "status": "PENDING"}
 
 
 @router.post("/consultar-processando")
