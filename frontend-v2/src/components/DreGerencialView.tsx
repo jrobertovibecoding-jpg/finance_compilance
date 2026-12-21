@@ -1,0 +1,189 @@
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
+import { fetchDreGerencial } from "../lib/api";
+import { formatBRL } from "../lib/format";
+
+const MESES = [
+  { v: 0, label: "Anual (Jan–Dez)" },
+  { v: 1, label: "Janeiro" },
+  { v: 2, label: "Fevereiro" },
+  { v: 3, label: "Março" },
+  { v: 4, label: "Abril" },
+  { v: 5, label: "Maio" },
+  { v: 6, label: "Junho" },
+  { v: 7, label: "Julho" },
+  { v: 8, label: "Agosto" },
+  { v: 9, label: "Setembro" },
+  { v: 10, label: "Outubro" },
+  { v: 11, label: "Novembro" },
+  { v: 12, label: "Dezembro" },
+];
+
+export function DreGerencialView({ tenantId }: { tenantId: string }) {
+  const now = new Date();
+  const [ano, setAno] = useState(now.getFullYear());
+  const [mes, setMes] = useState(now.getMonth() + 1);
+  const [regime, setRegime] = useState<"COMPETENCIA" | "CAIXA">("COMPETENCIA");
+  const [abertos, setAbertos] = useState<Record<string, boolean>>({});
+
+  const { data: dre, isLoading, isFetching, refetch } = useQuery({
+    queryKey: ["dre", tenantId, ano, mes, regime],
+    queryFn: () => fetchDreGerencial(ano, mes === 0 ? null : mes, regime),
+    staleTime: 30_000,
+  });
+
+  const kpis = dre?.kpis;
+
+  function toggleRow(cod: string) {
+    setAbertos((prev) => ({ ...prev, [cod]: !prev[cod] }));
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <select
+            value={ano}
+            onChange={(e) => setAno(Number(e.target.value))}
+            className="text-xs font-semibold rounded-lg border border-slate-300 px-3 py-2 bg-white"
+          >
+            {[2024, 2025, 2026, 2027].map((y) => (
+              <option key={y} value={y}>
+                {y}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={mes}
+            onChange={(e) => setMes(Number(e.target.value))}
+            className="text-xs font-semibold rounded-lg border border-slate-300 px-3 py-2 bg-white"
+          >
+            {MESES.map((m) => (
+              <option key={m.v} value={m.v}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+
+          <div className="flex items-center bg-slate-100 p-1 rounded-lg">
+            {(["COMPETENCIA", "CAIXA"] as const).map((r) => (
+              <button
+                key={r}
+                type="button"
+                onClick={() => setRegime(r)}
+                className={`px-3 py-1 rounded-md text-xs font-semibold cursor-pointer ${
+                  regime === r ? "bg-emerald-600 text-white" : "text-slate-600"
+                }`}
+              >
+                {r === "COMPETENCIA" ? "Competência" : "Caixa"}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => refetch()}
+          disabled={isFetching}
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? "animate-spin" : ""}`} />
+          Recalcular
+        </button>
+      </div>
+
+      {kpis && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs border-l-4 border-l-emerald-600">
+            <div className="text-xs font-semibold text-slate-500 uppercase">Receita Bruta</div>
+            <div className="mt-1.5 text-xl font-bold text-slate-900 tabular-nums">{formatBRL(kpis.receita_bruta)}</div>
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs border-l-4 border-l-blue-600">
+            <div className="text-xs font-semibold text-slate-500 uppercase">Receita Líquida</div>
+            <div className="mt-1.5 text-xl font-bold text-slate-900 tabular-nums">{formatBRL(kpis.receita_liquida)}</div>
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs border-l-4 border-l-indigo-600">
+            <div className="text-xs font-semibold text-slate-500 uppercase">EBITDA</div>
+            <div className={`mt-1.5 text-xl font-bold tabular-nums ${kpis.ebitda >= 0 ? "text-emerald-700" : "text-red-700"}`}>
+              {formatBRL(kpis.ebitda)}
+            </div>
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs border-l-4 border-l-slate-900">
+            <div className="text-xs font-semibold text-slate-500 uppercase">Geração de Caixa Livre</div>
+            <div className={`mt-1.5 text-xl font-bold tabular-nums ${kpis.geracao_caixa_livre >= 0 ? "text-emerald-700" : "text-red-700"}`}>
+              {formatBRL(kpis.geracao_caixa_livre)}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+        {isLoading ? (
+          <div className="p-10 text-center text-sm text-slate-500">Montando DRE Gerencial...</div>
+        ) : !dre ? (
+          <div className="p-10 text-center text-sm text-slate-500">Sem dados para o período selecionado.</div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-900 text-white text-[11px] font-semibold uppercase">
+                  <th className="px-4 py-3">Linha Gerencial ({dre.competencia_label})</th>
+                  <th className="px-4 py-3 text-right">Período (R$)</th>
+                  <th className="px-4 py-3 text-right">AV %</th>
+                  <th className="px-4 py-3 text-right">Acumulado Ano (YTD)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {dre.linhas.map((l) => {
+                  const isDestaque = l.tipo === "SUBTOTAL" || l.tipo === "RESULTADO";
+                  const temGrupos = Array.isArray(l.grupos) && l.grupos.length > 0;
+                  const aberto = Boolean(abertos[l.codigo]);
+                  return (
+                    <>
+                      <tr
+                        key={l.codigo}
+                        onClick={() => temGrupos && toggleRow(l.codigo)}
+                        className={`${
+                          isDestaque ? "bg-slate-50 font-bold text-slate-900" : "text-slate-700"
+                        } ${temGrupos ? "cursor-pointer hover:bg-emerald-50/40" : ""}`}
+                      >
+                        <td className="px-4 py-2.5 flex items-center gap-2">
+                          {temGrupos ? (
+                            aberto ? <ChevronDown className="w-3.5 h-3.5 text-slate-400" /> : <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                          ) : (
+                            <span className="w-3.5" />
+                          )}
+                          <span>{l.titulo}</span>
+                        </td>
+                        <td className={`px-4 py-2.5 text-right tabular-nums ${l.valor < 0 ? "text-red-700" : ""}`}>
+                          {formatBRL(l.valor)}
+                        </td>
+                        <td className="px-4 py-2.5 text-right tabular-nums text-slate-500">
+                          {l.av_pct !== null && l.av_pct !== undefined ? `${l.av_pct.toFixed(1)}%` : "—"}
+                        </td>
+                        <td className="px-4 py-2.5 text-right tabular-nums text-slate-600">{formatBRL(l.ytd)}</td>
+                      </tr>
+                      {aberto &&
+                        l.grupos?.map((g, idx) => (
+                          <tr key={`${l.codigo}-g-${idx}`} className="bg-slate-50/40 text-[11px] text-slate-600">
+                            <td className="pl-11 pr-4 py-2">{g.nome}</td>
+                            <td className="px-4 py-2 text-right tabular-nums">{formatBRL(g.valor)}</td>
+                            <td className="px-4 py-2 text-right tabular-nums text-slate-400">
+                              {g.av_pct !== null && g.av_pct !== undefined ? `${g.av_pct.toFixed(1)}%` : "—"}
+                            </td>
+                            <td className="px-4 py-2 text-right text-slate-400">—</td>
+                          </tr>
+                        ))}
+                    </>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

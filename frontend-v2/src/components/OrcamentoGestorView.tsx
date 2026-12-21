@@ -1,0 +1,139 @@
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
+import { fetchOrcamentoPainel } from "../lib/api";
+import { formatBRL } from "../lib/format";
+
+export function OrcamentoGestorView({ tenantId }: { tenantId: string }) {
+  const now = new Date();
+  const [ano, setAno] = useState(now.getFullYear());
+  const [mes, setMes] = useState(now.getMonth() + 1);
+  const [modo, setModo] = useState<"PREVISTO" | "REALIZADO">("PREVISTO");
+  const [gestorAtivo, setGestorAtivo] = useState("Visão Geral");
+
+  const { data, isLoading, isFetching, refetch } = useQuery({
+    queryKey: ["orcamento", tenantId, ano, mes, modo, gestorAtivo],
+    queryFn: () => fetchOrcamentoPainel(ano, mes, modo, gestorAtivo),
+    staleTime: 30_000,
+  });
+
+  const abas = data?.resumo_abas || [];
+
+  return (
+    <div className="space-y-5">
+      <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <select
+            value={ano}
+            onChange={(e) => setAno(Number(e.target.value))}
+            className="text-xs font-semibold rounded-lg border border-slate-300 px-3 py-2 bg-white"
+          >
+            {[2025, 2026, 2027].map((y) => (
+              <option key={y} value={y}>{y}</option>
+            ))}
+          </select>
+
+          <select
+            value={mes}
+            onChange={(e) => setMes(Number(e.target.value))}
+            className="text-xs font-semibold rounded-lg border border-slate-300 px-3 py-2 bg-white"
+          >
+            {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+              <option key={m} value={m}>Mês {String(m).padStart(2, "0")}</option>
+            ))}
+          </select>
+
+          <div className="flex items-center bg-slate-100 p-1 rounded-lg">
+            {(["PREVISTO", "REALIZADO"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setModo(m)}
+                className={`px-3 py-1 rounded-md text-xs font-semibold cursor-pointer ${
+                  modo === m ? "bg-emerald-600 text-white" : "text-slate-600"
+                }`}
+              >
+                {m === "PREVISTO" ? "Previsto (Comprometido)" : "Realizado (Pago)"}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => refetch()}
+          disabled={isFetching}
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? "animate-spin" : ""}`} />
+          Atualizar
+        </button>
+      </div>
+
+      {isLoading ? (
+        <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-sm text-slate-500">
+          Carregando orçamento por gestor...
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {abas.map((aba) => {
+            const tot = aba.mes.total;
+            const gasto = modo === "PREVISTO" ? tot.previsto : tot.realizado;
+            const pct = modo === "PREVISTO" ? tot.pct_prev : tot.pct_real;
+            const estourou = tot.orcado > 0 && gasto > tot.orcado;
+            const ativo = gestorAtivo === aba.gestor;
+            return (
+              <div
+                key={aba.gestor}
+                onClick={() => setGestorAtivo(aba.gestor)}
+                className={`bg-white rounded-xl border p-4 shadow-xs transition-all cursor-pointer ${
+                  ativo ? "border-emerald-500 ring-2 ring-emerald-500/20" : "border-slate-200 hover:border-slate-300"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-slate-900">{aba.gestor}</h3>
+                  {estourou ? (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-700 bg-red-50 border border-red-200 rounded-full px-2 py-0.5">
+                      <AlertTriangle className="w-3 h-3" />
+                      {pct.toFixed(0)}%
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2 py-0.5">
+                      <CheckCircle2 className="w-3 h-3" />
+                      {pct.toFixed(0)}%
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+                  <div>
+                    <div className="text-[11px] text-slate-500">Orçado Mês</div>
+                    <div className="font-bold text-slate-900 tabular-nums">{formatBRL(tot.orcado)}</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[11px] text-slate-500">{modo === "PREVISTO" ? "Comprometido" : "Realizado"}</div>
+                    <div className={`font-bold tabular-nums ${estourou ? "text-red-700" : "text-emerald-700"}`}>
+                      {formatBRL(gasto)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-3 w-full bg-slate-100 rounded-full h-2 overflow-hidden">
+                  <div
+                    className={`h-full transition-all ${estourou ? "bg-red-500" : "bg-emerald-600"}`}
+                    style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
+                  />
+                </div>
+
+                <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-500">
+                  <span>Fixas: {formatBRL(modo === "PREVISTO" ? aba.mes.fixas.previsto : aba.mes.fixas.realizado)}</span>
+                  <span>Variáveis: {formatBRL(modo === "PREVISTO" ? aba.mes.variaveis.previsto : aba.mes.variaveis.realizado)}</span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

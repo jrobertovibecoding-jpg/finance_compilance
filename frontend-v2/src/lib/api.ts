@@ -1,4 +1,14 @@
-import type { AuthSession, BackgroundJob, TenantInfo, TituloCompat } from "../types/api";
+import type {
+  AuthSession,
+  BackgroundJob,
+  DocumentoEntradaPayload,
+  DreGerencialData,
+  GnreGuiaItem,
+  OrcamentoPainelData,
+  ReceberResponse,
+  TenantInfo,
+  TituloCompat,
+} from "../types/api";
 
 let _accessToken = "";
 let _refreshInFlight: Promise<AuthSession | null> | null = null;
@@ -199,4 +209,114 @@ export async function fetchJobs(): Promise<BackgroundJob[]> {
   if (!resp.ok) throw new Error(await parseError(resp));
   const data = await resp.json();
   return Array.isArray(data?.jobs) ? data.jobs : [];
+}
+
+export async function fetchJobById(jobId: string): Promise<BackgroundJob> {
+  const resp = await apiFetch(`/api/v2/jobs/${encodeURIComponent(jobId)}`);
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function gravarDocumento(payload: DocumentoEntradaPayload): Promise<void> {
+  const resp = await apiFetch("/api/v2/erp/gravar-documento", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Idempotency-Key": generateIdempotencyKey(),
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function fetchReceber(): Promise<ReceberResponse> {
+  const resp = await apiFetch("/api/v2/receber/titulos");
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const data = await resp.json();
+  return {
+    kpis: data.kpis || { atrasados: 0, qtd_atrasados: 0, hoje: 0, qtd_hoje: 0, prox_7d: 0, mes: 0 },
+    titulos: Array.isArray(data.titulos) ? data.titulos : [],
+  };
+}
+
+export async function baixarRecebivel(id: string): Promise<void> {
+  const resp = await apiFetch(`/api/v2/receber/${encodeURIComponent(id)}/baixar`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Idempotency-Key": generateIdempotencyKey(),
+    },
+    body: JSON.stringify({ dt_pagamento: new Date().toISOString().slice(0, 10) }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function fetchDreGerencial(
+  ano: number,
+  mes: number | null,
+  regime: "COMPETENCIA" | "CAIXA"
+): Promise<DreGerencialData> {
+  const params = new URLSearchParams({ ano: String(ano), regime });
+  if (mes !== null) params.set("mes", String(mes));
+  const resp = await apiFetch(`/api/v2/relatorios/dre-gerencial?${params.toString()}`);
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const data = await resp.json();
+  return data.dre as DreGerencialData;
+}
+
+export async function fetchOrcamentoPainel(
+  ano: number,
+  mes: number,
+  modo: "PREVISTO" | "REALIZADO",
+  gestor?: string
+): Promise<OrcamentoPainelData> {
+  const params = new URLSearchParams({ ano: String(ano), mes: String(mes), modo });
+  if (gestor && gestor !== "Visão Geral") params.set("gestor", gestor);
+  const resp = await apiFetch(`/api/v2/orcamento/painel?${params.toString()}`);
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const data = await resp.json();
+  return data.orcamento as OrcamentoPainelData;
+}
+
+export async function fetchGnreGuias(): Promise<GnreGuiaItem[]> {
+  const resp = await apiFetch("/api/v2/gnre/guias");
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const data = await resp.json();
+  return Array.isArray(data?.guias) ? data.guias : [];
+}
+
+export async function importarGnreXmls(files: File[], dtVencimento: string): Promise<{ importadas: number; erros: number }> {
+  const fd = new FormData();
+  for (const f of files) fd.append("arquivos", f);
+  fd.append("dt_vencimento", dtVencimento);
+  const resp = await apiFetch("/api/v2/gnre/importar-nfe", {
+    method: "POST",
+    body: fd,
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const data = await resp.json();
+  return {
+    importadas: Array.isArray(data.importadas) ? data.importadas.length : 0,
+    erros: Array.isArray(data.erros) ? data.erros.length : 0,
+  };
+}
+
+export async function emitirGnreAsync(
+  guiaIds: string[],
+  dtVencimento: string,
+  ambiente: "PRODUCAO" | "HOMOLOGACAO" = "PRODUCAO"
+): Promise<{ job_id: string }> {
+  const resp = await apiFetch("/api/v2/gnre/emitir-async", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      guia_ids: guiaIds,
+      ambiente,
+      dt_vencimento: dtVencimento,
+      dt_pagamento: dtVencimento,
+      lancar_automatico: true,
+    }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
 }

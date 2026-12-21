@@ -39,6 +39,141 @@ export interface TituloCompat {
   data_pagamento?: string | null;
 }
 
+export interface DocumentoEntradaPayload {
+  tipo_doc: string;
+  numero_doc: string;
+  favorecido: string;
+  cnpj: string;
+  data_emissao: string;
+  vencimento: string;
+  valor_bruto: number;
+  descricao: string;
+  historico?: string;
+  ccusto?: string;
+  forma_pgto?: string;
+  linha_dig?: string;
+  pix_chave?: string;
+}
+
+export interface RecebivelItem {
+  id: string;
+  numero_documento: string;
+  cliente_nome: string;
+  canal_origem: string;
+  forma_pgto: string;
+  centro_custo: string;
+  dt_emissao: string | null;
+  dt_vencimento: string;
+  dt_pagamento: string | null;
+  valor_bruto: number;
+  desconto_taxa: number;
+  valor_liquido: number;
+  status: "A_RECEBER" | "ATRASADO" | "RECEBIDO" | string;
+  conciliado: boolean;
+  descricao: string;
+}
+
+export interface ReceberResponse {
+  kpis: {
+    atrasados: number;
+    qtd_atrasados: number;
+    hoje: number;
+    qtd_hoje: number;
+    prox_7d: number;
+    mes: number;
+    total_aberto?: number;
+    total_recebido?: number;
+  };
+  titulos: RecebivelItem[];
+}
+
+export interface DreLinha {
+  codigo: string;
+  titulo: string;
+  tipo: string;
+  valor: number;
+  ytd: number;
+  av_pct: number | null;
+  ah_pct: number | null;
+  grupos?: Array<{
+    nome: string;
+    valor: number;
+    av_pct?: number | null;
+  }>;
+}
+
+export interface DreGerencialData {
+  ano: number;
+  mes: number | null;
+  competencia_label: string;
+  regime: string;
+  kpis: {
+    receita_bruta: number;
+    receita_liquida: number;
+    margem_contribuicao: number;
+    ebitda: number;
+    lucro_liquido_operacional: number;
+    geracao_caixa_livre: number;
+    margem_ebitda_pct?: number | null;
+  };
+  linhas: DreLinha[];
+}
+
+export interface OrcamentoBloco {
+  orcado: number;
+  previsto: number;
+  realizado: number;
+  pct_prev: number;
+  pct_real: number;
+}
+
+export interface OrcamentoResumoAba {
+  gestor: string;
+  mes: {
+    fixas: OrcamentoBloco;
+    variaveis: OrcamentoBloco;
+    total: OrcamentoBloco & {
+      pct_receita_prev?: number | null;
+      pct_receita_real?: number | null;
+    };
+  };
+  acumulado: {
+    fixas: OrcamentoBloco;
+    variaveis: OrcamentoBloco;
+    total: OrcamentoBloco;
+  };
+}
+
+export interface OrcamentoPainelData {
+  ano: number;
+  mes: number;
+  mes_label: string;
+  modo: "PREVISTO" | "REALIZADO";
+  gestores: string[];
+  tem_metas: boolean;
+  receita_bruta_mes: number;
+  receita_bruta_ano: number;
+  painel: OrcamentoResumoAba;
+  resumo_abas: OrcamentoResumoAba[];
+}
+
+export interface GnreGuiaItem {
+  id: string;
+  numero_nf: string;
+  uf_favorecida: string;
+  tipo_guia: string;
+  dest_nome: string;
+  dest_municipio?: string;
+  valor_difal: number;
+  valor_fcp: number;
+  valor_total: number;
+  dt_vencimento: string;
+  status: string;
+  codigo_barras?: string | null;
+  mensagem_sefaz?: string | null;
+  recibo_lote?: string | null;
+}
+
 export interface BackgroundJob {
   id: string;
   tipo_job: string;
