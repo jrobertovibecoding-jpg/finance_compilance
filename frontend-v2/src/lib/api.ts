@@ -411,6 +411,137 @@ export async function emitirGnreAsync(
   return resp.json();
 }
 
+export async function sincronizarGnrePdfMicrovix(file: File, dtVencimento: string): Promise<{ mensagem?: string; carregadas?: number }> {
+  const fd = new FormData();
+  fd.append("arquivo", file);
+  fd.append("dt_vencimento", dtVencimento);
+  const resp = await apiFetch("/api/v2/gnre/microvix/sincronizar-pdf-aberto", {
+    method: "POST",
+    body: fd,
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function consultarProcessandoGnre(guiaIds: string[]): Promise<{ emitidas?: unknown[]; erros?: unknown[] }> {
+  const resp = await apiFetch("/api/v2/gnre/consultar-processando", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ guia_ids: guiaIds, lancar_automatico: true }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function baixarLoteSpXml(guiaIds: string[], dtVencimento: string): Promise<void> {
+  const resp = await apiFetch("/api/v2/gnre/lote-sp-xml", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ guia_ids: guiaIds, dt_vencimento: dtVencimento, dt_pagamento: dtVencimento }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `lote_dare_sp_${dtVencimento}.xml`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export async function importarRetornoDareSp(file: File): Promise<{ importadas?: number; mensagem?: string }> {
+  const fd = new FormData();
+  fd.append("arquivo", file);
+  fd.append("lancar_automatico", "true");
+  const resp = await apiFetch("/api/v2/gnre/importar-retorno-sp", {
+    method: "POST",
+    body: fd,
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function baixarPacoteGnreZip(guiaIds: string[]): Promise<void> {
+  const resp = await apiFetch("/api/v2/gnre/pacote-guias", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ guia_ids: guiaIds, formato: "zip", titulo_lote: "Pacote Guias + NFs" }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `pacote_gnre_${new Date().toISOString().slice(0, 10)}.zip`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export async function limparFilaGnre(): Promise<void> {
+  const resp = await apiFetch("/api/v2/gnre/limpar-fila", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ escopo: "PENDENTES" }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function parseDomingosFeriados(params: {
+  file?: File;
+  texto_email?: string;
+  tipo_dia?: string;
+}): Promise<{
+  tipo_dia: string;
+  data_referencia: string;
+  colaboradores: Array<{
+    nome: string;
+    cpf?: string;
+    equipe_filial?: string;
+    valor: number;
+    incluir: boolean;
+    conta_ok?: boolean;
+  }>;
+}> {
+  const fd = new FormData();
+  if (params.file) fd.append("file", params.file);
+  if (params.texto_email) fd.append("texto_email", params.texto_email);
+  if (params.tipo_dia) fd.append("tipo_dia", params.tipo_dia);
+  const resp = await apiFetch("/api/v2/erp/pessoal/parse-domingos-feriados", {
+    method: "POST",
+    body: fd,
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function gravarDomingosFeriados(payload: {
+  tipo_dia: string;
+  data_referencia: string;
+  vencimento: string;
+  colaboradores: Array<{
+    nome: string;
+    cpf?: string;
+    equipe_filial?: string;
+    valor: number;
+    incluir: boolean;
+  }>;
+}): Promise<{ gravados?: number }> {
+  const resp = await apiFetch("/api/v2/erp/pessoal/gravar-domingos-feriados", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Idempotency-Key": generateIdempotencyKey(),
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
 export async function fetchContasBancarias(): Promise<ContaBancariaItem[]> {
   const resp = await apiFetch("/api/v2/erp/contas-bancarias");
   if (!resp.ok) throw new Error(await parseError(resp));

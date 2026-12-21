@@ -1,14 +1,29 @@
 import { useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, FileUp, RefreshCw, Zap } from "lucide-react";
-import { emitirGnreAsync, fetchGnreGuias, fetchJobById, importarGnreXmls } from "../lib/api";
+import { CheckCircle2, Download, FileCode2, FileText, FileUp, RefreshCw, Search, Trash2, Zap } from "lucide-react";
+import {
+  baixarLoteSpXml,
+  baixarPacoteGnreZip,
+  consultarProcessandoGnre,
+  emitirGnreAsync,
+  fetchGnreGuias,
+  fetchJobById,
+  importarGnreXmls,
+  importarRetornoDareSp,
+  limparFilaGnre,
+  sincronizarGnrePdfMicrovix,
+} from "../lib/api";
 import { formatBRL, formatDateBR, todayISO } from "../lib/format";
 
 export function GnreView({ tenantId }: { tenantId: string }) {
   const queryClient = useQueryClient();
-  const fileRef = useRef<HTMLInputElement | null>(null);
+  const xmlRef = useRef<HTMLInputElement | null>(null);
+  const pdfMicrovixRef = useRef<HTMLInputElement | null>(null);
+  const retornoSpRef = useRef<HTMLInputElement | null>(null);
+
   const [dtVenc, setDtVenc] = useState(todayISO());
   const [filtro, setFiltro] = useState<"TODAS" | "PENDENTES" | "EMITIDAS" | "ERROS">("PENDENTES");
+  const [busca, setBusca] = useState("");
   const [statusBanner, setStatusBanner] = useState<{ msg: string; tipo: "info" | "ok" | "erro" } | null>(null);
   const [progressoPct, setProgressoPct] = useState<number | null>(null);
   const [ocupado, setOcupado] = useState(false);
@@ -19,36 +34,40 @@ export function GnreView({ tenantId }: { tenantId: string }) {
     staleTime: 20_000,
   });
 
-  const filtradas = useMemo(() => {
-    return guias.filter((g) => {
-      if (filtro === "PENDENTES") return ["PENDENTE_EMISSAO", "PROCESSANDO", "AGUARDANDO_DARE_SP"].includes(g.status);
-      if (filtro === "EMITIDAS") return ["EMITIDA", "LANCADO"].includes(g.status);
-      if (filtro === "ERROS") return g.status === "ERRO";
-      return true;
-    });
-  }, [guias, filtro]);
-
   const emitiveis = useMemo(
-    () => guias.filter((g) => ["PENDENTE_EMISSAO", "ERRO", "PROCESSANDO"].includes(g.status) && g.uf_favorecida !== "SP"),
+    () => guias.filter((g) => ["PENDENTE_EMISSAO", "ERRO"].includes(g.status) && g.uf_favorecida !== "SP"),
     [guias]
   );
+  const processando = useMemo(() => guias.filter((g) => g.status === "PROCESSANDO"), [guias]);
+  const guiasSp = useMemo(
+    () => guias.filter((g) => g.uf_favorecida === "SP" && !["EMITIDA", "LANCADO"].includes(g.status)),
+    [guias]
+  );
+  const emitidas = useMemo(() => guias.filter((g) => ["EMITIDA", "LANCADO"].includes(g.status)), [guias]);
 
-  async function handleUploadXml(files: FileList | null) {
-    if (!files || !files.length) return;
+  const filtradas = useMemo(() => {
+    const q = busca.trim().toLowerCase();
+    return guias.filter((g) => {
+      if (filtro === "PENDENTES" && !["PENDENTE_EMISSAO", "PROCESSANDO", "AGUARDANDO_DARE_SP"].includes(g.status)) return false;
+      if (filtro === "EMITIDAS" && !["EMITIDA", "LANCADO"].includes(g.status)) return false;
+      if (filtro === "ERROS" && g.status !== "ERRO") return false;
+      if (!q) return true;
+      return (
+        g.numero_nf.toLowerCase().includes(q) ||
+        g.dest_nome.toLowerCase().includes(q) ||
+        g.uf_favorecida.toLowerCase().includes(q)
+      );
+    });
+  }, [guias, filtro, busca]);
+
+  async function runAction(fn: () => Promise<void>) {
     setOcupado(true);
-    setStatusBanner({ msg: `Importando ${files.length} arquivo(s) XML/ZIP...`, tipo: "info" });
     try {
-      const res = await importarGnreXmls(Array.from(files), dtVenc);
-      setStatusBanner({
-        msg: `Importação concluída: ${res.importadas} guia(s) carregada(s)${res.erros ? `, ${res.erros} erro(s)` : ""}.`,
-        tipo: "ok",
-      });
-      await refetch();
+      await fn();
     } catch (err) {
-      setStatusBanner({ msg: err instanceof Error ? err.message : "Erro ao importar XML.", tipo: "erro" });
+      setStatusBanner({ msg: err instanceof Error ? err.message : "Erro na operação.", tipo: "erro" });
     } finally {
       setOcupado(false);
-      if (fileRef.current) fileRef.current.value = "";
     }
   }
 
@@ -56,7 +75,7 @@ export function GnreView({ tenantId }: { tenantId: string }) {
     if (!emitiveis.length) return;
     setOcupado(true);
     setProgressoPct(5);
-    setStatusBanner({ msg: `Enfileirando ${emitiveis.length} guia(s) na SEFAZ (fila assíncrona Onda 2)...`, tipo: "info" });
+    setStatusBanner({ msg: `Enfileirando ${emitiveis.length} guia(s) na SEFAZ (fila assíncrona)...`, tipo: "info" });
     try {
       const { job_id } = await emitirGnreAsync(
         emitiveis.map((g) => g.id),
@@ -90,45 +109,175 @@ export function GnreView({ tenantId }: { tenantId: string }) {
 
   return (
     <div className="space-y-4">
-      <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <input
-            ref={fileRef}
-            type="file"
-            multiple
-            accept=".xml,.zip"
-            className="hidden"
-            onChange={(e) => handleUploadXml(e.target.files)}
-          />
-          <button
-            type="button"
-            disabled={ocupado}
-            onClick={() => fileRef.current?.click()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
-          >
-            <FileUp className="w-3.5 h-3.5 text-emerald-600" />
-            Importar XML / .ZIP
-          </button>
+      {/* Hidden inputs */}
+      <input
+        ref={pdfMicrovixRef}
+        type="file"
+        accept=".pdf"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) {
+            runAction(async () => {
+              setStatusBanner({ msg: "Sincronizando NF-es do PDF Microvix B2C...", tipo: "info" });
+              const res = await sincronizarGnrePdfMicrovix(f, dtVenc);
+              setStatusBanner({ msg: res.mensagem || "PDF Microvix sincronizado com sucesso!", tipo: "ok" });
+              await refetch();
+            });
+          }
+          if (pdfMicrovixRef.current) pdfMicrovixRef.current.value = "";
+        }}
+      />
+      <input
+        ref={xmlRef}
+        type="file"
+        multiple
+        accept=".xml,.zip"
+        className="hidden"
+        onChange={(e) => {
+          const fl = e.target.files;
+          if (fl && fl.length) {
+            runAction(async () => {
+              const res = await importarGnreXmls(Array.from(fl), dtVenc);
+              setStatusBanner({
+                msg: `${res.importadas} guia(s) importada(s)${res.erros ? ` • ${res.erros} erro(s)` : ""}.`,
+                tipo: "ok",
+              });
+              await refetch();
+            });
+          }
+          if (xmlRef.current) xmlRef.current.value = "";
+        }}
+      />
+      <input
+        ref={retornoSpRef}
+        type="file"
+        accept=".zip,.pdf"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) {
+            runAction(async () => {
+              const res = await importarRetornoDareSp(f);
+              setStatusBanner({ msg: res.mensagem || "Retorno DARE-SP importado e lançado no CP!", tipo: "ok" });
+              await refetch();
+              queryClient.invalidateQueries({ queryKey: ["titulos", tenantId] });
+            });
+          }
+          if (retornoSpRef.current) retornoSpRef.current.value = "";
+        }}
+      />
 
-          <input
-            type="date"
-            value={dtVenc}
-            onChange={(e) => setDtVenc(e.target.value)}
-            className="text-xs rounded-lg border border-slate-300 px-3 py-2"
-          />
+      {/* Toolbar enxuta */}
+      <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={ocupado}
+              onClick={() => pdfMicrovixRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5 text-emerald-400" />
+              Carregar PDF Microvix
+            </button>
 
-          <button
-            type="button"
-            disabled={ocupado || !emitiveis.length}
-            onClick={handleEmitirAsync}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
-          >
-            <Zap className="w-3.5 h-3.5" />
-            Emitir Pendentes ({emitiveis.length})
-          </button>
+            <button
+              type="button"
+              disabled={ocupado}
+              onClick={() => xmlRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+            >
+              <FileUp className="w-3.5 h-3.5 text-emerald-600" />
+              XML / .ZIP
+            </button>
+
+            <input
+              type="date"
+              value={dtVenc}
+              onChange={(e) => setDtVenc(e.target.value)}
+              className="text-xs rounded-lg border border-slate-300 px-2.5 py-2"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={ocupado || !emitiveis.length}
+              onClick={handleEmitirAsync}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+            >
+              <Zap className="w-3.5 h-3.5" />
+              Emitir ({emitiveis.length})
+            </button>
+
+            {processando.length > 0 && (
+              <button
+                type="button"
+                disabled={ocupado}
+                onClick={() =>
+                  runAction(async () => {
+                    const res = await consultarProcessandoGnre(processando.map((g) => g.id));
+                    setStatusBanner({
+                      msg: `Consulta SEFAZ: ${res.emitidas?.length || 0} emitida(s), ${res.erros?.length || 0} erro(s).`,
+                      tipo: "ok",
+                    });
+                    await refetch();
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+              >
+                Consultar ({processando.length})
+              </button>
+            )}
+
+            {guiasSp.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  disabled={ocupado}
+                  onClick={() =>
+                    runAction(async () => {
+                      await baixarLoteSpXml(guiasSp.map((g) => g.id), dtVenc);
+                      setStatusBanner({ msg: `Lote XML SP gerado para ${guiasSp.length} guia(s).`, tipo: "ok" });
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <FileCode2 className="w-3.5 h-3.5" />
+                  XML SP ({guiasSp.length})
+                </button>
+                <button
+                  type="button"
+                  disabled={ocupado}
+                  onClick={() => retornoSpRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Retorno SP
+                </button>
+              </>
+            )}
+
+            {emitidas.length > 0 && (
+              <button
+                type="button"
+                disabled={ocupado}
+                onClick={() =>
+                  runAction(async () => {
+                    await baixarPacoteGnreZip(emitidas.map((g) => g.id));
+                    setStatusBanner({ msg: `Pacote .ZIP baixado com ${emitidas.length} guia(s) + DANFEs.`, tipo: "ok" });
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Pacote .ZIP
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
           <div className="flex items-center bg-slate-100 p-1 rounded-lg">
             {(["PENDENTES", "EMITIDAS", "ERROS", "TODAS"] as const).map((f) => (
               <button
@@ -143,14 +292,45 @@ export function GnreView({ tenantId }: { tenantId: string }) {
               </button>
             ))}
           </div>
-          <button
-            type="button"
-            onClick={() => refetch()}
-            disabled={isFetching}
-            className="p-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? "animate-spin" : ""}`} />
-          </button>
+
+          <div className="flex items-center gap-2">
+            <div className="relative w-56">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="search"
+                value={busca}
+                onChange={(e) => setBusca(e.target.value)}
+                placeholder="Buscar NF, cliente ou UF..."
+                className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded-lg border border-slate-300"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (window.confirm("Zerar guias pendentes/erro da fila?")) {
+                  runAction(async () => {
+                    await limparFilaGnre();
+                    setStatusBanner({ msg: "Fila limpa com sucesso.", tipo: "ok" });
+                    await refetch();
+                  });
+                }
+              }}
+              title="Zerar fila pendente"
+              className="p-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => refetch()}
+              disabled={isFetching}
+              className="p-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? "animate-spin" : ""}`} />
+            </button>
+          </div>
         </div>
       </div>
 
