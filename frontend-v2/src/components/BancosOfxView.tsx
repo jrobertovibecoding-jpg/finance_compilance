@@ -1,13 +1,16 @@
 import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, FileUp, RefreshCw, Sparkles, Unlink } from "lucide-react";
+import { CheckCircle2, FileUp, Link2, RefreshCw, Sparkles, Unlink, X } from "lucide-react";
 import {
+  conciliarGrupoOfx,
   deduplicarExtrato,
   desvincularExtratoTx,
   fetchExtratoTransacoes,
+  fetchTitulos,
   importarOfxArquivo,
 } from "../lib/api";
-import { formatBRL, formatDateBR } from "../lib/format";
+import { formatBRL, formatDateBR, isTituloAberto } from "../lib/format";
+import type { ExtratoTxItem } from "../types/api";
 
 export function BancosOfxView({ tenantId }: { tenantId: string }) {
   const queryClient = useQueryClient();
@@ -16,10 +19,22 @@ export function BancosOfxView({ tenantId }: { tenantId: string }) {
   const [banner, setBanner] = useState<{ tipo: "ok" | "erro"; texto: string } | null>(null);
   const [importando, setImportando] = useState(false);
 
+  // Modal Conciliar N:1
+  const [txConciliar, setTxConciliar] = useState<ExtratoTxItem | null>(null);
+  const [titulosMarcados, setTitulosMarcados] = useState<Set<string>>(new Set());
+  const [buscaModal, setBuscaModal] = useState("");
+
   const { data: itens = [], isLoading, isFetching, refetch } = useQuery({
     queryKey: ["extrato-ofx", tenantId],
     queryFn: fetchExtratoTransacoes,
     staleTime: 20_000,
+  });
+
+  const { data: todosTitulos = [] } = useQuery({
+    queryKey: ["titulos", tenantId],
+    queryFn: fetchTitulos,
+    enabled: txConciliar !== null,
+    staleTime: 30_000,
   });
 
   const dedupMut = useMutation({
@@ -36,6 +51,18 @@ export function BancosOfxView({ tenantId }: { tenantId: string }) {
       queryClient.invalidateQueries({ queryKey: ["extrato-ofx", tenantId] });
       queryClient.invalidateQueries({ queryKey: ["titulos", tenantId] });
     },
+  });
+
+  const conciliarMut = useMutation({
+    mutationFn: conciliarGrupoOfx,
+    onSuccess: (res) => {
+      setBanner({ tipo: "ok", texto: `Conciliado com sucesso (${res.qtd_titulos} título(s) baixado(s)).` });
+      setTxConciliar(null);
+      setTitulosMarcados(new Set());
+      queryClient.invalidateQueries({ queryKey: ["extrato-ofx", tenantId] });
+      queryClient.invalidateQueries({ queryKey: ["titulos", tenantId] });
+    },
+    onError: (e) => setBanner({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao conciliar." }),
   });
 
   async function handleUploadOfx(files: FileList | null) {
@@ -76,6 +103,26 @@ export function BancosOfxView({ tenantId }: { tenantId: string }) {
     });
   }, [itens, filtro]);
 
+  const candidatosConciliacao = useMemo(() => {
+    if (!txConciliar) return [];
+    const q = buscaModal.trim().toLowerCase();
+    const alvoVal = Math.abs(txConciliar.valor);
+    return todosTitulos
+      .filter((t) => isTituloAberto(t.status))
+      .filter((t) => {
+        if (!q) return true;
+        return t.favorecido.toLowerCase().includes(q) || t.doc.toLowerCase().includes(q) || t.descricao.toLowerCase().includes(q);
+      })
+      .sort((a, b) => Math.abs(a.valor - alvoVal) - Math.abs(b.valor - alvoVal))
+      .slice(0, 60);
+  }, [todosTitulos, txConciliar, buscaModal]);
+
+  const somaMarcados = useMemo(() => {
+    return todosTitulos
+      .filter((t) => titulosMarcados.has(t.id))
+      .reduce((acc, t) => acc + Number(t.valor || 0), 0);
+  }, [todosTitulos, titulosMarcados]);
+
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -95,13 +142,7 @@ export function BancosOfxView({ tenantId }: { tenantId: string }) {
 
       <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <input
-            ref={fileRef}
-            type="file"
-            accept=".ofx,.OFX"
-            className="hidden"
-            onChange={(e) => handleUploadOfx(e.target.files)}
-          />
+          <input ref={fileRef} type="file" accept=".ofx,.OFX" className="hidden" onChange={(e) => handleUploadOfx(e.target.files)} />
           <button
             type="button"
             disabled={importando}
@@ -206,7 +247,7 @@ export function BancosOfxView({ tenantId }: { tenantId: string }) {
                       )}
                     </td>
                     <td className="px-4 py-2.5 text-right whitespace-nowrap">
-                      {tx.conciliado && (
+                      {tx.conciliado ? (
                         <button
                           type="button"
                           onClick={() => desvincMut.mutate(tx.id)}
@@ -214,6 +255,19 @@ export function BancosOfxView({ tenantId }: { tenantId: string }) {
                         >
                           <Unlink className="w-3 h-3" />
                           Desvincular
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTxConciliar(tx);
+                            setTitulosMarcados(new Set());
+                            setBuscaModal("");
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-700 cursor-pointer"
+                        >
+                          <Link2 className="w-3 h-3" />
+                          Conciliar
                         </button>
                       )}
                     </td>
@@ -224,6 +278,120 @@ export function BancosOfxView({ tenantId }: { tenantId: string }) {
           </div>
         )}
       </div>
+
+      {/* Modal Conciliação Assistida N:1 */}
+      {txConciliar && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-2xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="bg-slate-900 px-5 py-4 flex items-center justify-between text-white">
+              <div>
+                <h2 className="text-sm font-bold">Conciliação Assistida (N:1)</h2>
+                <p className="text-xs text-slate-300">
+                  {formatDateBR(txConciliar.data)} • {txConciliar.memo} •{" "}
+                  <strong className="text-emerald-400">{formatBRL(Math.abs(txConciliar.valor))}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTxConciliar(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3">
+              <input
+                type="search"
+                value={buscaModal}
+                onChange={(e) => setBuscaModal(e.target.value)}
+                placeholder="Filtrar títulos em aberto (ordenados pelo valor mais próximo)..."
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              />
+
+              <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl">
+                {candidatosConciliacao.map((t) => {
+                  const marcado = titulosMarcados.has(t.id);
+                  const exato = Math.abs(t.valor - Math.abs(txConciliar.valor)) < 0.02;
+                  return (
+                    <label
+                      key={t.id}
+                      className={`px-3 py-2.5 flex items-center justify-between gap-3 text-xs cursor-pointer hover:bg-slate-50 ${
+                        marcado ? "bg-emerald-50/60" : ""
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={marcado}
+                          onChange={() =>
+                            setTitulosMarcados((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(t.id)) next.delete(t.id);
+                              else next.add(t.id);
+                              return next;
+                            })
+                          }
+                          className="rounded border-slate-300"
+                        />
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-900 truncate">
+                            {t.favorecido}{" "}
+                            {exato && (
+                              <span className="ml-1 rounded bg-emerald-100 text-emerald-800 px-1.5 py-0.5 text-[10px]">
+                                Valor Exato
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            Doc {t.doc || "—"} • Venc {formatDateBR(t.vencimento)}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="font-bold tabular-nums text-slate-900 shrink-0">{formatBRL(t.valor)}</span>
+                    </label>
+                  );
+                })}
+              </div>
+
+              <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div>
+                  Selecionados: <strong>{formatBRL(somaMarcados)}</strong> • Diferença:{" "}
+                  <strong className={Math.abs(Math.abs(txConciliar.valor) - somaMarcados) < 0.02 ? "text-emerald-700" : "text-amber-700"}>
+                    {formatBRL(Math.abs(txConciliar.valor) - somaMarcados)}
+                  </strong>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setTxConciliar(null)}
+                    className="px-3 py-2 rounded-lg border border-slate-300 font-semibold text-slate-700 cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={titulosMarcados.size === 0 || conciliarMut.isPending}
+                    onClick={() =>
+                      conciliarMut.mutate({
+                        titulo_ids: Array.from(titulosMarcados),
+                        extrato_tx_id: txConciliar.id,
+                        extrato_fitid: txConciliar.fitid,
+                        extrato_valor: Math.abs(txConciliar.valor),
+                        extrato_data: txConciliar.data,
+                        extrato_memo: txConciliar.memo,
+                      })
+                    }
+                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold cursor-pointer"
+                  >
+                    {conciliarMut.isPending ? "Conciliando..." : `Confirmar Vínculo (${titulosMarcados.size})`}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

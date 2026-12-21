@@ -14,12 +14,14 @@ import {
   Plus,
   Repeat,
   Send,
+  Settings,
   ShieldCheck,
   ShoppingCart,
   TrendingUp,
   User,
   Users,
 } from "lucide-react";
+import { AdminCadastrosView } from "./components/AdminCadastrosView";
 import { BancosOfxView } from "./components/BancosOfxView";
 import { ContasAPagarView } from "./components/ContasAPagarView";
 import { ContasAReceberView } from "./components/ContasAReceberView";
@@ -52,7 +54,8 @@ type ActiveTab =
   | "retencoes"
   | "pessoal"
   | "vnda"
-  | "jobs";
+  | "jobs"
+  | "admin";
 
 const PAGE_META: Record<ActiveTab, { title: string; subtitle: string }> = {
   "contas-a-pagar": {
@@ -106,6 +109,10 @@ const PAGE_META: Record<ActiveTab, { title: string; subtitle: string }> = {
   jobs: {
     title: "Fila de Jobs (Assíncrono)",
     subtitle: "Monitor em tempo real da fila PostgreSQL com RLS estrito",
+  },
+  admin: {
+    title: "Cadastros & Auditoria",
+    subtitle: "Fornecedores, Contas Bancárias, Centros de Custo e Trilha de Auditoria",
   },
 };
 
@@ -225,10 +232,15 @@ export function App() {
           {navBtn("jobs", "Fila de Jobs (Async)", Activity)}
 
           <div className="px-2.5 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+            Administração
+          </div>
+          {navBtn("admin", "Cadastros & Auditoria", Settings)}
+
+          <div className="px-2.5 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
             ERP Clássico
           </div>
           <a
-            href="/"
+            href="/classic"
             className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white transition-colors"
           >
             <span>Abrir Versão Clássica</span>
@@ -297,6 +309,7 @@ export function App() {
             {activeTab === "pessoal" && <PessoalDpView tenantId={tenantId} />}
             {activeTab === "vnda" && <VndaAuditoriaView tenantId={tenantId} />}
             {activeTab === "jobs" && <JobsMonitorView tenantId={tenantId} />}
+            {activeTab === "admin" && <AdminCadastrosView tenantId={tenantId} />}
           </ErrorBoundary>
         </main>
       </div>

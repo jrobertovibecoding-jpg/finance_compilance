@@ -218,6 +218,17 @@ def api_info():
 
 @app.get("/")
 def root():
+    dist_v2 = _resolver_frontend_v2_dir()
+    if dist_v2 is not None:
+        return FileResponse(
+            dist_v2 / "index.html",
+            media_type="text/html",
+            headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                "Pragma": "no-cache",
+                "Expires": "0",
+            },
+        )
     if FRONTEND_DIR is not None:
         return FileResponse(
             FRONTEND_DIR / "index.html",
@@ -234,6 +245,16 @@ def root():
         "status": "online",
         "docs": "/docs" if ENABLE_API_DOCS else None,
     }
+
+
+@app.get("/classic")
+def frontend_classic():
+    return _servir_asset_pwa("index.html", "text/html")
+
+
+@app.get("/favicon.ico")
+def pwa_favicon_ico():
+    return _servir_asset_pwa("favicon.png", "image/png", fallback="icon-192.png")
 
 
 @app.get("/index.html")

@@ -25,3 +25,15 @@ def test_frontend_v2_spa_serving_e_protecao_path_traversal(client):
     r_trav = client.get("/v2/../../backend/requirements.txt")
     assert r_trav.status_code in (404, 200)
     assert "fastapi" not in r_trav.text.lower()
+
+    # Raiz "/" promove v2 e "/classic" mantém versão clássica acessível
+    r_main = client.get("/")
+    assert r_main.status_code == 200
+    assert "JR FinCloud v2" in r_main.text
+
+    r_classic = client.get("/classic")
+    assert r_classic.status_code == 200
+    assert "text/html" in r_classic.headers.get("content-type", "")
+
+    r_ico = client.get("/favicon.ico")
+    assert r_ico.status_code == 200

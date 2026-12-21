@@ -766,3 +766,117 @@ export async function fetchFluxoCaixaDiario(
   if (!resp.ok) throw new Error(await parseError(resp));
   return resp.json();
 }
+
+export async function conciliarGrupoOfx(payload: {
+  titulo_ids: string[];
+  extrato_tx_id: string;
+  extrato_fitid: string;
+  extrato_valor: number;
+  extrato_data: string;
+  extrato_memo: string;
+  tipo_diferenca?: string;
+}): Promise<{ qtd_titulos: number }> {
+  const resp = await apiFetch("/api/v2/erp/conciliar-grupo", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function importarDreReceitas(file: File, competencia: string): Promise<{ receitas?: unknown[] }> {
+  const fd = new FormData();
+  fd.append("arquivo", file);
+  fd.append("competencia", competencia);
+  fd.append("salvar_automatico", "true");
+  const resp = await apiFetch("/api/v2/relatorios/dre-receitas/importar", {
+    method: "POST",
+    body: fd,
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function salvarDreReceitaManual(item: {
+  competencia: string;
+  canal_loja: string;
+  receita_bruta: number;
+  deducoes_devolucoes?: number;
+  taxas_adquirente?: number;
+}): Promise<void> {
+  const resp = await apiFetch("/api/v2/relatorios/dre-receitas", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ itens: [{ ...item, origem: "MANUAL" }] }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function fetchFornecedores(): Promise<Array<{ id: string; razao_social: string; cnpj_cpf: string; forma_pgto_padrao?: string; pix_chave?: string; dados_banco?: string }>> {
+  const resp = await apiFetch("/api/v2/erp/fornecedores");
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const data = await resp.json();
+  const rows = Array.isArray(data) ? data : data?.fornecedores || [];
+  return rows.map((f: Record<string, unknown>) => ({
+    id: String(f.id ?? ""),
+    razao_social: String(f.razao_social ?? f.nome ?? ""),
+    cnpj_cpf: String(f.cnpj_cpf ?? f.cnpj ?? ""),
+    forma_pgto_padrao: f.forma_pgto ? String(f.forma_pgto) : undefined,
+    pix_chave: f.pix_chave ? String(f.pix_chave) : undefined,
+    dados_banco: f.dados_banco ? String(f.dados_banco) : undefined,
+  }));
+}
+
+export async function salvarFornecedor(payload: {
+  nome: string;
+  cnpj: string;
+  forma_pgto?: string;
+  pix_chave?: string;
+  dados_banco?: string;
+}): Promise<void> {
+  const resp = await apiFetch("/api/v2/erp/fornecedores", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function salvarContaBancaria(payload: {
+  banco_codigo: string;
+  banco_nome?: string;
+  agencia: string;
+  conta: string;
+  dac?: string;
+}): Promise<void> {
+  const resp = await apiFetch("/api/v2/erp/contas-bancarias", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function fetchCentrosCusto(): Promise<Array<{ id: string; codigo: string; nome: string; bloco?: string; responsavel?: string; orcamento_mensal?: number }>> {
+  const resp = await apiFetch("/api/v2/centros-custo");
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const data = await resp.json();
+  return Array.isArray(data) ? data : data?.centros_custo || [];
+}
+
+export async function criarCentroCusto(payload: { codigo: string; nome: string }): Promise<void> {
+  const resp = await apiFetch("/api/v2/centros-custo", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function fetchAuditLogs(): Promise<Array<{ id: string; usuario_email: string; acao: string; entidade: string; entidade_id: string; ip_origem?: string; criado_em: string }>> {
+  const resp = await apiFetch("/api/v2/audit-logs?limit=80");
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const data = await resp.json();
+  return Array.isArray(data?.logs) ? data.logs : [];
+}

@@ -97,7 +97,7 @@ export function LoginView({ onSuccess }: LoginViewProps) {
               <ShieldCheck className="w-3.5 h-3.5" />
               Sessão segura JWT + RLS
             </span>
-            <a href="/" className="text-slate-600 hover:text-emerald-700 underline">
+            <a href="/classic" className="text-slate-600 hover:text-emerald-700 underline">
               Voltar à versão clássica
             </a>
           </div>
