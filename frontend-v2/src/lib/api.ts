@@ -6,6 +6,7 @@ import type {
   DocumentoEntradaPayload,
   DreGerencialData,
   ExtratoTxItem,
+  FluxoCaixaResponse,
   FolhaDpLote,
   GnreGuiaItem,
   GuiaRetencaoAnalisada,
@@ -751,4 +752,17 @@ export async function excluirVndaAuditoria(auditoriaId: string): Promise<void> {
     method: "DELETE",
   });
   if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function fetchFluxoCaixaDiario(
+  dias: number,
+  saldoInicial?: number
+): Promise<FluxoCaixaResponse> {
+  const params = new URLSearchParams({ dias: String(dias) });
+  if (saldoInicial !== undefined && Number.isFinite(saldoInicial)) {
+    params.set("saldo_inicial", String(saldoInicial));
+  }
+  const resp = await apiFetch(`/api/v2/receber/fluxo-caixa-diario?${params.toString()}`);
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
 }

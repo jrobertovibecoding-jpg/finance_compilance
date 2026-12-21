@@ -16,6 +16,7 @@ import {
   Send,
   ShieldCheck,
   ShoppingCart,
+  TrendingUp,
   User,
   Users,
 } from "lucide-react";
@@ -25,6 +26,7 @@ import { ContasAReceberView } from "./components/ContasAReceberView";
 import { DreGerencialView } from "./components/DreGerencialView";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { FixasRecorrenciasView } from "./components/FixasRecorrenciasView";
+import { FluxoCaixaView } from "./components/FluxoCaixaView";
 import { GnreView } from "./components/GnreView";
 import { JobsMonitorView } from "./components/JobsMonitorView";
 import { LancarDespesaModal } from "./components/LancarDespesaModal";
@@ -40,6 +42,7 @@ import type { AuthSession } from "./types/api";
 type ActiveTab =
   | "contas-a-pagar"
   | "contas-a-receber"
+  | "fluxo-caixa"
   | "remessa-cnab"
   | "bancos-ofx"
   | "fixas"
@@ -59,6 +62,10 @@ const PAGE_META: Record<ActiveTab, { title: string; subtitle: string }> = {
   "contas-a-receber": {
     title: "Contas a Receber",
     subtitle: "Previsão de recebíveis, adquirentes e baixas de caixa",
+  },
+  "fluxo-caixa": {
+    title: "Fluxo de Caixa Diário",
+    subtitle: "Projeção 30/60/90 dias cruzando Contas a Receber, Contas a Pagar e Saldo Bancário",
   },
   "remessa-cnab": {
     title: "Remessa Bancária CNAB 240",
@@ -197,6 +204,7 @@ export function App() {
           </div>
           {navBtn("contas-a-pagar", "Contas a Pagar", CreditCard)}
           {navBtn("contas-a-receber", "Contas a Receber", DollarSign)}
+          {navBtn("fluxo-caixa", "Fluxo de Caixa Diário", TrendingUp)}
           {navBtn("remessa-cnab", "Remessa CNAB 240", Send)}
           {navBtn("bancos-ofx", "Bancos & OFX", Landmark)}
           {navBtn("fixas", "Fixas & Recorrências", Repeat)}
@@ -278,6 +286,7 @@ export function App() {
           <ErrorBoundary key={`${tenantId}-${activeTab}`}>
             {activeTab === "contas-a-pagar" && <ContasAPagarView tenantId={tenantId} />}
             {activeTab === "contas-a-receber" && <ContasAReceberView tenantId={tenantId} />}
+            {activeTab === "fluxo-caixa" && <FluxoCaixaView tenantId={tenantId} />}
             {activeTab === "remessa-cnab" && <RemessaCnabView tenantId={tenantId} />}
             {activeTab === "bancos-ofx" && <BancosOfxView tenantId={tenantId} />}
             {activeTab === "fixas" && <FixasRecorrenciasView tenantId={tenantId} />}

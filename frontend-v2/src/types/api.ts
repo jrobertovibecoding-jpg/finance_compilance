@@ -360,3 +360,26 @@ export interface VndaAuditoriasResponse {
     lancadas_cp: number;
   };
 }
+
+export interface FluxoCaixaLinha {
+  data: string;
+  entradas: number;
+  entradas_realizadas: number;
+  saidas: number;
+  saidas_pagas: number;
+  resultado_dia: number;
+  saldo_acumulado: number;
+}
+
+export interface FluxoCaixaResponse {
+  periodo: { data_ini: string; data_fim: string; dias: number };
+  resumo: {
+    saldo_inicial: number;
+    total_entradas: number;
+    total_saidas: number;
+    saldo_final_projetado: number;
+    menor_saldo: number;
+    dias_negativos: number;
+  };
+  linhas: FluxoCaixaLinha[];
+}
