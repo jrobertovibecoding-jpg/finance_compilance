@@ -1304,6 +1304,150 @@ def parse_fatura_soc_exames_pdf(pdf_bytes: bytes, filename: str = "") -> dict[st
     }
 
 
+def parse_aviso_recibo_ferias_pdf(pdf_bytes: bytes, filename: str = "") -> list[dict[str, Any]]:
+    """
+    Lê PDFs de 'AVISO E RECIBO DE FÉRIAS' (Domínio Sistemas / DP — 1 colaborador por página),
+    agrupando os colaboradores por filial/empresa com categoria '21409 - Férias'.
+    """
+    paginas = _extrair_texto_paginas_pdf(pdf_bytes)
+    if not paginas:
+        return []
+
+    termos_ignorar_nome = {
+        "SALVADOR",
+        "CIENTE",
+        "RECIBO DE FERIAS",
+        "AVISO E RECIBO DE FERIAS",
+        "AVISO PREVIO DE FERIAS",
+        "NOTIFICACAO",
+        "PERIODOS",
+        "BASE PARA CALCULO",
+        "PROVENTOS E DESCONTOS",
+    }
+
+    por_filial: dict[str, dict[str, Any]] = {}
+
+    for txt in paginas:
+        if not txt or not txt.strip():
+            continue
+        up = _sem_acento_up(txt)
+        if "RECIBO DE FERIAS" not in up and "AVISO PREVIO DE FERIAS" not in up:
+            continue
+
+        m_cnpj = re.search(r"(\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})", txt)
+        cnpj = m_cnpj.group(1) if m_cnpj else ""
+
+        m_emp = re.search(r"Recebi\s+da\s+firma\s+([^,\n]+)", txt, re.IGNORECASE)
+        empresa_txt = m_emp.group(1).strip() if m_emp else ""
+        if not empresa_txt:
+            m_emp2 = re.search(r"((?:LALUA|SOLAR|BOAH)[^\n,]+)", txt, re.IGNORECASE)
+            empresa_txt = m_emp2.group(1).strip() if m_emp2 else ""
+
+        filial_label, ccusto = _inferir_filial_nome_arquivo(f"{empresa_txt} {filename}", cnpj)
+        eh_solar = "solar" in filial_label.lower() or re.sub(r"\D", "", cnpj).startswith("26607445")
+
+        m_liq = (
+            re.search(r"TOTAL\s+L[ÍI]QUIDO:\s*([\d\.,]+)", txt, re.IGNORECASE)
+            or re.search(r"import[âa]ncia\s+(?:l[íi]quida\s+)?de\s+R\$\s*([\d\.,]+)", txt, re.IGNORECASE)
+        )
+        liquido = _br_float(m_liq.group(1)) if m_liq else 0.0
+        if liquido <= 0:
+            continue
+
+        m_prov = re.search(r"TOTAL\s+DOS\s+PROVENTOS:\s*([\d\.,]+)", txt, re.IGNORECASE)
+        m_desc = re.search(r"TOTAL\s+DOS\s+DESCONTOS:\s*([\d\.,]+)", txt, re.IGNORECASE)
+        proventos = _br_float(m_prov.group(1)) if m_prov else liquido
+        descontos = _br_float(m_desc.group(1)) if m_desc else round(max(0.0, proventos - liquido), 2)
+
+        nome = ""
+        m_nome_sig = re.search(
+            r"(?:^|\n)\s*([A-ZÁÀÃÂÉÊÍÓÔÕÚÇ][A-ZÁÀÃÂÉÊÍÓÔÕÚÇ\s\.]{4,}?)\s+(?:LALUA|SOLAR|BOAH)\b",
+            txt,
+        )
+        if m_nome_sig:
+            nome = re.sub(r"\s+", " ", m_nome_sig.group(1)).strip(" .-")
+        if not nome:
+            for ln in reversed(txt.splitlines()):
+                s = re.sub(r"\s+", " ", ln).strip(" .-_")
+                s_up = _sem_acento_up(s)
+                if (
+                    len(s) >= 6
+                    and len(s.split()) >= 2
+                    and not re.search(r"\d", s)
+                    and s == s.upper()
+                    and s_up not in termos_ignorar_nome
+                    and "LALUA" not in s_up
+                    and "SOLAR" not in s_up
+                    and "LTDA" not in s_up
+                ):
+                    nome = s
+                    break
+        if not nome:
+            continue
+
+        m_dt = re.search(r"Data:\s*(\d{2})/(\d{2})/(20\d{2})", txt, re.IGNORECASE)
+        m_gozo = re.search(
+            r"(\d{2}/\d{2}/20\d{2})\s+A\s+(\d{2}/\d{2}/20\d{2})\s*=\s*(\d+)\s*Dias?",
+            txt,
+            re.IGNORECASE,
+        )
+        competencia = ""
+        if m_dt:
+            competencia = f"{m_dt.group(2)}/{m_dt.group(3)}"
+        elif m_gozo:
+            competencia = m_gozo.group(1)[3:]
+
+        obs_ferias = (
+            f"Férias {m_gozo.group(1)} a {m_gozo.group(2)} ({m_gozo.group(3)}d)"
+            if m_gozo
+            else "Férias"
+        )
+
+        grupo = por_filial.get(filial_label)
+        if grupo is None:
+            grupo = {
+                "arquivo": filename,
+                "tipo_pdf": "RECIBO_FERIAS",
+                "filial": filial_label,
+                "ccusto": ccusto,
+                "eh_solar": eh_solar,
+                "cnpj": cnpj,
+                "competencia": competencia,
+                "categoria": "21409 - Férias",
+                "colaboradores": [],
+                "total_liquido": 0.0,
+                "total_fgts": 0.0,
+                "_vistos": set(),
+            }
+            por_filial[filial_label] = grupo
+
+        chave_nome = _sem_acento_up(nome)
+        if chave_nome in grupo["_vistos"]:
+            continue
+        grupo["_vistos"].add(chave_nome)
+        if competencia and not grupo["competencia"]:
+            grupo["competencia"] = competencia
+
+        grupo["colaboradores"].append({
+            "nome": nome,
+            "cpf": "",
+            "filial": ccusto,
+            "proventos": proventos,
+            "descontos": descontos,
+            "liquido": liquido,
+            "fgts": 0.0,
+            "observacao": obs_ferias,
+        })
+
+    lotes: list[dict[str, Any]] = []
+    for g in por_filial.values():
+        g.pop("_vistos", None)
+        if g["colaboradores"]:
+            g["total_liquido"] = round(sum(c["liquido"] for c in g["colaboradores"]), 2)
+            lotes.append(g)
+    return lotes
+
+
 def parse_pacote_folha_dp(raw_bytes: bytes, filename: str) -> list[dict[str, Any]]:
     """
     Recebe um .ZIP (com PDFs de Folha OU Boletos + Relatórios de Transporte/Alimentação + Exames SOC + NFs)
@@ -1311,12 +1455,27 @@ def parse_pacote_folha_dp(raw_bytes: bytes, filename: str) -> list[dict[str, Any
     """
     extratos: dict[str, dict[str, Any]] = {}
     liquidos_fb: dict[str, dict[str, Any]] = {}
+    ferias_lotes: dict[str, dict[str, Any]] = {}
     boletos_dp: list[dict[str, Any]] = []
     relatorios_apoio: list[dict[str, Any]] = []
     reversoes_ticket: list[dict[str, Any]] = []
     nfs_escaneadas: list[dict[str, str]] = []
 
     def _processar_pdf(b: bytes, fname: str):
+        lotes_ferias = parse_aviso_recibo_ferias_pdf(b, fname)
+        if lotes_ferias:
+            for lf in lotes_ferias:
+                atual = ferias_lotes.get(lf["filial"])
+                if atual is None:
+                    ferias_lotes[lf["filial"]] = lf
+                else:
+                    vistos = {_sem_acento_up(c["nome"]) for c in atual["colaboradores"]}
+                    for c in lf["colaboradores"]:
+                        if _sem_acento_up(c["nome"]) not in vistos:
+                            atual["colaboradores"].append(c)
+                            vistos.add(_sem_acento_up(c["nome"]))
+                    atual["total_liquido"] = round(sum(c["liquido"] for c in atual["colaboradores"]), 2)
+            return
         low = fname.lower()
         if "extrato" in low:
             res = parse_extrato_mensal_pdf(b, fname)
@@ -1469,6 +1628,7 @@ def parse_pacote_folha_dp(raw_bytes: bytes, filename: str) -> list[dict[str, Any
     for fil, res in liquidos_fb.items():
         if fil not in extratos:
             resultado.append(res)
+    resultado.extend(ferias_lotes.values())
     resultado.extend(boletos_dp)
 
     resultado.sort(key=lambda x: (1 if x["eh_solar"] else 0, x["tipo_pdf"], x["filial"]))

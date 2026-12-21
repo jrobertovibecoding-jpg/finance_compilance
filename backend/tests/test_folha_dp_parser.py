@@ -610,3 +610,62 @@ def test_editar_titulo_atualiza_historico_e_categoria_sem_corromper_tipo_doc(cli
     forns = client.get("/api/v2/erp/fornecedores", headers=hdr).json()["fornecedores"]
     solar_forn = next(f for f in forns if f["cnpj_cpf"] == "26607445000128")
     assert solar_forn["razao_social"] == "SOLAR SERVICOS DE APOIO ADMINISTRATIVO LTDA"
+
+
+def test_parse_aviso_recibo_ferias_pdf_multipagina():
+    import io
+    from reportlab.pdfgen import canvas
+    from app.core.folha_dp_parser import parse_pacote_folha_dp
+
+    paginas_dados = [
+        ("ADRIANA SOARES OLIVEIRA SANTOS", "837,51", "62,81", "774,70", None),
+        ("ALEX FERREIRA SANTOS", "1.407,10", "561,07", "846,03", "PROVISAO DESC. EMP. CRED. TRAB. FERIAS: 455,54 D"),
+        ("AMARILDO FERREIRA DOS ANJOS", "1.420,63", "106,54", "1.314,09", None),
+        ("DANIELLE TEIXEIRA DA SILVA", "952,64", "71,44", "881,20", None),
+        ("EMILE BRANDAO DO NASCIMENTO", "879,38", "65,95", "813,43", None),
+        ("JANICLEIDE OLIVEIRA SILVA", "1.155,55", "86,66", "1.068,89", None),
+        ("RUTH FERREIRA SANTOS", "1.540,16", "115,51", "1.424,65", None),
+    ]
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf)
+    for nome, prov, desc, liq, extra in paginas_dados:
+        y = 800
+        linhas = [
+            "AVISO E RECIBO DE FÉRIAS",
+            "AVISO PRÉVIO DE FÉRIAS",
+            "27/12/2025 A 26/12/2026 28/12/2026 A 06/01/2027 = 10 Dias",
+            nome,
+        ]
+        if extra:
+            linhas.append(extra)
+        linhas.extend([
+            f"Recebi da firma LALUA COMERCIO DE MODAS LTDA - MATRIZ, estabelecida a RUA R MARECHAL ANDREA, 82 em SALVADOR a importância de R$ {liq}",
+            f"TOTAL DOS PROVENTOS: {prov} P",
+            f"TOTAL DOS DESCONTOS: {desc} D",
+            f"TOTAL LIQUIDO: {liq} P",
+            "RECIBO DE FÉRIAS",
+            "Data: 18/12/2026",
+            f"{nome} LALUA COMERCIO DE MODAS LTDA - MATRIZ",
+            nome,
+        ])
+        for ln in linhas:
+            c.drawString(40, y, ln)
+            y -= 16
+        c.showPage()
+    c.save()
+
+    lotes = parse_pacote_folha_dp(buf.getvalue(), "FERIAS_MATRIZ.pdf")
+    assert len(lotes) == 1
+    lote = lotes[0]
+    assert lote["tipo_pdf"] == "RECIBO_FERIAS"
+    assert lote["filial"] == "LALUA - Matriz"
+    assert lote["ccusto"] == "Boah - Matriz"
+    assert lote["categoria"] == "21409 - Férias"
+    assert lote["competencia"] == "12/2026"
+    assert len(lote["colaboradores"]) == 7
+    assert lote["total_liquido"] == 7122.99
+    mapa = {col["nome"]: col["liquido"] for col in lote["colaboradores"]}
+    assert mapa["ADRIANA SOARES OLIVEIRA SANTOS"] == 774.70
+    assert mapa["ALEX FERREIRA SANTOS"] == 846.03
+    assert mapa["RUTH FERREIRA SANTOS"] == 1424.65
