@@ -1,0 +1,202 @@
+import type { AuthSession, BackgroundJob, TenantInfo, TituloCompat } from "../types/api";
+
+let _accessToken = "";
+let _refreshInFlight: Promise<AuthSession | null> | null = null;
+
+export function setAccessToken(token: string) {
+  _accessToken = token || "";
+}
+
+export function getAccessToken(): string {
+  return _accessToken;
+}
+
+export function generateIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `idem-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+async function parseError(resp: Response): Promise<string> {
+  try {
+    const data = await resp.json();
+    if (typeof data?.detail === "string") return data.detail;
+    if (Array.isArray(data?.detail) && data.detail[0]?.msg) return String(data.detail[0].msg);
+  } catch {
+    // ignore
+  }
+  return `Erro HTTP ${resp.status}`;
+}
+
+export async function refreshSession(): Promise<AuthSession | null> {
+  if (_refreshInFlight) return _refreshInFlight;
+  _refreshInFlight = (async () => {
+    try {
+      const resp = await fetch("/api/v2/auth/refresh", {
+        method: "POST",
+        credentials: "include",
+        cache: "no-store",
+      });
+      if (!resp.ok) return null;
+      const data = await resp.json();
+      if (!data?.access_token) return null;
+      setAccessToken(data.access_token);
+      const workspaces = await fetchWorkspaces(data.access_token);
+      return {
+        accessToken: data.access_token,
+        usuario: data.usuario || { id: "", nome: "Usuário", email: "" },
+        tenant: data.tenant || workspaces[0] || null,
+        workspaces,
+      };
+    } catch {
+      return null;
+    } finally {
+      _refreshInFlight = null;
+    }
+  })();
+  return _refreshInFlight;
+}
+
+export async function loginV2(email: string, senha: string): Promise<AuthSession> {
+  const resp = await fetch("/api/v2/auth/login", {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, senha }),
+  });
+  if (!resp.ok) {
+    throw new Error(await parseError(resp));
+  }
+  const data = await resp.json();
+  if (!data?.access_token) {
+    throw new Error("Resposta de autenticação inválida.");
+  }
+  setAccessToken(data.access_token);
+  const workspaces = await fetchWorkspaces(data.access_token);
+  return {
+    accessToken: data.access_token,
+    usuario: data.usuario || { id: "", nome: email, email },
+    tenant: data.tenant || workspaces[0] || null,
+    workspaces,
+  };
+}
+
+export async function logoutV2(): Promise<void> {
+  try {
+    await fetch("/api/v2/auth/logout", {
+      method: "POST",
+      credentials: "include",
+    });
+  } finally {
+    setAccessToken("");
+  }
+}
+
+async function fetchWorkspaces(token: string): Promise<TenantInfo[]> {
+  try {
+    const resp = await fetch("/api/v2/auth/workspaces", {
+      headers: { Authorization: `Bearer ${token}` },
+      credentials: "include",
+    });
+    if (!resp.ok) return [];
+    const data = await resp.json();
+    const list = Array.isArray(data) ? data : data?.workspaces || [];
+    return list.map((w: Record<string, unknown>) => ({
+      id: String(w.tenant_id || w.id || ""),
+      nome: String(w.nome || w.nome_fantasia || w.razao_social || "Workspace"),
+      cnpj: w.cnpj ? String(w.cnpj) : null,
+      role: w.role ? String(w.role) : undefined,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function switchWorkspace(tenantId: string): Promise<AuthSession> {
+  const resp = await apiFetch("/api/v2/auth/switch-tenant", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ tenant_id: tenantId }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const data = await resp.json();
+  setAccessToken(data.access_token);
+  const workspaces = await fetchWorkspaces(data.access_token);
+  return {
+    accessToken: data.access_token,
+    usuario: data.usuario || { id: "", nome: "Usuário", email: "" },
+    tenant: data.tenant || workspaces.find((w) => w.id === tenantId) || null,
+    workspaces,
+  };
+}
+
+export async function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  const buildHeaders = () => {
+    const h = new Headers(init.headers || {});
+    if (_accessToken) h.set("Authorization", `Bearer ${_accessToken}`);
+    return h;
+  };
+
+  let resp = await fetch(input, {
+    ...init,
+    credentials: "include",
+    headers: buildHeaders(),
+  });
+
+  if (resp.status === 401) {
+    const refreshed = await refreshSession();
+    if (refreshed?.accessToken) {
+      resp = await fetch(input, {
+        ...init,
+        credentials: "include",
+        headers: buildHeaders(),
+      });
+    }
+  }
+  return resp;
+}
+
+export async function fetchTitulos(): Promise<TituloCompat[]> {
+  const resp = await apiFetch("/api/v2/erp/titulos");
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const data = await resp.json();
+  const rows = Array.isArray(data) ? data : data?.titulos || [];
+  return rows.map((t: Record<string, unknown>) => ({
+    id: String(t.id ?? t.id_ref ?? ""),
+    doc: String(t.doc ?? t.numero_documento ?? ""),
+    tipo: String(t.tipo ?? t.tipo_documento ?? ""),
+    favorecido: String(t.favorecido ?? t.fornecedor ?? ""),
+    cnpj: String(t.cnpj ?? t.cpf_cnpj ?? ""),
+    descricao: String(t.descricao ?? t.historico ?? ""),
+    plano: t.plano ? String(t.plano) : undefined,
+    ccusto: t.ccusto ? String(t.ccusto) : undefined,
+    meio_pgto: t.meio_pgto ? String(t.meio_pgto) : undefined,
+    vencimento: String(t.vencimento ?? t.data_vencimento ?? "").slice(0, 10),
+    emissao: t.emissao ? String(t.emissao).slice(0, 10) : undefined,
+    valor: Number(t.valor ?? t.valor_liquido ?? 0),
+    valor_bruto: t.valor_bruto !== undefined ? Number(t.valor_bruto) : undefined,
+    status: String(t.status ?? "ABERTO").toUpperCase(),
+    conciliado: Boolean(t.conciliado),
+    data_pagamento: t.data_pagamento ? String(t.data_pagamento).slice(0, 10) : null,
+  }));
+}
+
+export async function baixarTitulo(id: string): Promise<void> {
+  const resp = await apiFetch(`/api/v2/erp/titulos/${encodeURIComponent(id)}/baixa`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Idempotency-Key": generateIdempotencyKey(),
+    },
+    body: JSON.stringify({ data_pagamento: new Date().toISOString().slice(0, 10) }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function fetchJobs(): Promise<BackgroundJob[]> {
+  const resp = await apiFetch("/api/v2/jobs?limit=30");
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const data = await resp.json();
+  return Array.isArray(data?.jobs) ? data.jobs : [];
+}

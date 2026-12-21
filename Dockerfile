@@ -1,3 +1,11 @@
+FROM node:22-alpine AS frontend_v2_builder
+
+WORKDIR /fe
+COPY frontend-v2/package*.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend-v2/ ./
+RUN npm run build
+
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -20,6 +28,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY --chown=appuser:appgroup backend/ .
 COPY --chown=appuser:appgroup frontend/ ./frontend/
+COPY --from=frontend_v2_builder --chown=appuser:appgroup /fe/dist ./frontend-v2/dist
 RUN mkdir -p /app/data && chown -R appuser:appgroup /app/data
 
 USER appuser

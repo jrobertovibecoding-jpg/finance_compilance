@@ -155,6 +155,40 @@ _CANDIDATOS_FRONTEND = [
 ]
 FRONTEND_DIR = next((p for p in _CANDIDATOS_FRONTEND if (p / "index.html").exists()), None)
 
+_CANDIDATOS_FRONTEND_V2 = [
+    BASE_DIR / "frontend-v2" / "dist",
+    BASE_DIR.parent / "frontend-v2" / "dist",
+]
+
+
+def _resolver_frontend_v2_dir():
+    return next((p for p in _CANDIDATOS_FRONTEND_V2 if (p / "index.html").exists()), None)
+
+
+@app.get("/v2")
+@app.get("/v2/{full_path:path}")
+def frontend_v2_spa(full_path: str = ""):
+    dist_dir = _resolver_frontend_v2_dir()
+    if dist_dir is None:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Frontend v2 (React/TS) ainda não compilado neste ambiente."},
+        )
+    if full_path:
+        alvo = (dist_dir / full_path).resolve()
+        try:
+            alvo.relative_to(dist_dir.resolve())
+        except ValueError:
+            return JSONResponse(status_code=404, content={"detail": "Arquivo não encontrado."})
+        if alvo.is_file():
+            headers = {"Cache-Control": "public, max-age=31536000, immutable"} if "/assets/" in f"/{full_path}" else None
+            return FileResponse(alvo, headers=headers)
+    return FileResponse(
+        dist_dir / "index.html",
+        media_type="text/html",
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+    )
+
 
 def _servir_asset_pwa(filename: str, media_type: str, fallback: str | None = None):
     if FRONTEND_DIR is None:

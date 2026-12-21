@@ -1,0 +1,41 @@
+const brlFormatter = new Intl.NumberFormat("pt-BR", {
+  style: "currency",
+  currency: "BRL",
+});
+
+export function formatBRL(value: number): string {
+  return brlFormatter.format(Number.isFinite(value) ? value : 0);
+}
+
+export function formatDateBR(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const clean = iso.slice(0, 10);
+  const parts = clean.split("-");
+  if (parts.length !== 3) return iso;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+}
+
+export function todayISO(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export function addDaysISO(baseIso: string, days: number): string {
+  const [y, m, d] = baseIso.split("-").map(Number);
+  const dt = new Date(y, m - 1, d + days);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+}
+
+export function endOfMonthISO(baseIso: string): string {
+  const [y, m] = baseIso.split("-").map(Number);
+  const dt = new Date(y, m, 0);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+}
+
+export function isTituloAberto(status: string): boolean {
+  const s = (status || "").toUpperCase();
+  return s === "ABERTO" || s === "PENDENTE" || s === "PARCIAL";
+}
