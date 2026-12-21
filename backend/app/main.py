@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 import logging
+import time
 import uuid
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -19,6 +20,7 @@ from .core.config import (
 )
 from .core.database import get_connection, init_db
 from .core.idempotency import idempotency_http_middleware
+from .core.observability import anotar_contexto_sentry, configurar_observabilidade, sentry_esta_ativo
 from .core.security import obter_usuario_logado
 from .db.models import CertificadoDigital, SefazDocumentoDFe, TituloItem
 from .db.session import get_engine
@@ -31,6 +33,7 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S",
 )
+configurar_observabilidade()
 logger = logging.getLogger("jrfincloud.main")
 
 _PAGE_CSP = (
@@ -80,7 +83,7 @@ app.add_middleware(
     allow_credentials=not allow_all_origins,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-Tenant-Id", "Idempotency-Key", "X-Request-Id", "Accept"],
-    expose_headers=["X-Request-Id", "X-Idempotency-Replayed"],
+    expose_headers=["X-Request-Id", "X-Process-Time-Ms", "X-Idempotency-Replayed"],
 )
 
 
@@ -91,10 +94,15 @@ async def _idempotency_middleware(request: Request, call_next):
 
 @app.middleware("http")
 async def security_headers_middleware(request: Request, call_next):
+    t0 = time.perf_counter()
     request_id = (request.headers.get("X-Request-Id") or uuid.uuid4().hex)[:64]
     request.state.request_id = request_id
+    path = request.url.path
+    anotar_contexto_sentry(request_id, path, request.method)
     response: Response = await call_next(request)
+    dur_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     response.headers["X-Request-Id"] = request_id
+    response.headers["X-Process-Time-Ms"] = str(dur_ms)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
@@ -104,10 +112,20 @@ async def security_headers_middleware(request: Request, call_next):
     if ENV == "production" or proto == "https":
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
 
-    path = request.url.path
     if path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
         response.headers["Content-Security-Policy"] = _API_CSP
+        extra_log = {
+            "request_id": request_id,
+            "method": request.method,
+            "path": path,
+            "status_code": response.status_code,
+            "duration_ms": dur_ms,
+        }
+        if response.status_code >= 500:
+            logger.error("HTTP %s %s -> %s (%.1fms)", request.method, path, response.status_code, dur_ms, extra=extra_log)
+        elif response.status_code >= 400 or dur_ms >= 1500.0:
+            logger.warning("HTTP %s %s -> %s (%.1fms)", request.method, path, response.status_code, dur_ms, extra=extra_log)
     elif path not in ("/docs", "/redoc", "/openapi.json"):
         response.headers["Content-Security-Policy"] = _PAGE_CSP
 
@@ -286,4 +304,43 @@ def health_check():
         return JSONResponse(
             status_code=503,
             content={"status": "unhealthy", "service": "jr-fincloud-api", "db": "error"},
+        )
+
+
+@app.get("/health/deep")
+def health_check_deep():
+    """Diagnóstico detalhado para observabilidade: dialeto SQL, revisão Alembic, latência e Sentry."""
+    t0 = time.perf_counter()
+    try:
+        eng = get_engine()
+        dialect = eng.dialect.name
+        alembic_rev = None
+        with eng.connect() as sa_conn:
+            sa_conn.execute(text("SELECT 1"))
+            try:
+                row = sa_conn.execute(text("SELECT version_num FROM alembic_version LIMIT 1")).fetchone()
+                alembic_rev = row[0] if row else None
+            except Exception:
+                alembic_rev = None
+        db_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        return {
+            "status": "healthy",
+            "service": "jr-fincloud-api",
+            "version": VERSION,
+            "env": ENV,
+            "db": {
+                "status": "ok",
+                "dialect": dialect,
+                "alembic_revision": alembic_rev,
+                "latency_ms": db_ms,
+            },
+            "observability": {
+                "sentry_enabled": sentry_esta_ativo(),
+            },
+        }
+    except Exception as exc:
+        logger.error("Healthcheck profundo falhou: %s", exc)
+        return JSONResponse(
+            status_code=503,
+            content={"status": "unhealthy", "service": "jr-fincloud-api", "error": "db_unreachable"},
         )

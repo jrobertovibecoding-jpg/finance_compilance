@@ -2,9 +2,9 @@ name: JR FinCloud CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, staging ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, staging ]
 
 jobs:
   security-and-tests:
@@ -26,39 +26,98 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Instalar dependências do backend e pytest
+      - name: Instalar dependências do backend, pytest e ruff
         run: |
           python -m pip install --upgrade pip
-          pip install -r backend/requirements.txt pytest httpx
+          pip install -r backend/requirements.txt pytest httpx ruff
+
+      - name: Lint estático Python (erros fatais e nomes indefinidos)
+        run: ruff check backend/app --select E9,F63,F7,F82
 
       - name: Validar compilação Python
         run: python -m compileall backend/app scripts/migrar_sqlite_para_postgres_saas.py
 
-      - name: Testar migração Alembic limpa
+      - name: Testar migração Alembic limpa (SQLite)
         env:
           TESTING: "1"
           DATABASE_URL: sqlite:///./ci_alembic_test.db
         run: alembic -c backend/alembic.ini upgrade head
 
-      - name: Configurar Node.js e validar sintaxe JS do frontend
+      - name: Configurar Node.js e validar sintaxe de todo o frontend JS
         uses: actions/setup-node@v4
         with:
           node-version: "20"
 
-      - name: Validar bloco script de frontend/index.html
+      - name: Validar todos os módulos frontend/*.js e scripts inline de frontend/index.html
         run: |
-          python -c "
-          import re, subprocess, tempfile, os
-          with open('frontend/index.html', 'r', encoding='utf-8') as f:
-              html = f.read()
-          scripts = re.findall(r'<script>(.*?)</script>', html, re.S)
-          with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False, encoding='utf-8') as tf:
-              tf.write('\n'.join(scripts))
-              tpath = tf.name
-          res = subprocess.run(['node', '--check', tpath])
-          os.unlink(tpath)
-          raise SystemExit(res.returncode)
+          node -e "
+          const fs = require('fs'), path = require('path'), vm = require('vm');
+          for (const f of fs.readdirSync('frontend').filter(x => x.endsWith('.js'))) {
+            const p = path.join('frontend', f);
+            new vm.Script(fs.readFileSync(p, 'utf8'), { filename: p });
+            console.log('OK', p);
+          }
+          const html = fs.readFileSync('frontend/index.html', 'utf8');
+          let idx = 0;
+          for (const m of html.matchAll(/<script(?:\s+[^>]*)?>([\s\S]*?)<\/script>/gi)) {
+            if (m[1].trim()) {
+              idx++;
+              new vm.Script(m[1], { filename: 'frontend/index.html#script-' + idx });
+            }
+          }
+          console.log('OK inline scripts:', idx);
           "
 
-      - name: Executar suíte completa pytest
+      - name: Executar suíte completa pytest (SQLite)
         run: pytest -v backend/tests
+
+  postgres-rls-integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: jr_owner
+          POSTGRES_PASSWORD: jr_ci_password
+          POSTGRES_DB: jr_fincloud_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependências
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt pytest httpx
+
+      - name: Aplicar todas as migrations Alembic no PostgreSQL 16 (incluindo políticas RLS)
+        env:
+          TESTING: "1"
+          DATABASE_URL: postgresql://jr_owner:jr_ci_password@localhost:5432/jr_fincloud_ci
+        run: alembic -c backend/alembic.ini upgrade head
+
+      - name: Validar políticas RLS ativas e testes críticos contra PostgreSQL 16
+        env:
+          TESTING: "1"
+          DATABASE_URL: postgresql://jr_owner:jr_ci_password@localhost:5432/jr_fincloud_ci
+        run: |
+          python -c "
+          import os, psycopg
+          with psycopg.connect(os.environ['DATABASE_URL']) as conn:
+              rows = conn.execute(\"SELECT tablename FROM pg_tables WHERE schemaname='public' AND rowsecurity = true\").fetchall()
+              assert len(rows) >= 5, f'RLS deveria estar ativo nas tabelas multi-tenant, encontrado: {rows}'
+              print('PostgreSQL 16 RLS ativo em', len(rows), 'tabelas.')
+          "
+          pytest -v backend/tests/test_observability_onda1.py

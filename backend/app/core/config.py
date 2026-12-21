@@ -90,3 +90,8 @@ STORAGE_BUCKET = os.getenv("STORAGE_BUCKET", "jr-fincloud-docs").strip()
 STORAGE_ACCESS_KEY_ID = os.getenv("STORAGE_ACCESS_KEY_ID", "").strip()
 STORAGE_SECRET_ACCESS_KEY = os.getenv("STORAGE_SECRET_ACCESS_KEY", "").strip()
 STORAGE_REGION = os.getenv("STORAGE_REGION", "auto").strip()
+
+# Observabilidade & Telemetria (Onda 1 Nota 10)
+SENTRY_DSN = os.getenv("SENTRY_DSN", "").strip()
+SENTRY_TRACES_SAMPLE_RATE = float(os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0.1"))
+LOG_JSON = os.getenv("LOG_JSON", "true" if ENV == "production" else "false").strip().lower() == "true"

@@ -94,6 +94,18 @@ def set_rls_context(db: Session, tenant_id: str) -> None:
         db.execute(text("SELECT set_config('app.current_tenant_id', :tid, true)"), {"tid": str(tenant_id)})
 
 
+def commit_com_rls(db: Session, tenant_id: str) -> None:
+    """Executa commit intermediário e restaura SET LOCAL app.current_tenant_id no PostgreSQL."""
+    db.commit()
+    set_rls_context(db, tenant_id)
+
+
+def rollback_com_rls(db: Session, tenant_id: str) -> None:
+    """Desfaz transação abortada e restaura SET LOCAL app.current_tenant_id no PostgreSQL."""
+    db.rollback()
+    set_rls_context(db, tenant_id)
+
+
 @contextmanager
 def db_session_scope() -> Generator[Session, None, None]:
     SessionLocal = get_sessionmaker()
