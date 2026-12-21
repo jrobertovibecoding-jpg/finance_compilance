@@ -17,7 +17,8 @@ export function OrcamentoGestorView({ tenantId }: { tenantId: string }) {
     staleTime: 30_000,
   });
 
-  const abas = data?.resumo_abas || [];
+  const abas = Array.isArray(data?.resumo_abas) ? data.resumo_abas : [];
+  const painelMes = data?.painel?.mes;
 
   return (
     <div className="space-y-5">
@@ -57,6 +58,16 @@ export function OrcamentoGestorView({ tenantId }: { tenantId: string }) {
               </button>
             ))}
           </div>
+
+          {gestorAtivo !== "Visão Geral" && (
+            <button
+              type="button"
+              onClick={() => setGestorAtivo("Visão Geral")}
+              className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-semibold cursor-pointer"
+            >
+              Filtro: {gestorAtivo} ×
+            </button>
+          )}
         </div>
 
         <button
@@ -70,6 +81,40 @@ export function OrcamentoGestorView({ tenantId }: { tenantId: string }) {
         </button>
       </div>
 
+      {painelMes && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs border-l-4 border-l-slate-800">
+            <div className="text-[11px] font-semibold uppercase text-slate-500">
+              {gestorAtivo} — Total Mês ({data?.mes_label})
+            </div>
+            <div className="mt-1 text-xl font-bold text-slate-900 tabular-nums">
+              {formatBRL(modo === "PREVISTO" ? painelMes.total.previsto : painelMes.total.realizado)}
+            </div>
+            <div className="text-xs text-slate-500 mt-0.5">
+              Orçado: {formatBRL(painelMes.total.orcado)}
+            </div>
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs border-l-4 border-l-blue-600">
+            <div className="text-[11px] font-semibold uppercase text-slate-500">Despesas Fixas</div>
+            <div className="mt-1 text-xl font-bold text-slate-900 tabular-nums">
+              {formatBRL(modo === "PREVISTO" ? painelMes.fixas.previsto : painelMes.fixas.realizado)}
+            </div>
+            <div className="text-xs text-slate-500 mt-0.5">
+              Orçado: {formatBRL(painelMes.fixas.orcado)}
+            </div>
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs border-l-4 border-l-emerald-600">
+            <div className="text-[11px] font-semibold uppercase text-slate-500">Despesas Variáveis</div>
+            <div className="mt-1 text-xl font-bold text-slate-900 tabular-nums">
+              {formatBRL(modo === "PREVISTO" ? painelMes.variaveis.previsto : painelMes.variaveis.realizado)}
+            </div>
+            <div className="text-xs text-slate-500 mt-0.5">
+              Orçado: {formatBRL(painelMes.variaveis.orcado)}
+            </div>
+          </div>
+        </div>
+      )}
+
       {isLoading ? (
         <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-sm text-slate-500">
           Carregando orçamento por gestor...
@@ -77,10 +122,12 @@ export function OrcamentoGestorView({ tenantId }: { tenantId: string }) {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {abas.map((aba) => {
-            const tot = aba.mes.total;
-            const gasto = modo === "PREVISTO" ? tot.previsto : tot.realizado;
-            const pct = modo === "PREVISTO" ? tot.pct_prev : tot.pct_real;
-            const estourou = tot.orcado > 0 && gasto > tot.orcado;
+            const orcadoMes = Number(aba.orcado_mes || 0);
+            const gastoMes = Number(modo === "PREVISTO" ? aba.previsto_mes : aba.realizado_mes) || 0;
+            const orcadoAno = Number(aba.orcado_ano || 0);
+            const gastoAno = Number(modo === "PREVISTO" ? aba.previsto_ano : aba.realizado_ano) || 0;
+            const pct = orcadoMes > 0 ? Math.round((gastoMes / orcadoMes) * 1000) / 10 : 0;
+            const estourou = orcadoMes > 0 && gastoMes > orcadoMes;
             const ativo = gestorAtivo === aba.gestor;
             return (
               <div
@@ -108,12 +155,12 @@ export function OrcamentoGestorView({ tenantId }: { tenantId: string }) {
                 <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
                   <div>
                     <div className="text-[11px] text-slate-500">Orçado Mês</div>
-                    <div className="font-bold text-slate-900 tabular-nums">{formatBRL(tot.orcado)}</div>
+                    <div className="font-bold text-slate-900 tabular-nums">{formatBRL(orcadoMes)}</div>
                   </div>
                   <div className="text-right">
                     <div className="text-[11px] text-slate-500">{modo === "PREVISTO" ? "Comprometido" : "Realizado"}</div>
                     <div className={`font-bold tabular-nums ${estourou ? "text-red-700" : "text-emerald-700"}`}>
-                      {formatBRL(gasto)}
+                      {formatBRL(gastoMes)}
                     </div>
                   </div>
                 </div>
@@ -125,9 +172,9 @@ export function OrcamentoGestorView({ tenantId }: { tenantId: string }) {
                   />
                 </div>
 
-                <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-500">
-                  <span>Fixas: {formatBRL(modo === "PREVISTO" ? aba.mes.fixas.previsto : aba.mes.fixas.realizado)}</span>
-                  <span>Variáveis: {formatBRL(modo === "PREVISTO" ? aba.mes.variaveis.previsto : aba.mes.variaveis.realizado)}</span>
+                <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-500 tabular-nums">
+                  <span>Ano Orçado: {formatBRL(orcadoAno)}</span>
+                  <span>Ano Gasto: {formatBRL(gastoAno)}</span>
                 </div>
               </div>
             );

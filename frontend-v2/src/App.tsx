@@ -23,6 +23,7 @@ import { BancosOfxView } from "./components/BancosOfxView";
 import { ContasAPagarView } from "./components/ContasAPagarView";
 import { ContasAReceberView } from "./components/ContasAReceberView";
 import { DreGerencialView } from "./components/DreGerencialView";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { FixasRecorrenciasView } from "./components/FixasRecorrenciasView";
 import { GnreView } from "./components/GnreView";
 import { JobsMonitorView } from "./components/JobsMonitorView";
@@ -274,18 +275,20 @@ export function App() {
         </header>
 
         <main className="flex-1 p-6 max-w-7xl w-full mx-auto">
-          {activeTab === "contas-a-pagar" && <ContasAPagarView tenantId={tenantId} />}
-          {activeTab === "contas-a-receber" && <ContasAReceberView tenantId={tenantId} />}
-          {activeTab === "remessa-cnab" && <RemessaCnabView tenantId={tenantId} />}
-          {activeTab === "bancos-ofx" && <BancosOfxView tenantId={tenantId} />}
-          {activeTab === "fixas" && <FixasRecorrenciasView tenantId={tenantId} />}
-          {activeTab === "orcamento" && <OrcamentoGestorView tenantId={tenantId} />}
-          {activeTab === "dre" && <DreGerencialView tenantId={tenantId} />}
-          {activeTab === "gnre" && <GnreView tenantId={tenantId} />}
-          {activeTab === "retencoes" && <RetencoesView tenantId={tenantId} />}
-          {activeTab === "pessoal" && <PessoalDpView tenantId={tenantId} />}
-          {activeTab === "vnda" && <VndaAuditoriaView tenantId={tenantId} />}
-          {activeTab === "jobs" && <JobsMonitorView tenantId={tenantId} />}
+          <ErrorBoundary key={`${tenantId}-${activeTab}`}>
+            {activeTab === "contas-a-pagar" && <ContasAPagarView tenantId={tenantId} />}
+            {activeTab === "contas-a-receber" && <ContasAReceberView tenantId={tenantId} />}
+            {activeTab === "remessa-cnab" && <RemessaCnabView tenantId={tenantId} />}
+            {activeTab === "bancos-ofx" && <BancosOfxView tenantId={tenantId} />}
+            {activeTab === "fixas" && <FixasRecorrenciasView tenantId={tenantId} />}
+            {activeTab === "orcamento" && <OrcamentoGestorView tenantId={tenantId} />}
+            {activeTab === "dre" && <DreGerencialView tenantId={tenantId} />}
+            {activeTab === "gnre" && <GnreView tenantId={tenantId} />}
+            {activeTab === "retencoes" && <RetencoesView tenantId={tenantId} />}
+            {activeTab === "pessoal" && <PessoalDpView tenantId={tenantId} />}
+            {activeTab === "vnda" && <VndaAuditoriaView tenantId={tenantId} />}
+            {activeTab === "jobs" && <JobsMonitorView tenantId={tenantId} />}
+          </ErrorBoundary>
         </main>
       </div>
 

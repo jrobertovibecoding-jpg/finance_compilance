@@ -144,6 +144,16 @@ export interface OrcamentoResumoAba {
   };
 }
 
+export interface OrcamentoResumoAbaItem {
+  gestor: string;
+  orcado_mes: number;
+  previsto_mes: number;
+  realizado_mes: number;
+  orcado_ano: number;
+  previsto_ano: number;
+  realizado_ano: number;
+}
+
 export interface OrcamentoPainelData {
   ano: number;
   mes: number;
@@ -154,7 +164,7 @@ export interface OrcamentoPainelData {
   receita_bruta_mes: number;
   receita_bruta_ano: number;
   painel: OrcamentoResumoAba;
-  resumo_abas: OrcamentoResumoAba[];
+  resumo_abas: OrcamentoResumoAbaItem[];
 }
 
 export interface GnreGuiaItem {
