@@ -1,11 +1,15 @@
 import type {
   AuthSession,
   BackgroundJob,
+  ContaBancariaItem,
   DocumentoEntradaPayload,
   DreGerencialData,
+  ExtratoTxItem,
   GnreGuiaItem,
   OrcamentoPainelData,
+  PrevisaoItem,
   ReceberResponse,
+  RemessaPreviewResponse,
   TenantInfo,
   TituloCompat,
 } from "../types/api";
@@ -319,4 +323,128 @@ export async function emitirGnreAsync(
   });
   if (!resp.ok) throw new Error(await parseError(resp));
   return resp.json();
+}
+
+export async function fetchContasBancarias(): Promise<ContaBancariaItem[]> {
+  const resp = await apiFetch("/api/v2/erp/contas-bancarias");
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const data = await resp.json();
+  return Array.isArray(data?.contas) ? data.contas : Array.isArray(data) ? data : [];
+}
+
+export async function previewRemessaCnab(params: {
+  conta_bancaria_id?: string;
+  data_pagamento?: string;
+  todos_pendentes: boolean;
+}): Promise<RemessaPreviewResponse> {
+  const resp = await apiFetch("/api/v2/erp/remessa/preview", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function baixarArquivoRemessa(
+  endpoint: "/api/v2/erp/remessa/gerar" | "/api/v2/erp/remessa/itau-planilha-salarios",
+  payload: Record<string, unknown>,
+  fallbackFilename: string
+): Promise<void> {
+  const resp = await apiFetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const blob = await resp.blob();
+  const cd = resp.headers.get("Content-Disposition") || "";
+  const match = cd.match(/filename="?([^"]+)"?/i);
+  const filename = match ? match[1] : fallbackFilename;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export async function fetchExtratoTransacoes(): Promise<ExtratoTxItem[]> {
+  const resp = await apiFetch("/api/v2/erp/extrato-transacoes");
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const data = await resp.json();
+  return Array.isArray(data?.itens) ? data.itens : [];
+}
+
+export async function importarOfxArquivo(file: File): Promise<{ total_debitos_ofx: number; novas_transacoes: number; conciliados_automaticos?: number }> {
+  const fd = new FormData();
+  fd.append("arquivo", file);
+  const resp = await apiFetch("/api/v2/erp/conciliar-ofx", {
+    method: "POST",
+    body: fd,
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function deduplicarExtrato(): Promise<{ removidas: number; restantes: number }> {
+  const resp = await apiFetch("/api/v2/erp/extrato-transacoes/deduplicar", { method: "POST" });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function desvincularExtratoTx(txId: string): Promise<void> {
+  const resp = await apiFetch(`/api/v2/erp/extrato-transacoes/${encodeURIComponent(txId)}/desvincular`, {
+    method: "POST",
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function fetchPrevisoes(): Promise<PrevisaoItem[]> {
+  const resp = await apiFetch("/api/v2/erp/previsoes");
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const data = await resp.json();
+  return Array.isArray(data?.previsoes) ? data.previsoes : Array.isArray(data) ? data : [];
+}
+
+export async function criarPrevisao(payload: {
+  nome: string;
+  favorecido: string;
+  cnpj?: string;
+  mesRef: string;
+  vencimento: string;
+  valor: number;
+  ccusto: string;
+}): Promise<void> {
+  const resp = await apiFetch("/api/v2/erp/previsoes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function efetivarPrevisao(id: string, valorReal: number): Promise<void> {
+  const resp = await apiFetch(`/api/v2/erp/previsoes/${encodeURIComponent(id)}/efetivar`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ valor_real: valorReal }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function reabrirPrevisao(id: string): Promise<void> {
+  const resp = await apiFetch(`/api/v2/erp/previsoes/${encodeURIComponent(id)}/reabrir`, {
+    method: "POST",
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function excluirPrevisao(id: string): Promise<void> {
+  const resp = await apiFetch(`/api/v2/erp/previsoes/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
 }

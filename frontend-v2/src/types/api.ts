@@ -186,3 +186,73 @@ export interface BackgroundJob {
   iniciado_em: string | null;
   finalizado_em: string | null;
 }
+
+export interface ContaBancariaItem {
+  id: string;
+  banco_codigo: string;
+  banco_nome: string;
+  agencia: string;
+  conta: string;
+  dac: string;
+  convenio_sispag?: string;
+}
+
+export interface RemessaValidoItem {
+  id: string;
+  numero_doc: string;
+  fornecedor: string;
+  dt_vencimento: string;
+  valor: number;
+  tipo_lote: string;
+  rotulo_lote: string;
+  identificador_pgto: string;
+  filial: string;
+  categoria: string;
+  finalidade_itau_rotulo: string;
+}
+
+export interface RemessaRejeitadoItem {
+  id?: string;
+  numero_doc?: string;
+  fornecedor?: string;
+  valor?: number;
+  motivo?: string;
+}
+
+export interface RemessaPreviewResponse {
+  conta_configurada: boolean;
+  lotes: Array<{ tipo: string; rotulo: string; qtd: number; valor: number }>;
+  validos: RemessaValidoItem[];
+  rejeitados: RemessaRejeitadoItem[];
+  totais: {
+    qtd_validos: number;
+    qtd_rejeitados: number;
+    valor_total: number;
+  };
+}
+
+export interface ExtratoTxItem {
+  id: string;
+  fitid: string;
+  data: string;
+  memo: string;
+  valor: number;
+  conciliado: boolean;
+  titulo_id: string | null;
+  titulo_numero_id: string | null;
+  tipo: "TARIFA" | "DEBITO" | string;
+}
+
+export interface PrevisaoItem {
+  id: string;
+  nome: string;
+  favorecido: string;
+  cnpj: string;
+  mesRef: string;
+  vencimento: string;
+  valor: number;
+  tipoValor: string;
+  ccusto: string;
+  status: "PREVISAO" | "EFETIVADA" | string;
+  obs: string;
+}

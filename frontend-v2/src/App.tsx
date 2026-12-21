@@ -8,25 +8,34 @@ import {
   CreditCard,
   DollarSign,
   FileSpreadsheet,
+  Landmark,
   LogOut,
   PieChart,
   Plus,
+  Repeat,
+  Send,
   User,
 } from "lucide-react";
+import { BancosOfxView } from "./components/BancosOfxView";
 import { ContasAPagarView } from "./components/ContasAPagarView";
 import { ContasAReceberView } from "./components/ContasAReceberView";
 import { DreGerencialView } from "./components/DreGerencialView";
+import { FixasRecorrenciasView } from "./components/FixasRecorrenciasView";
 import { GnreView } from "./components/GnreView";
 import { JobsMonitorView } from "./components/JobsMonitorView";
 import { LancarDespesaModal } from "./components/LancarDespesaModal";
 import { LoginView } from "./components/LoginView";
 import { OrcamentoGestorView } from "./components/OrcamentoGestorView";
+import { RemessaCnabView } from "./components/RemessaCnabView";
 import { logoutV2, refreshSession, switchWorkspace } from "./lib/api";
 import type { AuthSession } from "./types/api";
 
 type ActiveTab =
   | "contas-a-pagar"
   | "contas-a-receber"
+  | "remessa-cnab"
+  | "bancos-ofx"
+  | "fixas"
   | "orcamento"
   | "dre"
   | "gnre"
@@ -40,6 +49,18 @@ const PAGE_META: Record<ActiveTab, { title: string; subtitle: string }> = {
   "contas-a-receber": {
     title: "Contas a Receber",
     subtitle: "Previsão de recebíveis, adquirentes e baixas de caixa",
+  },
+  "remessa-cnab": {
+    title: "Remessa Bancária CNAB 240",
+    subtitle: "Multi-Banco FEBRABAN (Boletos, Tributos, PIX e Folha C/C + Planilha Itaú RH)",
+  },
+  "bancos-ofx": {
+    title: "Bancos & Conciliação OFX",
+    subtitle: "Importação de extratos bancários, deduplicação e desvínculo",
+  },
+  fixas: {
+    title: "Fixas & Recorrências",
+    subtitle: "Previsões mensais com efetivação em um clique para Contas a Pagar",
   },
   orcamento: {
     title: "Orçamento por Gestor",
@@ -154,6 +175,9 @@ export function App() {
           </div>
           {navBtn("contas-a-pagar", "Contas a Pagar", CreditCard)}
           {navBtn("contas-a-receber", "Contas a Receber", DollarSign)}
+          {navBtn("remessa-cnab", "Remessa CNAB 240", Send)}
+          {navBtn("bancos-ofx", "Bancos & OFX", Landmark)}
+          {navBtn("fixas", "Fixas & Recorrências", Repeat)}
 
           <div className="px-2.5 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
             Controladoria & BI
@@ -228,6 +252,9 @@ export function App() {
         <main className="flex-1 p-6 max-w-7xl w-full mx-auto">
           {activeTab === "contas-a-pagar" && <ContasAPagarView tenantId={tenantId} />}
           {activeTab === "contas-a-receber" && <ContasAReceberView tenantId={tenantId} />}
+          {activeTab === "remessa-cnab" && <RemessaCnabView tenantId={tenantId} />}
+          {activeTab === "bancos-ofx" && <BancosOfxView tenantId={tenantId} />}
+          {activeTab === "fixas" && <FixasRecorrenciasView tenantId={tenantId} />}
           {activeTab === "orcamento" && <OrcamentoGestorView tenantId={tenantId} />}
           {activeTab === "dre" && <DreGerencialView tenantId={tenantId} />}
           {activeTab === "gnre" && <GnreView tenantId={tenantId} />}
