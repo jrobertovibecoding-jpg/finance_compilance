@@ -66,52 +66,8 @@ export function parseXmlFiscal(xmlText: string, fallbackDateIso: string): XmlFis
     throw new Error("Arquivo XML inválido ou corrompido.");
   }
 
-  const infNFe = firstEl(doc, "infNFe");
-  if (infNFe) {
-    const emit = firstEl(infNFe, "emit");
-    const ide = firstEl(infNFe, "ide");
-    const total = firstEl(infNFe, "ICMSTot");
-
-    const numeroDoc = textOf(ide, "nNF") || "0";
-    const emissaoRaw = textOf(ide, "dhEmi", "dEmi");
-    const dataEmissao = emissaoRaw ? emissaoRaw.slice(0, 10) : fallbackDateIso;
-    const favorecido = textOf(emit, "xNome", "xFant");
-    const cnpj = textOf(emit, "CNPJ", "CPF");
-    const valorBruto = numOf(textOf(total, "vNF", "vProd"));
-
-    const prods: string[] = [];
-    const dets = infNFe.getElementsByTagName("det");
-    for (let i = 0; i < Math.min(dets.length, 3); i++) {
-      const xp = textOf(dets[i], "xProd");
-      if (xp) prods.push(xp);
-    }
-    const extra = dets.length > 3 ? ` (+${dets.length - 3} itens)` : "";
-    const descricao = prods.length ? `Ref. NF-e ${numeroDoc}: ${prods.join("; ")}${extra}` : `NF-e ${numeroDoc}`;
-
-    const parcelas: XmlParcelaParsed[] = [];
-    const dups = infNFe.getElementsByTagName("dup");
-    for (let i = 0; i < dups.length; i++) {
-      const vDup = numOf(textOf(dups[i], "vDup"));
-      const dVenc = textOf(dups[i], "dVenc").slice(0, 10) || dataEmissao;
-      const nDup = textOf(dups[i], "nDup") || String(i + 1).padStart(3, "0");
-      if (vDup > 0) parcelas.push({ numero: nDup, vencimento: dVenc, valor: vDup });
-    }
-
-    return {
-      tipo_doc: "NFE",
-      numero_doc: numeroDoc,
-      data_emissao: dataEmissao,
-      vencimento: parcelas[0]?.vencimento || dataEmissao,
-      favorecido,
-      cnpj,
-      valor_bruto: valorBruto,
-      descricao,
-      impostos: [],
-      parcelas,
-    };
-  }
-
   // CT-e (Conhecimento de Transporte Eletrônico — Modelo 57, v3.00 / v4.00)
+  // IMPORTANTE: verificar CT-e ANTES de NF-e, pois o CT-e contém <infDoc><infNFe><chave>...</chave></infNFe> internamente!
   const infCte = firstEl(doc, "infCte", "infCTe");
   if (infCte) {
     const emit = firstEl(infCte, "emit");
@@ -160,6 +116,51 @@ export function parseXmlFiscal(xmlText: string, fallbackDateIso: string): XmlFis
       numero_doc: numeroDoc,
       data_emissao: dataEmissao,
       vencimento: parcelas[0]?.vencimento || dProg || dataEmissao,
+      favorecido,
+      cnpj,
+      valor_bruto: valorBruto,
+      descricao,
+      impostos: [],
+      parcelas,
+    };
+  }
+
+  const infNFe = firstEl(doc, "infNFe");
+  if (infNFe) {
+    const emit = firstEl(infNFe, "emit");
+    const ide = firstEl(infNFe, "ide");
+    const total = firstEl(infNFe, "ICMSTot");
+
+    const numeroDoc = textOf(ide, "nNF") || "0";
+    const emissaoRaw = textOf(ide, "dhEmi", "dEmi");
+    const dataEmissao = emissaoRaw ? emissaoRaw.slice(0, 10) : fallbackDateIso;
+    const favorecido = textOf(emit, "xNome", "xFant");
+    const cnpj = textOf(emit, "CNPJ", "CPF");
+    const valorBruto = numOf(textOf(total, "vNF", "vProd"));
+
+    const prods: string[] = [];
+    const dets = infNFe.getElementsByTagName("det");
+    for (let i = 0; i < Math.min(dets.length, 3); i++) {
+      const xp = textOf(dets[i], "xProd");
+      if (xp) prods.push(xp);
+    }
+    const extra = dets.length > 3 ? ` (+${dets.length - 3} itens)` : "";
+    const descricao = prods.length ? `Ref. NF-e ${numeroDoc}: ${prods.join("; ")}${extra}` : `NF-e ${numeroDoc}`;
+
+    const parcelas: XmlParcelaParsed[] = [];
+    const dups = infNFe.getElementsByTagName("dup");
+    for (let i = 0; i < dups.length; i++) {
+      const vDup = numOf(textOf(dups[i], "vDup"));
+      const dVenc = textOf(dups[i], "dVenc").slice(0, 10) || dataEmissao;
+      const nDup = textOf(dups[i], "nDup") || String(i + 1).padStart(3, "0");
+      if (vDup > 0) parcelas.push({ numero: nDup, vencimento: dVenc, valor: vDup });
+    }
+
+    return {
+      tipo_doc: "NFE",
+      numero_doc: numeroDoc,
+      data_emissao: dataEmissao,
+      vencimento: parcelas[0]?.vencimento || dataEmissao,
       favorecido,
       cnpj,
       valor_bruto: valorBruto,
