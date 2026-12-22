@@ -21,9 +21,17 @@ from ...db.models import (
 
 
 def extrair_ip(request: Request) -> str:
+    """Extrai o IP real considerando TRUSTED_PROXY_COUNT a partir da direita de X-Forwarded-For
+    para impedir spoofing de rate-limiting via cabeçalho forjado."""
+    import os
+
     xff = request.headers.get("x-forwarded-for", "").strip()
     if xff:
-        return xff.split(",")[0].strip()
+        parts = [p.strip() for p in xff.split(",") if p.strip()]
+        if parts:
+            trusted_hops = max(1, int(os.getenv("TRUSTED_PROXY_COUNT", "1")))
+            idx = max(0, len(parts) - trusted_hops)
+            return parts[idx]
     return request.client.host if request.client else "unknown"
 
 
@@ -75,6 +83,15 @@ def registrar_audit_v2(
     entidade_limpa = str(entidade or "")[:60]
     entidade_id_limpo = str(entidade_id or "")[:64]
     usuario_id = usuario.id if usuario else None
+
+    # Blindagem P0: serializa escrita na cadeia SHA-256 por tenant no PostgreSQL
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        from sqlalchemy import text as _sa_text
+
+        db.execute(
+            _sa_text("SELECT pg_advisory_xact_lock(hashtext(:tid))"),
+            {"tid": f"audit_chain:{tenant_id}"},
+        )
 
     ultimo = (
         db.query(AuditLog)

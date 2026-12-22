@@ -42,14 +42,24 @@ NFSE_ADN_URLS = {
 }
 
 
-def _get_fernet() -> Fernet:
-    seed = (
-        os.getenv("SEFAZ_CERT_SECRET", "").strip()
-        or os.getenv("JWT_SECRET_KEY", "").strip()
-        or SECRET_KEY
-    )
-    digest = hashlib.sha256(seed.encode("utf-8")).digest()
-    return Fernet(base64.urlsafe_b64encode(digest))
+def _get_fernet():
+    """Retorna MultiFernet com chave dedicada (APP_ENCRYPTION_KEYS / SEFAZ_CERT_SECRET)
+    e fallback somente de leitura para chaves legadas, permitindo rotação sem perda de dados."""
+    from cryptography.fernet import MultiFernet
+
+    seeds: list[str] = []
+    raw_keys = os.getenv("APP_ENCRYPTION_KEYS", "").strip()
+    if raw_keys:
+        seeds.extend([k.strip() for k in raw_keys.split(",") if k.strip()])
+    for env_name in ("SEFAZ_CERT_SECRET", "JWT_SECRET_KEY"):
+        val = os.getenv(env_name, "").strip()
+        if val and val not in seeds:
+            seeds.append(val)
+    if SECRET_KEY and SECRET_KEY not in seeds:
+        seeds.append(SECRET_KEY)
+
+    fernets = [Fernet(base64.urlsafe_b64encode(hashlib.sha256(s.encode("utf-8")).digest())) for s in seeds]
+    return fernets[0] if len(fernets) == 1 else MultiFernet(fernets)
 
 
 def criptografar_bytes(data: bytes) -> str:

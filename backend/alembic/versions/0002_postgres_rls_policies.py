@@ -7,7 +7,7 @@ Create Date: 2026-11-23
 from typing import Sequence, Union
 
 from alembic import op
-from app.db.models import TENANT_SCOPED_TABLES
+import sqlalchemy as sa
 
 revision: str = "0002_postgres_rls_policies"
 down_revision: Union[str, None] = "0001_initial_saas_schema"
@@ -21,8 +21,26 @@ AUTH_DIRECTORY_TABLES = [
     "refresh_tokens",
 ]
 
+# Lista estática das tabelas criadas em 0001_initial_saas_schema (nunca importar dinamicamente de models.py
+# para não quebrar alembic upgrade head em bancos limpos / DR antes das migrations 0003..0018).
 STRICT_TENANT_TABLES = [
-    t for t in TENANT_SCOPED_TABLES if t not in {"usuario_tenant_roles", "refresh_tokens"}
+    "empresas",
+    "centros_custo",
+    "plano_contas",
+    "contas_bancarias",
+    "fornecedores",
+    "titulos",
+    "titulo_impostos",
+    "titulo_rateios",
+    "titulo_aprovacoes",
+    "despesas_recorrentes",
+    "adiantamentos",
+    "adiantamento_comprovantes",
+    "extratos_bancarios",
+    "extrato_transacoes",
+    "conciliacao_itens",
+    "documentos_anexos",
+    "audit_logs",
 ]
 
 
@@ -47,7 +65,10 @@ def upgrade() -> None:
     if bind.dialect.name != "postgresql":
         return
 
+    insp = sa.inspect(bind)
     for table_name in STRICT_TENANT_TABLES:
+        if not insp.has_table(table_name):
+            continue
         op.execute(f'ALTER TABLE public."{table_name}" ENABLE ROW LEVEL SECURITY;')
         op.execute(f'ALTER TABLE public."{table_name}" FORCE ROW LEVEL SECURITY;')
         op.execute(f'DROP POLICY IF EXISTS tenant_isolation ON public."{table_name}";')

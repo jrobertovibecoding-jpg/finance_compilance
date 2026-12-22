@@ -107,8 +107,45 @@ def register_tenant(
 
     email_clean = req.admin_email.strip().lower()
     usuario_existente = db.query(Usuario).filter(Usuario.email == email_clean).first()
-    if usuario_existente and not req.parent_bpo_tenant_id:
+    if usuario_existente:
         raise HTTPException(status_code=409, detail="Já existe usuário cadastrado com este e-mail.")
+
+    # Blindagem P0: vincular tenant a um BPO exige autenticação válida do OWNER do BPO pai
+    if req.parent_bpo_tenant_id:
+        auth_header = (request.headers.get("authorization") or "").strip()
+        if not auth_header.lower().startswith("bearer "):
+            raise HTTPException(
+                status_code=403,
+                detail="Criação de tenant vinculado a BPO exige autenticação do OWNER do BPO.",
+            )
+        from ...core.security import decodificar_token_jwt
+
+        token_raw = auth_header.split(" ", 1)[1].strip()
+        payload_bpo = decodificar_token_jwt(token_raw)
+        if not payload_bpo or payload_bpo.get("token_type") != "access" or payload_bpo.get("tenant_id") != req.parent_bpo_tenant_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Token não autorizado para criar cliente sob este BPO.",
+            )
+        parent_bpo = (
+            db.query(Tenant)
+            .filter(Tenant.id == req.parent_bpo_tenant_id, Tenant.is_bpo_partner.is_(True))
+            .first()
+        )
+        if not parent_bpo:
+            raise HTTPException(status_code=403, detail="Tenant BPO pai inválido ou inativo.")
+        caller_role = (
+            db.query(UsuarioTenantRole)
+            .filter(
+                UsuarioTenantRole.tenant_id == req.parent_bpo_tenant_id,
+                UsuarioTenantRole.usuario_id == payload_bpo.get("sub"),
+                UsuarioTenantRole.ativo.is_(True),
+                UsuarioTenantRole.role == "OWNER",
+            )
+            .first()
+        )
+        if not caller_role:
+            raise HTTPException(status_code=403, detail="Apenas OWNER do BPO pode cadastrar empresas clientes.")
 
     base_slug = slugify(req.nome_empresa)
     slug = base_slug
@@ -150,17 +187,14 @@ def register_tenant(
     )
     db.add(ccusto)
 
-    if usuario_existente:
-        usuario = usuario_existente
-    else:
-        usuario = Usuario(
-            nome=req.admin_nome.strip(),
-            email=email_clean,
-            senha_hash=gerar_hash_senha(req.admin_senha),
-            ativo=True,
-        )
-        db.add(usuario)
-        db.flush()
+    usuario = Usuario(
+        nome=req.admin_nome.strip(),
+        email=email_clean,
+        senha_hash=gerar_hash_senha(req.admin_senha),
+        ativo=True,
+    )
+    db.add(usuario)
+    db.flush()
 
     db.add(
         UsuarioTenantRole(

@@ -597,13 +597,28 @@ def compat_listar_extrato_transacoes(
 
 @router.delete("/extrato-transacoes")
 def compat_limpar_extrato_transacoes(
-    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER")),
     db: Session = Depends(get_db),
 ):
-    db.query(ExtratoTransacao).filter(ExtratoTransacao.tenant_id == ctx.tenant_id).delete(synchronize_session=False)
-    db.query(ExtratoBancario).filter(ExtratoBancario.tenant_id == ctx.tenant_id).delete(synchronize_session=False)
+    """Remove apenas transações OFX NÃO conciliadas (protege integridade contábil) e grava AuditLog."""
+    removidas = (
+        db.query(ExtratoTransacao)
+        .filter(ExtratoTransacao.tenant_id == ctx.tenant_id, ExtratoTransacao.conciliado.is_(False))
+        .delete(synchronize_session=False)
+    )
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "LIMPAR_EXTRATO_NAO_CONCILIADO",
+        "extrato_transacoes",
+        ctx.tenant_id,
+        dados_depois={"removidas": removidas},
+        ip=extrair_ip(request),
+    )
     db.commit()
-    return {"ok": True}
+    return {"ok": True, "removidas": removidas}
 
 
 @router.post("/extrato-transacoes/deduplicar")

@@ -341,6 +341,8 @@ def compat_listar_titulos(
     status: Optional[str] = Query(None),
     filtro_data: Optional[str] = Query(None),
     busca: Optional[str] = Query(None),
+    limit: Optional[int] = Query(None, ge=1, le=5000),
+    offset: int = Query(0, ge=0),
     ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ):
@@ -348,18 +350,23 @@ def compat_listar_titulos(
     semana_date = hoje_date + timedelta(days=7)
     mes_atual_str = hoje_date.strftime("%Y-%m")
 
-    titulos_db = (
+    q_tit = (
         db.query(Titulo)
         .filter(Titulo.tenant_id == ctx.tenant_id, Titulo.tipo_movimento == "PAGAR")
         .order_by(Titulo.dt_vencimento.asc())
-        .all()
     )
+    if offset > 0:
+        q_tit = q_tit.offset(offset)
+    if limit is not None:
+        q_tit = q_tit.limit(limit)
+    titulos_db = q_tit.all()
     tit_ids = [t.id for t in titulos_db]
 
     impostos_map: dict[str, list[TituloImposto]] = {}
     itens_map: dict[str, list[TituloItem]] = {}
     rateios_map: dict[str, list[TituloRateio]] = {}
     anexos_count: dict[str, int] = {}
+    primeiro_anexo_map: dict[str, tuple[str, str]] = {}
     if tit_ids:
         for imp in (
             db.query(TituloImposto)
@@ -381,17 +388,19 @@ def compat_listar_titulos(
             .all()
         ):
             rateios_map.setdefault(rat.titulo_id, []).append(rat)
-        for tid, cnt in (
-            db.query(DocumentoAnexo.entidade_id, func.count(DocumentoAnexo.id))
+        # Consulta única de anexos para contagem + anexo de exibição (elimina query duplicada)
+        for ax in (
+            db.query(DocumentoAnexo.id, DocumentoAnexo.entidade_id, DocumentoAnexo.nome_original)
             .filter(
                 DocumentoAnexo.tenant_id == ctx.tenant_id,
                 DocumentoAnexo.entidade_tipo == "TITULO",
                 DocumentoAnexo.entidade_id.in_(tit_ids),
             )
-            .group_by(DocumentoAnexo.entidade_id)
+            .order_by(DocumentoAnexo.criado_em.asc())
             .all()
         ):
-            anexos_count[tid] = cnt
+            anexos_count[ax.entidade_id] = anexos_count.get(ax.entidade_id, 0) + 1
+            primeiro_anexo_map[ax.entidade_id] = (ax.id, ax.nome_original)
 
     colab_item_ids = [
         it.id
@@ -402,7 +411,7 @@ def compat_listar_titulos(
     comprovante_colab_map: dict[str, tuple[str, str]] = {}
     if colab_item_ids:
         for ax in (
-            db.query(DocumentoAnexo)
+            db.query(DocumentoAnexo.id, DocumentoAnexo.entidade_id, DocumentoAnexo.nome_original)
             .filter(
                 DocumentoAnexo.tenant_id == ctx.tenant_id,
                 DocumentoAnexo.entidade_tipo == "TITULO_COLAB",
@@ -412,20 +421,6 @@ def compat_listar_titulos(
             .all()
         ):
             comprovante_colab_map[ax.entidade_id] = (ax.id, ax.nome_original)
-
-    primeiro_anexo_map: dict[str, tuple[str, str]] = {}
-    if tit_ids:
-        for ax in (
-            db.query(DocumentoAnexo)
-            .filter(
-                DocumentoAnexo.tenant_id == ctx.tenant_id,
-                DocumentoAnexo.entidade_tipo == "TITULO",
-                DocumentoAnexo.entidade_id.in_(tit_ids),
-            )
-            .order_by(DocumentoAnexo.criado_em.asc())
-            .all()
-        ):
-            primeiro_anexo_map[ax.entidade_id] = (ax.id, ax.nome_original)
 
     garantir_seed_plano_contas_padrao(db, ctx.tenant_id)
     cc_map = {
@@ -1138,6 +1133,7 @@ def compat_baixar_titulo(
     titulo = (
         db.query(Titulo)
         .filter(Titulo.id == obj_id, Titulo.tenant_id == ctx.tenant_id)
+        .with_for_update()
         .first()
     )
     if not titulo:
@@ -1191,9 +1187,19 @@ def compat_excluir_titulo(
         db.commit()
         return {"success": True, "message": "Guia tributária excluída com sucesso."}
 
-    titulo = db.query(Titulo).filter(Titulo.id == obj_id, Titulo.tenant_id == ctx.tenant_id).first()
+    titulo = (
+        db.query(Titulo)
+        .filter(Titulo.id == obj_id, Titulo.tenant_id == ctx.tenant_id)
+        .with_for_update()
+        .first()
+    )
     if not titulo:
         raise HTTPException(status_code=404, detail="Título não localizado.")
+    if bool(titulo.conciliado) or titulo.status in ("PAGO", "CONCILIADO", "PARCIAL"):
+        raise HTTPException(
+            status_code=409,
+            detail="Título já pago ou conciliado não pode ser excluído. Estorne a baixa primeiro.",
+        )
 
     registrar_audit_v2(
         db,
@@ -1237,6 +1243,7 @@ def compat_excluir_titulos_lote(
 
     excluidos_titulos: list[str] = []
     excluidos_impostos: list[str] = []
+    bloqueados_pagos: list[str] = []
     amostra_docs: list[str] = []
     nao_encontrados = 0
 
@@ -1253,21 +1260,31 @@ def compat_excluir_titulos_lote(
                 continue
             excluidos_impostos.append(imp.id)
             if len(amostra_docs) < 20:
-                amostra_docs.append(f"IMP:{imp.tipo_imposto or imp.numero_documento or imp.id}")
+                amostra_docs.append(f"IMP:{getattr(imp, 'tipo', None) or getattr(imp, 'codigo_receita', None) or imp.id}")
             db.delete(imp)
         else:
             titulo = (
                 db.query(Titulo)
                 .filter(Titulo.id == obj_id, Titulo.tenant_id == ctx.tenant_id)
+                .with_for_update()
                 .first()
             )
             if not titulo:
                 nao_encontrados += 1
                 continue
+            if bool(titulo.conciliado) or titulo.status in ("PAGO", "CONCILIADO", "PARCIAL"):
+                bloqueados_pagos.append(str(titulo.numero_documento or titulo.id))
+                continue
             excluidos_titulos.append(titulo.id)
             if len(amostra_docs) < 20:
                 amostra_docs.append(str(titulo.numero_documento or titulo.id))
             db.delete(titulo)
+
+    if bloqueados_pagos and not excluidos_titulos and not excluidos_impostos:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Exclusão bloqueada: {len(bloqueados_pagos)} título(s) já pago(s) ou conciliado(s). Estorne a baixa primeiro.",
+        )
 
     total_excluidos = len(excluidos_titulos) + len(excluidos_impostos)
     if excluidos_titulos:

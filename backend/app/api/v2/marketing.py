@@ -74,16 +74,13 @@ class LancarTituloMarketingRequest(BaseModel):
 def _obter_ou_criar_config(db: Session, tenant_id: str) -> MarketingConfig:
     cfg = db.query(MarketingConfig).filter(MarketingConfig.tenant_id == tenant_id).first()
     if not cfg:
-        env_user = os.getenv("MARKETING_IMAP_USER") or os.getenv("EMAIL_REMETENTE") or ""
-        env_host = os.getenv("MARKETING_IMAP_HOST") or os.getenv("IMAP_HOST") or ("mail.boah.com.br" if env_user.endswith("@boah.com.br") else "mail.boah.com.br")
-        env_port = int(os.getenv("MARKETING_IMAP_PORT") or "993")
-        env_pass = os.getenv("MARKETING_IMAP_SENHA") or os.getenv("EMAIL_SENHA") or ""
+        # Blindagem P0: nunca herdar credenciais IMAP globais do servidor para novos tenants
         cfg = MarketingConfig(
             tenant_id=tenant_id,
-            imap_host=env_host,
-            imap_port=env_port,
-            imap_user=env_user.strip().lower(),
-            imap_password_enc=criptografar_segredo_imap(env_pass) if env_pass else None,
+            imap_host="outlook.office365.com",
+            imap_port=993,
+            imap_user="",
+            imap_password_enc=None,
             imap_pasta="INBOX",
             coordenador_emails="",
             remetentes_marketing="",

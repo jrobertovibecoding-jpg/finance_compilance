@@ -63,6 +63,7 @@ def get_engine() -> Engine:
                 pool_recycle=config.DB_POOL_RECYCLE,
                 pool_pre_ping=True,
                 future=True,
+                connect_args={"prepare_threshold": None},
             )
         _ENGINE_CACHE[url] = engine
     return _ENGINE_CACHE[url]

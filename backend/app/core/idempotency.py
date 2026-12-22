@@ -65,6 +65,7 @@ async def idempotency_http_middleware(request: Request, call_next):
     agora = datetime.now(timezone.utc)
 
     SessionLocal = get_sessionmaker()
+    reserved = False
     db = SessionLocal()
     try:
         set_rls_context(db, tenant_id)
@@ -82,10 +83,16 @@ async def idempotency_http_middleware(request: Request, call_next):
             if _ensure_utc(rec.expires_at) <= agora:
                 db.delete(rec)
                 db.commit()
+                rec = None
             elif rec.request_hash != request_hash:
                 return JSONResponse(
                     status_code=409,
                     content={"detail": "Idempotency-Key já utilizada com payload diferente."},
+                )
+            elif rec.status_code == 0:
+                return JSONResponse(
+                    status_code=409,
+                    content={"detail": "Requisição idêntica já está em processamento."},
                 )
             else:
                 return Response(
@@ -94,14 +101,73 @@ async def idempotency_http_middleware(request: Request, call_next):
                     media_type="application/json",
                     headers={"X-Idempotency-Replayed": "true"},
                 )
+
+        # Blindagem P0: reserva atômica antes de call_next para eliminar race condition (double-click)
+        db.add(
+            IdempotencyRecord(
+                tenant_id=tenant_id,
+                idem_key=idem_key,
+                method=method,
+                path=path,
+                request_hash=request_hash,
+                status_code=0,
+                response_body="",
+                expires_at=agora + timedelta(hours=IDEMPOTENCY_TTL_HOURS),
+            )
+        )
+        db.commit()
+        reserved = True
+    except IntegrityError:
+        db.rollback()
+        return JSONResponse(
+            status_code=409,
+            content={"detail": "Requisição idêntica já está em processamento."},
+        )
     except Exception as exc:
-        logger.warning("Falha ao consultar chave de idempotência: %s", exc)
+        db.rollback()
+        logger.warning("Falha ao reservar chave de idempotência: %s", exc)
     finally:
         db.close()
 
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    except Exception:
+        if reserved:
+            db_clean = SessionLocal()
+            try:
+                set_rls_context(db_clean, tenant_id)
+                db_clean.query(IdempotencyRecord).filter(
+                    IdempotencyRecord.tenant_id == tenant_id,
+                    IdempotencyRecord.idem_key == idem_key,
+                    IdempotencyRecord.method == method,
+                    IdempotencyRecord.path == path,
+                    IdempotencyRecord.status_code == 0,
+                ).delete(synchronize_session=False)
+                db_clean.commit()
+            except Exception:
+                db_clean.rollback()
+            finally:
+                db_clean.close()
+        raise
+
     resp_ct = (response.headers.get("content-type") or "").lower()
     if not (200 <= response.status_code < 300 and "application/json" in resp_ct):
+        if reserved:
+            db_clean = SessionLocal()
+            try:
+                set_rls_context(db_clean, tenant_id)
+                db_clean.query(IdempotencyRecord).filter(
+                    IdempotencyRecord.tenant_id == tenant_id,
+                    IdempotencyRecord.idem_key == idem_key,
+                    IdempotencyRecord.method == method,
+                    IdempotencyRecord.path == path,
+                    IdempotencyRecord.status_code == 0,
+                ).delete(synchronize_session=False)
+                db_clean.commit()
+            except Exception:
+                db_clean.rollback()
+            finally:
+                db_clean.close()
         return response
 
     chunks: list[bytes] = []
@@ -112,18 +178,33 @@ async def idempotency_http_middleware(request: Request, call_next):
     db_save = SessionLocal()
     try:
         set_rls_context(db_save, tenant_id)
-        db_save.add(
-            IdempotencyRecord(
-                tenant_id=tenant_id,
-                idem_key=idem_key,
-                method=method,
-                path=path,
-                request_hash=request_hash,
-                status_code=response.status_code,
-                response_body=raw_body.decode("utf-8"),
-                expires_at=datetime.now(timezone.utc) + timedelta(hours=IDEMPOTENCY_TTL_HOURS),
+        rec_upd = (
+            db_save.query(IdempotencyRecord)
+            .filter(
+                IdempotencyRecord.tenant_id == tenant_id,
+                IdempotencyRecord.idem_key == idem_key,
+                IdempotencyRecord.method == method,
+                IdempotencyRecord.path == path,
             )
+            .first()
         )
+        if rec_upd:
+            rec_upd.status_code = response.status_code
+            rec_upd.response_body = raw_body.decode("utf-8")
+            rec_upd.expires_at = datetime.now(timezone.utc) + timedelta(hours=IDEMPOTENCY_TTL_HOURS)
+        else:
+            db_save.add(
+                IdempotencyRecord(
+                    tenant_id=tenant_id,
+                    idem_key=idem_key,
+                    method=method,
+                    path=path,
+                    request_hash=request_hash,
+                    status_code=response.status_code,
+                    response_body=raw_body.decode("utf-8"),
+                    expires_at=datetime.now(timezone.utc) + timedelta(hours=IDEMPOTENCY_TTL_HOURS),
+                )
+            )
         db_save.commit()
     except IntegrityError:
         db_save.rollback()

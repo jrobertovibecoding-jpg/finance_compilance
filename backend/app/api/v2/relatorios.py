@@ -39,44 +39,38 @@ def dashboard_v2(
     ultimo_dia = calendar.monthrange(hoje.year, hoje.month)[1]
     mes_fim = date(hoje.year, hoje.month, ultimo_dia)
 
-    q = db.query(Titulo).filter(Titulo.tenant_id == ctx.tenant_id)
+    from sqlalchemy import and_, case, func
+
+    is_aberto_expr = and_(
+        Titulo.conciliado.is_(False),
+        Titulo.status.notin_(("PAGO", "CONCILIADO", "REPROVADO")),
+    )
+    is_pagar = Titulo.tipo_movimento == "PAGAR"
+    is_receber = Titulo.tipo_movimento == "RECEBER"
+    in_mes = and_(Titulo.dt_vencimento >= mes_ini, Titulo.dt_vencimento <= mes_fim)
+
+    q_agg = db.query(
+        func.coalesce(func.sum(case((and_(is_pagar, is_aberto_expr), Titulo.valor_liquido), else_=0)), 0),
+        func.coalesce(func.sum(case((and_(is_pagar, is_aberto_expr, Titulo.dt_vencimento < hoje), Titulo.valor_liquido), else_=0)), 0),
+        func.coalesce(func.sum(case((and_(is_pagar, is_aberto_expr, Titulo.dt_vencimento == hoje), Titulo.valor_liquido), else_=0)), 0),
+        func.coalesce(func.sum(case((and_(is_pagar, is_aberto_expr, in_mes), Titulo.valor_liquido), else_=0)), 0),
+        func.coalesce(func.sum(case((and_(is_receber, is_aberto_expr), Titulo.valor_liquido), else_=0)), 0),
+        func.coalesce(func.sum(case((and_(is_receber, is_aberto_expr, in_mes), Titulo.valor_liquido), else_=0)), 0),
+        func.coalesce(func.sum(case((and_(is_pagar, is_aberto_expr), 1), else_=0)), 0),
+        func.coalesce(func.sum(case((and_(is_pagar, Titulo.status == "AGUARDANDO_APROVACAO"), 1), else_=0)), 0),
+    ).filter(Titulo.tenant_id == ctx.tenant_id)
     if empresa_id:
-        q = q.filter(Titulo.empresa_id == empresa_id)
+        q_agg = q_agg.filter(Titulo.empresa_id == empresa_id)
 
-    titulos = q.all()
-
-    total_pagar_aberto = Decimal("0.00")
-    total_vencido = Decimal("0.00")
-    total_vence_hoje = Decimal("0.00")
-    total_pagar_mes = Decimal("0.00")
-    total_receber_aberto = Decimal("0.00")
-    total_receber_mes = Decimal("0.00")
-    qtd_pagar_aberto = 0
-    qtd_aguardando_aprovacao = 0
-
-    for t in titulos:
-        val = to_dec(t.valor_liquido)
-        is_aberto = (not t.conciliado) and t.status not in ("PAGO", "CONCILIADO", "REPROVADO")
-
-        if t.tipo_movimento == "PAGAR":
-            if t.status == "AGUARDANDO_APROVACAO":
-                qtd_aguardando_aprovacao += 1
-            if not is_aberto:
-                continue
-            qtd_pagar_aberto += 1
-            total_pagar_aberto += val
-            if t.dt_vencimento < hoje:
-                total_vencido += val
-            elif t.dt_vencimento == hoje:
-                total_vence_hoje += val
-            if mes_ini <= t.dt_vencimento <= mes_fim:
-                total_pagar_mes += val
-        elif t.tipo_movimento == "RECEBER":
-            if not is_aberto:
-                continue
-            total_receber_aberto += val
-            if mes_ini <= t.dt_vencimento <= mes_fim:
-                total_receber_mes += val
+    row = q_agg.one()
+    total_pagar_aberto = to_dec(row[0])
+    total_vencido = to_dec(row[1])
+    total_vence_hoje = to_dec(row[2])
+    total_pagar_mes = to_dec(row[3])
+    total_receber_aberto = to_dec(row[4])
+    total_receber_mes = to_dec(row[5])
+    qtd_pagar_aberto = int(row[6] or 0)
+    qtd_aguardando_aprovacao = int(row[7] or 0)
 
     saldo_previsto_mes = total_receber_mes - total_pagar_mes
 

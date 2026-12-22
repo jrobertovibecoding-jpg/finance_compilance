@@ -512,6 +512,31 @@ def detectar_decisao_coordenador(
     return None
 
 
+def _validar_host_imap_seguro(host: str, port: int) -> None:
+    """Bloqueia SSRF para IPs privados, loopback, link-local e portas não-IMAP."""
+    import ipaddress
+    import socket
+
+    port_int = int(port or 993)
+    if port_int not in (993, 143):
+        raise ValueError("Porta IMAP não permitida. Use 993 (IMAPS) ou 143.")
+
+    host_clean = (host or "").strip().lower()
+    if not host_clean or host_clean in ("localhost", "localhost.localdomain") or host_clean.endswith(".internal") or host_clean.endswith(".local"):
+        raise ValueError("Servidor IMAP não permitido por política de segurança (SSRF).")
+
+    try:
+        infos = socket.getaddrinfo(host_clean, port_int, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise ValueError(f"Não foi possível resolver o servidor IMAP '{host_clean}'.") from exc
+
+    for info in infos:
+        ip_str = info[4][0]
+        ip_obj = ipaddress.ip_address(ip_str)
+        if not ip_obj.is_global:
+            raise ValueError("Servidor IMAP resolve para endereço interno/privado não permitido (SSRF).")
+
+
 def buscar_emails_imap(
     host: str,
     port: int,
@@ -524,6 +549,8 @@ def buscar_emails_imap(
     """Conecta no servidor IMAP (ex.: outlook.office365.com:993) e retorna e-mails parseados."""
     if not host or not user or not password:
         raise ValueError("Informe servidor IMAP, usuário (e-mail) e senha/App Password.")
+
+    _validar_host_imap_seguro(host, int(port or 993))
 
     conn: Optional[imaplib.IMAP4] = None
     try:

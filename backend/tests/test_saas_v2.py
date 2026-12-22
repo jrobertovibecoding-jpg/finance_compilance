@@ -17,9 +17,19 @@ if str(ROOT_DIR) not in sys.path:
 from scripts.migrar_sqlite_para_postgres_saas import migrar_para_saas_v2
 
 
-def _registrar_tenant(tc: TestClient, nome: str, cnpj: str, email: str, is_bpo: bool = False, parent_bpo_id: str | None = None):
+def _registrar_tenant(
+    tc: TestClient,
+    nome: str,
+    cnpj: str,
+    email: str,
+    is_bpo: bool = False,
+    parent_bpo_id: str | None = None,
+    auth_token: str | None = None,
+):
+    headers = {"Authorization": f"Bearer {auth_token}"} if auth_token else {}
     resp = tc.post(
         "/api/v2/auth/register-tenant",
+        headers=headers,
         json={
             "nome_empresa": nome,
             "cnpj": cnpj,
@@ -111,6 +121,7 @@ def test_bpo_workspaces_e_switch_tenant(client):
         "dono@varejosul.com.br",
         is_bpo=False,
         parent_bpo_id=bpo["tenant"]["id"],
+        auth_token=bpo["access_token"],
     )
     terceiro = _registrar_tenant(client, "Terceiro Isolado", "33.000.167/0001-01", "terceiro@outro.com.br")
 

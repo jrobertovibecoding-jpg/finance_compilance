@@ -300,6 +300,7 @@ def baixar_recebivel(
     tit = (
         db.query(Titulo)
         .filter(Titulo.id == titulo_id, Titulo.tenant_id == ctx.tenant_id, Titulo.tipo_movimento == "RECEBER")
+        .with_for_update()
         .first()
     )
     if not tit:
@@ -335,10 +336,16 @@ def excluir_recebivel(
     tit = (
         db.query(Titulo)
         .filter(Titulo.id == titulo_id, Titulo.tenant_id == ctx.tenant_id, Titulo.tipo_movimento == "RECEBER")
+        .with_for_update()
         .first()
     )
     if not tit:
         raise HTTPException(status_code=404, detail="Recebível não encontrado.")
+    if bool(tit.conciliado) or tit.status in ("PAGO", "CONCILIADO", "PARCIAL"):
+        raise HTTPException(
+            status_code=409,
+            detail="Recebível já baixado ou conciliado não pode ser excluído.",
+        )
     db.delete(tit)
     registrar_audit_v2(db, ctx.tenant_id, ctx.usuario, "EXCLUIR_RECEBIVEL", "titulos", titulo_id, ip=extrair_ip(request))
     db.commit()
@@ -366,6 +373,7 @@ def antecipar_recebiveis(
             Titulo.status.notin_(("PAGO", "CONCILIADO", "REPROVADO")),
             Titulo.id.in_(body.titulo_ids),
         )
+        .with_for_update()
         .all()
     )
     if not rows:
@@ -940,6 +948,7 @@ def simular_antecipacao_recebiveis(
             Titulo.status.notin_(("PAGO", "CONCILIADO", "REPROVADO")),
             Titulo.id.in_(body.titulo_ids),
         )
+        .with_for_update()
         .all()
     )
     if not rows:

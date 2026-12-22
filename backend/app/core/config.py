@@ -36,7 +36,7 @@ CORS_ORIGINS = [
 ]
 CORS_ORIGIN_REGEX = os.getenv(
     "CORS_ORIGIN_REGEX",
-    r"^https://.*\.(vercel\.app|jrfincloud\.com\.br)$",
+    r"^https://([a-z0-9-]+\.)?jrfincloud\.com\.br$",
 ).strip()
 
 API_PREFIX = "/api/v1"

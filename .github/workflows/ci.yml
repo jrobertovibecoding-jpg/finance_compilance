@@ -14,10 +14,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Bloquear arquivos sensíveis (.db / .sqlite / .env) rastreados no Git
+      - name: Bloquear arquivos sensíveis (.db / .sqlite / .env / certificados) rastreados no Git
         run: |
-          if git ls-files | grep -E '\.(db|sqlite|sqlite3)$|(^|/)\.env$'; then
-            echo "ERRO DE SEGURANÇA: Arquivo de banco ou .env rastreado no Git!"
+          if git ls-files | grep -E '\.(db|sqlite|sqlite3|pfx|p12|pem|key)$|(^|/)\.env$'; then
+            echo "ERRO DE SEGURANÇA: Arquivo de banco, .env ou certificado/chave privada rastreado no Git!"
             exit 1
           fi
 

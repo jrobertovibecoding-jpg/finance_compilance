@@ -179,6 +179,7 @@ def test_migrar_titulos_entre_workspaces_bpo(client):
 
     r_cli = client.post(
         "/api/v2/auth/register-tenant",
+        headers=h_a,
         json={
             "nome_empresa": "OUTRO WORKSPACE",
             "cnpj": "11222333000181",
