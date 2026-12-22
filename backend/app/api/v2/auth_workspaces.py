@@ -848,6 +848,147 @@ def criar_usuario_tenant(
     return {"success": True, "id": usr.id, "email": usr.email, "role": role_norm}
 
 
+class UsuarioTenantUpdateRequest(BaseModel):
+    role: Optional[str] = None
+    ativo: Optional[bool] = None
+
+
+@router.patch("/usuarios/{usuario_id}")
+def atualizar_usuario_tenant(
+    usuario_id: str,
+    req: UsuarioTenantUpdateRequest,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER")),
+    db: Session = Depends(get_db),
+):
+    mem = (
+        db.query(UsuarioTenantRole)
+        .filter(UsuarioTenantRole.tenant_id == ctx.tenant_id, UsuarioTenantRole.usuario_id == usuario_id)
+        .first()
+    )
+    if not mem:
+        raise HTTPException(status_code=404, detail="Usuário não encontrado neste workspace.")
+
+    if usuario_id == ctx.usuario.id:
+        if req.ativo is False:
+            raise HTTPException(status_code=400, detail="Você não pode desativar seu próprio usuário.")
+        if req.role and req.role.strip().upper() != "OWNER":
+            raise HTTPException(status_code=400, detail="Você não pode remover seu próprio perfil OWNER.")
+
+    antes = {"role": mem.role, "ativo": mem.ativo}
+    if req.role is not None:
+        role_norm = req.role.strip().upper()
+        if role_norm not in ROLES_VALIDOS:
+            raise HTTPException(status_code=422, detail=f"Papel inválido. Permitidos: {sorted(ROLES_VALIDOS)}")
+        mem.role = role_norm
+    if req.ativo is not None:
+        mem.ativo = bool(req.ativo)
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "ATUALIZAR_USUARIO_TENANT",
+        "usuarios",
+        usuario_id,
+        dados_antes=antes,
+        dados_depois={"role": mem.role, "ativo": mem.ativo},
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    return {"success": True, "id": usuario_id, "role": mem.role, "ativo": mem.ativo}
+
+
+class SolicitarResetSenhaIn(BaseModel):
+    email: str
+
+
+class RedefinirSenhaIn(BaseModel):
+    token: str
+    nova_senha: str
+
+
+@router.post("/auth/solicitar-reset-senha")
+def solicitar_reset_senha(
+    body: SolicitarResetSenhaIn,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Gera token assinado de 30 minutos para recuperação de senha self-service (custo zero)."""
+    import os
+    from ...core.security import criar_token_jwt
+
+    ip = extrair_ip(request)
+    if not login_rate_limiter.permitir(f"reset:{ip}"):
+        raise HTTPException(status_code=429, detail="Muitas solicitações de recuperação. Aguarde alguns minutos.")
+
+    email_clean = (body.email or "").strip().lower()
+    usr = db.query(Usuario).filter(Usuario.email == email_clean, Usuario.ativo.is_(True)).first()
+    token_reset = None
+    if usr:
+        token_reset = criar_token_jwt(
+            {"sub": usr.id, "email": usr.email},
+            exp_segundos=1800,
+            token_type="password_reset",
+        )
+        # Se SMTP estiver configurado no ambiente, dispara e-mail sem custo de plataforma
+        smtp_host = (os.getenv("SMTP_HOST") or "").strip()
+        if smtp_host and os.getenv("SMTP_USER") and os.getenv("SMTP_PASS"):
+            try:
+                import smtplib
+                from email.message import EmailMessage
+
+                msg = EmailMessage()
+                msg["Subject"] = "JR FinCloud — Código de Recuperação de Senha"
+                msg["From"] = os.getenv("SMTP_FROM") or os.getenv("SMTP_USER")
+                msg["To"] = usr.email
+                msg.set_content(
+                    f"Olá {usr.nome},\n\nUse o código abaixo (válido por 30 minutos) para redefinir sua senha no JR FinCloud:\n\n{token_reset}\n"
+                )
+                with smtplib.SMTP(smtp_host, int(os.getenv("SMTP_PORT", "587")), timeout=10) as s:
+                    s.starttls()
+                    s.login(os.getenv("SMTP_USER", ""), os.getenv("SMTP_PASS", ""))
+                    s.send_message(msg)
+            except Exception:
+                pass
+
+    env = (os.getenv("ENV") or os.getenv("RAILWAY_ENVIRONMENT") or "development").strip().lower()
+    resp: dict = {
+        "success": True,
+        "mensagem": "Se o e-mail estiver cadastrado, enviamos as instruções de recuperação válidas por 30 minutos.",
+    }
+    if env != "production" and token_reset:
+        resp["reset_token_dev"] = token_reset
+    return resp
+
+
+@router.post("/auth/redefinir-senha")
+def redefinir_senha(
+    body: RedefinirSenhaIn,
+    db: Session = Depends(get_db),
+):
+    from ...core.security import decodificar_token_jwt
+
+    if len(body.nova_senha or "") < 8:
+        raise HTTPException(status_code=422, detail="A nova senha deve ter no mínimo 8 caracteres.")
+
+    payload = decodificar_token_jwt(body.token.strip(), expected_type="password_reset")
+    if not payload or not payload.get("sub"):
+        raise HTTPException(status_code=400, detail="Código de recuperação inválido ou expirado.")
+
+    usr = db.query(Usuario).filter(Usuario.id == payload["sub"], Usuario.ativo.is_(True)).first()
+    if not usr:
+        raise HTTPException(status_code=404, detail="Usuário não encontrado.")
+
+    usr.senha_hash = gerar_hash_senha(body.nova_senha)
+    # Revoga todos os refresh tokens ativos do usuário por segurança
+    db.query(RefreshToken).filter(RefreshToken.usuario_id == usr.id, RefreshToken.revoked_at.is_(None)).update(
+        {"revoked_at": datetime.now(timezone.utc)}
+    )
+    db.commit()
+    return {"success": True, "mensagem": "Senha redefinida com sucesso! Faça login com a nova senha."}
+
+
 @router.get("/assinatura")
 def obter_assinatura_v2(
     ctx: TenantContext = Depends(get_tenant_context),

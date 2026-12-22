@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileCode2, Plus, Save, Sparkles, Trash2, X } from "lucide-react";
-import { fetchMemoriaFornecedor, gravarDocumento } from "../lib/api";
+import { fetchCentrosCusto, fetchMemoriaFornecedor, gravarDocumento } from "../lib/api";
 import { formatBRL, todayISO } from "../lib/format";
 import { parseXmlFiscal, type XmlImpostoParsed, type XmlParcelaParsed } from "../lib/xmlParser";
 
@@ -33,6 +33,36 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
   const [xmlInfo, setXmlInfo] = useState("");
   const [memoriaInfo, setMemoriaInfo] = useState("");
   const [erro, setErro] = useState("");
+
+  const { data: centrosCusto = [] } = useQuery({
+    queryKey: ["centros-custo", tenantId],
+    queryFn: fetchCentrosCusto,
+    enabled: open,
+    staleTime: 60_000,
+  });
+
+  // Limpa formulário ao fechar e permite fechar com tecla Escape
+  useEffect(() => {
+    if (!open) {
+      setNumeroDoc("");
+      setFavorecido("");
+      setCnpj("");
+      setValorBruto("");
+      setDescricao("");
+      setPixOuBarras("");
+      setImpostos([]);
+      setParcelas([]);
+      setXmlInfo("");
+      setMemoriaInfo("");
+      setErro("");
+      return;
+    }
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
 
   useEffect(() => {
     const dig = cnpj.replace(/\D/g, "");
@@ -193,13 +223,12 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
               </select>
             </div>
             <div>
-              <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">Nº Documento</label>
+              <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">Nº Documento (opcional)</label>
               <input
                 type="text"
-                required
                 value={numeroDoc}
                 onChange={(e) => setNumeroDoc(e.target.value)}
-                placeholder="Ex: 14735"
+                placeholder="Automático se vazio"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
               />
             </div>
@@ -237,10 +266,9 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
               />
             </div>
             <div>
-              <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">CPF / CNPJ</label>
+              <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">CPF / CNPJ (opcional)</label>
               <input
                 type="text"
-                required
                 value={cnpj}
                 onChange={(e) => setCnpj(e.target.value)}
                 placeholder="00.000.000/0001-00"
@@ -277,13 +305,28 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
             </div>
             <div>
               <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">Centro de Custo</label>
-              <input
-                type="text"
-                value={ccusto}
-                onChange={(e) => setCcusto(e.target.value)}
-                placeholder="Marketing, Produção, Adm..."
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-              />
+              {centrosCusto.length > 0 ? (
+                <select
+                  value={ccusto}
+                  onChange={(e) => setCcusto(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                >
+                  <option value="Geral">Geral</option>
+                  {centrosCusto.map((c) => (
+                    <option key={c.id} value={c.nome}>
+                      {c.codigo ? `${c.codigo} — ${c.nome}` : c.nome}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  value={ccusto}
+                  onChange={(e) => setCcusto(e.target.value)}
+                  placeholder="Marketing, Produção, Adm..."
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                />
+              )}
             </div>
           </div>
 

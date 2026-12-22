@@ -202,3 +202,64 @@ async def webhook_asaas(
         "plano": tenant.plano,
         "status_assinatura": tenant.status_assinatura,
     }
+
+
+@router.get("/metricas-saas")
+def obter_metricas_saas_dono(
+    ctx: TenantContext = Depends(require_v2_roles("OWNER")),
+    db: Session = Depends(get_db),
+):
+    """Painel executivo interno de métricas SaaS (MRR, Trials, Ativação e Carteira) restrito ao fundador."""
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import func
+    from ...db.models import Titulo
+    from .deps import exigir_tenant_autorizado_credencial_global
+
+    exigir_tenant_autorizado_credencial_global(db, ctx.tenant_id, "Métricas SaaS")
+
+    tenants = db.query(Tenant).all()
+    agora = datetime.now(timezone.utc)
+    em_7d = agora + timedelta(days=7)
+
+    mrr = 0.0
+    trials_ativos = 0
+    trials_expirando_7d = 0
+    pagantes = 0
+    inadimplentes = 0
+    por_plano: dict[str, int] = {}
+
+    for t in tenants:
+        plano = (t.plano or "PRO").upper()
+        st = (t.status_assinatura or "ACTIVE").upper()
+        por_plano[plano] = por_plano.get(plano, 0) + 1
+
+        if st == "TRIAL":
+            trials_ativos += 1
+            if t.trial_ends_at:
+                exp = t.trial_ends_at if t.trial_ends_at.tzinfo else t.trial_ends_at.replace(tzinfo=timezone.utc)
+                if agora <= exp <= em_7d:
+                    trials_expirando_7d += 1
+        elif st == "ACTIVE" and plano != "TRIAL":
+            pagantes += 1
+            cfg = PLANOS_SAAS.get(plano, {})
+            mrr += float(cfg.get("preco_mensal_brl", 0.0))
+        elif st in ("PAST_DUE", "SUSPENDED", "PAST_DUE_BLOCKED"):
+            inadimplentes += 1
+
+    tenants_ativados = (
+        db.query(func.count(func.distinct(Titulo.tenant_id))).scalar() or 0
+    )
+    taxa_ativacao = round((tenants_ativados / len(tenants)) * 100.0, 1) if tenants else 0.0
+
+    return {
+        "success": True,
+        "mrr_estimado_brl": round(mrr, 2),
+        "total_tenants": len(tenants),
+        "tenants_pagantes": pagantes,
+        "trials_ativos": trials_ativos,
+        "trials_expirando_7d": trials_expirando_7d,
+        "inadimplentes": inadimplentes,
+        "tenants_ativados": int(tenants_ativados),
+        "taxa_ativacao_pct": taxa_ativacao,
+        "por_plano": por_plano,
+    }

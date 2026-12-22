@@ -1611,3 +1611,36 @@ export async function baixarBackupLgpdZip(): Promise<void> {
   a.remove();
   URL.revokeObjectURL(url);
 }
+
+// ---------- Onda 2: Gestão de Usuários & Reset de Senha ----------
+export async function atualizarUsuarioTenant(
+  usuarioId: string,
+  payload: { role?: string; ativo?: boolean }
+): Promise<void> {
+  const resp = await apiFetch(`/api/v2/usuarios/${encodeURIComponent(usuarioId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function solicitarResetSenhaV2(email: string): Promise<{ mensagem: string; reset_token_dev?: string }> {
+  const resp = await fetch("/api/v2/auth/solicitar-reset-senha", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function redefinirSenhaV2(token: string, nova_senha: string): Promise<{ mensagem: string }> {
+  const resp = await fetch("/api/v2/auth/redefinir-senha", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token, nova_senha }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}

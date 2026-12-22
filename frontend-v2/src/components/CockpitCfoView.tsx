@@ -40,9 +40,52 @@ export function CockpitCfoView({ tenantId, onNavigate }: CockpitCfoViewProps) {
     alertas.aguardando_aprovacao +
     alertas.ofx_pendentes +
     alertas.gnre_pendentes;
+  const contaNova =
+    kpis.vence_hoje_valor === 0 &&
+    kpis.pagar_7d_valor === 0 &&
+    kpis.receber_7d_valor === 0 &&
+    proximos_vencimentos.length === 0;
 
   return (
     <div className="space-y-5">
+      {contaNova && (
+        <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-emerald-950">Primeiros 5 Minutos — Comece por aqui</h2>
+              <p className="text-xs text-emerald-800 mt-0.5">
+                Dê 3 passos rápidos para ver o caixa e o lucro real da sua empresa no painel:
+              </p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <button
+              type="button"
+              onClick={() => onNavigate("bancos-ofx")}
+              className="text-left p-3.5 rounded-xl bg-white border border-emerald-200 hover:border-emerald-400 transition-colors cursor-pointer"
+            >
+              <div className="text-xs font-bold text-slate-900">1. Suba seu 1º Extrato (OFX)</div>
+              <div className="text-[11px] text-slate-500 mt-1">Importe o extrato do banco e concilie em 1 clique.</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate("contas-a-pagar")}
+              className="text-left p-3.5 rounded-xl bg-white border border-emerald-200 hover:border-emerald-400 transition-colors cursor-pointer"
+            >
+              <div className="text-xs font-bold text-slate-900">2. Lance sua 1ª Conta ou XML</div>
+              <div className="text-[11px] text-slate-500 mt-1">Suba uma NF-e/NFS-e ou lance uma despesa manual.</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate("dre")}
+              className="text-left p-3.5 rounded-xl bg-white border border-emerald-200 hover:border-emerald-400 transition-colors cursor-pointer"
+            >
+              <div className="text-xs font-bold text-slate-900">3. Confira seu DRE & Lucro</div>
+              <div className="text-[11px] text-slate-500 mt-1">Veja margem, despesas por área e resultado do mês.</div>
+            </button>
+          </div>
+        </div>
+      )}
       {/* Alerta crítico de caixa negativo ou NF-e cancelada */}
       {(kpis.alerta_caixa_negativo || alertas.nfe_canceladas_abertas > 0) && (
         <div className="space-y-2">

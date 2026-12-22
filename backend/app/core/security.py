@@ -70,6 +70,13 @@ class LoginRateLimiter:
             if len(lista) >= self.max_tentativas:
                 self._bloqueados_ate[chave] = agora + self.bloqueio_segundos
 
+    def permitir(self, chave: str) -> bool:
+        """Verifica se a chave está liberada e contabiliza a tentativa para rate-limit de endpoints públicos."""
+        if self.verificar_bloqueio(chave) is not None:
+            return False
+        self.registrar_falha(chave)
+        return True
+
     def limpar(self, chave: str) -> None:
         with self._lock:
             self._tentativas.pop(chave, None)

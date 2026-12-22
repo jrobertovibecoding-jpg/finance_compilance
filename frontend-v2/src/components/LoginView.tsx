@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Lock, Mail, ArrowRight, ShieldCheck, Building2, Sparkles, ArrowLeft, User } from "lucide-react";
-import { loginV2, registerTenantV2 } from "../lib/api";
+import { loginV2, redefinirSenhaV2, registerTenantV2, solicitarResetSenhaV2 } from "../lib/api";
 import type { AuthSession } from "../types/api";
 
 interface LoginViewProps {
@@ -26,12 +26,18 @@ const SEGMENTOS_WIZARD = [
 ];
 
 export function LoginView({ onSuccess }: LoginViewProps) {
-  const [modo, setModo] = useState<"LOGIN" | "TRIAL">("LOGIN");
+  const [modo, setModo] = useState<"LOGIN" | "TRIAL" | "RESET">("LOGIN");
   const [passo, setPasso] = useState<1 | 2 | 3>(1);
 
   // Login
   const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
+
+  // Reset de senha
+  const [resetToken, setResetToken] = useState("");
+  const [novaSenha, setNovaSenha] = useState("");
+  const [resetEnviado, setResetEnviado] = useState(false);
+  const [sucessoMsg, setSucessoMsg] = useState("");
 
   // Trial Wizard
   const [adminNome, setAdminNome] = useState("");
@@ -154,6 +160,21 @@ export function LoginView({ onSuccess }: LoginViewProps) {
               <ArrowRight className="w-4 h-4" />
             </button>
 
+            <div className="text-right">
+              <button
+                type="button"
+                onClick={() => {
+                  setErro("");
+                  setSucessoMsg("");
+                  setResetEnviado(false);
+                  setModo("RESET");
+                }}
+                className="text-xs font-semibold text-slate-500 hover:text-emerald-700 cursor-pointer"
+              >
+                Esqueci minha senha
+              </button>
+            </div>
+
             <div className="pt-2 border-t border-slate-100 text-center space-y-2">
               <button
                 type="button"
@@ -169,8 +190,113 @@ export function LoginView({ onSuccess }: LoginViewProps) {
               </button>
               <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Ambiente multi-tenant criptografado com RLS</span>
+                <span>Seus dados protegidos com criptografia bancária</span>
               </div>
+            </div>
+          </form>
+        ) : modo === "RESET" ? (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setErro("");
+              setSucessoMsg("");
+              setLoading(true);
+              try {
+                if (!resetEnviado) {
+                  const res = await solicitarResetSenhaV2(email.trim());
+                  setResetEnviado(true);
+                  if (res.reset_token_dev) setResetToken(res.reset_token_dev);
+                  setSucessoMsg(res.mensagem);
+                } else {
+                  const res = await redefinirSenhaV2(resetToken.trim(), novaSenha);
+                  setSucessoMsg(res.mensagem);
+                  setModo("LOGIN");
+                  setSenha("");
+                }
+              } catch (err) {
+                setErro(err instanceof Error ? err.message : "Erro ao recuperar senha.");
+              } finally {
+                setLoading(false);
+              }
+            }}
+            className="p-6 space-y-4"
+          >
+            {erro && (
+              <div className="rounded-lg bg-red-50 border border-red-200 px-3.5 py-2.5 text-sm text-red-700">
+                {erro}
+              </div>
+            )}
+            {sucessoMsg && (
+              <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-sm text-emerald-800">
+                {sucessoMsg}
+              </div>
+            )}
+
+            {!resetEnviado ? (
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1.5">
+                  E-mail cadastrado
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="seu@email.com.br"
+                  className="w-full px-3 py-2.5 text-sm rounded-lg border border-slate-300"
+                />
+              </div>
+            ) : (
+              <>
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1.5">
+                    Código de recuperação
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={resetToken}
+                    onChange={(e) => setResetToken(e.target.value)}
+                    placeholder="Cole o código recebido no e-mail"
+                    className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1.5">
+                    Nova Senha (mín. 8 caracteres)
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    value={novaSenha}
+                    onChange={(e) => setNovaSenha(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full px-3 py-2.5 text-sm rounded-lg border border-slate-300"
+                  />
+                </div>
+              </>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-semibold text-sm cursor-pointer"
+            >
+              {loading ? "Processando..." : resetEnviado ? "Salvar Nova Senha" : "Enviar Código de Recuperação"}
+            </button>
+
+            <div className="pt-2 border-t border-slate-100 text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setErro("");
+                  setModo("LOGIN");
+                }}
+                className="text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+              >
+                Voltar para o Login
+              </button>
             </div>
           </form>
         ) : (

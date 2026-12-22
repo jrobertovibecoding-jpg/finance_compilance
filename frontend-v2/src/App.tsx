@@ -11,6 +11,7 @@ import {
   Landmark,
   LayoutDashboard,
   LogOut,
+  Menu,
   PieChart,
   Plus,
   Repeat,
@@ -18,9 +19,11 @@ import {
   Settings,
   ShieldCheck,
   ShoppingCart,
+  SlidersHorizontal,
   TrendingUp,
   User,
   Users,
+  X,
 } from "lucide-react";
 import { ContasAPagarView } from "./components/ContasAPagarView";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -63,70 +66,94 @@ type ActiveTab =
   | "jobs"
   | "admin";
 
+const VALID_TABS: ReadonlySet<ActiveTab> = new Set<ActiveTab>([
+  "cockpit",
+  "compras-po",
+  "contas-a-pagar",
+  "contas-a-receber",
+  "fluxo-caixa",
+  "remessa-cnab",
+  "bancos-ofx",
+  "fixas",
+  "orcamento",
+  "dre",
+  "gnre",
+  "retencoes",
+  "pessoal",
+  "vnda",
+  "jobs",
+  "admin",
+]);
+
+function readTabFromHash(): ActiveTab {
+  const raw = (window.location.hash || "").replace(/^#\/?/, "").trim() as ActiveTab;
+  return VALID_TABS.has(raw) ? raw : "cockpit";
+}
+
 const PAGE_META: Record<ActiveTab, { title: string; subtitle: string }> = {
   cockpit: {
-    title: "Cockpit Executivo (CFO)",
-    subtitle: "Radar de vencimentos do dia, projeção de caixa 7 dias e alertas fiscais/bancários",
+    title: "Visão Geral (CFO)",
+    subtitle: "Vencimentos do dia, projeção de caixa 7 dias e alertas importantes da sua empresa",
   },
   "compras-po": {
-    title: "Compras (PO) & Matriz de Alçadas",
-    subtitle: "Pedidos de compra com aprovação dinâmica por alçada e 3-Way Match para Contas a Pagar",
+    title: "Compras & Alçadas (PO)",
+    subtitle: "Pedidos de compra com aprovação por alçada e conferência automática pedido × nota",
   },
   "contas-a-pagar": {
     title: "Contas a Pagar",
-    subtitle: "Agenda de vencimentos, filtros instantâneos e baixas idempotentes",
+    subtitle: "Agenda de vencimentos, aprovações e pagamentos do dia a dia",
   },
   "contas-a-receber": {
     title: "Contas a Receber",
-    subtitle: "Previsão de recebíveis, adquirentes e baixas de caixa",
+    subtitle: "Cobranças, régua WhatsApp, auditoria de cartões (MDR) e baixas",
   },
   "fluxo-caixa": {
     title: "Fluxo de Caixa Diário",
-    subtitle: "Projeção 30/60/90 dias cruzando Contas a Receber, Contas a Pagar e Saldo Bancário",
+    subtitle: "Projeção 30/60/90 dias cruzando o que entra, o que sai e o saldo em banco",
   },
   "remessa-cnab": {
-    title: "Remessa Bancária CNAB 240",
-    subtitle: "Multi-Banco FEBRABAN (Boletos, Tributos, PIX e Folha C/C + Planilha Itaú RH)",
+    title: "Remessa Bancária (CNAB 240)",
+    subtitle: "Pagamentos em lote para 10 bancos (Boletos, Tributos, PIX e Folha)",
   },
   "bancos-ofx": {
-    title: "Bancos & Conciliação OFX",
-    subtitle: "Importação de extratos bancários, deduplicação e desvínculo",
+    title: "Bancos & Extrato (OFX)",
+    subtitle: "Importação de extratos bancários e conciliação automática em 1 clique",
   },
   fixas: {
-    title: "Fixas & Recorrências",
-    subtitle: "Previsões mensais com efetivação em um clique para Contas a Pagar",
+    title: "Despesas Fixas & Recorrentes",
+    subtitle: "Previsões mensais com lançamento automático no Contas a Pagar",
   },
   orcamento: {
-    title: "Orçamento por Gestor",
-    subtitle: "Orçado vs Comprometido/Realizado por área e centro de custo",
+    title: "Orçamento por Área",
+    subtitle: "Orçado × Comprometido (PO) × Realizado com saldo livre do mês",
   },
   dre: {
-    title: "DRE Gerencial (CFO)",
-    subtitle: "Demonstrativo executivo por competência ou caixa com AV% e YTD",
+    title: "DRE & Lucro do Mês",
+    subtitle: "Resultado gerencial por competência ou caixa e lote contábil pronto",
   },
   gnre: {
-    title: "Guias DIFAL — GNRE • DUA-ES • DARE-SP",
-    subtitle: "Importação de XMLs e emissão assíncrona em segundo plano (sem timeout 502)",
+    title: "Guias Interestaduais (GNRE / DIFAL)",
+    subtitle: "Importação de XMLs e emissão em lote de guias estaduais",
   },
   retencoes: {
-    title: "Guias de Retenção Tributária",
-    subtitle: "Leitura automática de DARF, DAM ISS, INSS e IBS/CBS com cruzamento de NFS-e",
+    title: "Retenções Tributárias",
+    subtitle: "Leitura automática de DARF, ISS e INSS com cruzamento de notas de serviço",
   },
   pessoal: {
     title: "Pessoal & Folha DP",
-    subtitle: "Extração automática de pacotes PDF/.ZIP da contabilidade com validação Itaú",
+    subtitle: "Extração automática de pacotes PDF/.ZIP da contabilidade para pagamento",
   },
   vnda: {
-    title: "Auditoria Olist / Vnda",
-    subtitle: "Conferência de faturas e-commerce e lançamento direto no Contas a Pagar",
+    title: "Auditoria E-commerce (Vnda)",
+    subtitle: "Conferência de vendas online e lançamento direto no financeiro",
   },
   jobs: {
-    title: "Fila de Jobs (Assíncrono)",
-    subtitle: "Monitor em tempo real da fila PostgreSQL com RLS estrito",
+    title: "Processamentos em Segundo Plano",
+    subtitle: "Acompanhe importações e emissões em lote em tempo real",
   },
   admin: {
-    title: "Cadastros & Auditoria",
-    subtitle: "Fornecedores, Contas Bancárias, Centros de Custo e Trilha de Auditoria",
+    title: "Configurações & Cadastros",
+    subtitle: "Empresas, Usuários, Plano, Backup LGPD, Fornecedores e Auditoria",
   },
 };
 
@@ -134,9 +161,25 @@ export function App() {
   const queryClient = useQueryClient();
   const [booting, setBooting] = useState(true);
   const [session, setSession] = useState<AuthSession | null>(null);
-  const [activeTab, setActiveTab] = useState<ActiveTab>("contas-a-pagar");
+  const [activeTab, setActiveTabState] = useState<ActiveTab>(readTabFromHash);
+  const [modoAvancado, setModoAvancado] = useState<boolean>(() => localStorage.getItem("jr_menu_avancado") === "1");
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [modalDespesaAberto, setModalDespesaAberto] = useState(false);
+
+  function setActiveTab(tab: ActiveTab) {
+    setActiveTabState(tab);
+    setMobileMenuOpen(false);
+    if (window.location.hash !== `#${tab}`) {
+      window.location.hash = tab;
+    }
+  }
+
+  useEffect(() => {
+    const onHash = () => setActiveTabState(readTabFromHash());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
 
   useEffect(() => {
     refreshSession()
@@ -211,24 +254,50 @@ export function App() {
   );
 
   return (
-    <div className="min-h-screen flex bg-slate-50 text-slate-900">
-      {/* Sidebar */}
-      <aside className="w-60 shrink-0 bg-slate-900 text-slate-200 flex flex-col border-r border-slate-800">
-        <div className="p-4 border-b border-slate-800 flex items-center gap-3">
-          <div className="w-9 h-9 rounded-lg bg-emerald-600 text-white font-bold flex items-center justify-center text-sm">
-            JR
+    <div className="min-h-screen flex bg-slate-50 text-slate-900 relative">
+      {/* Backdrop Mobile */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-slate-950/60 lg:hidden"
+          onClick={() => setMobileMenuOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Sidebar Responsiva (Drawer no mobile, fixa no desktop) */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-40 w-64 lg:w-60 shrink-0 bg-slate-900 text-slate-200 flex flex-col border-r border-slate-800 transform transition-transform duration-200 lg:static lg:translate-x-0 ${
+          mobileMenuOpen ? "translate-x-0" : "-translate-x-full"
+        }`}
+      >
+        <div className="p-4 border-b border-slate-800 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-emerald-600 text-white font-bold flex items-center justify-center text-sm">
+              JR
+            </div>
+            <div>
+              <div className="text-sm font-bold text-white leading-tight">JR FinCloud</div>
+              <div className="text-[11px] text-emerald-400 font-medium">Controladoria & Finanças</div>
+            </div>
           </div>
-          <div>
-            <div className="text-sm font-bold text-white leading-tight">JR FinCloud</div>
-            <div className="text-[11px] text-emerald-400 font-medium">Controladoria & Finanças</div>
-          </div>
+          <button
+            type="button"
+            aria-label="Fechar menu"
+            onClick={() => setMobileMenuOpen(false)}
+            className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
 
         {!isContador && (
           <div className="p-3 pb-1">
             <button
               type="button"
-              onClick={() => setModalDespesaAberto(true)}
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setModalDespesaAberto(true);
+              }}
               className="w-full inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs py-2.5 px-3 rounded-lg shadow-xs transition-colors cursor-pointer"
             >
               <Plus className="w-4 h-4" />
@@ -237,45 +306,68 @@ export function App() {
           </div>
         )}
 
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+        <nav className="flex-1 p-3 space-y-1 overflow-y-auto" aria-label="Menu principal">
           <div className="px-2.5 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-            Financeiro
+            Essencial
           </div>
-          {!isSolicitante && navBtn("cockpit", "Cockpit CFO", LayoutDashboard)}
-          {navBtn("compras-po", "Compras & Alçadas (PO)", ClipboardCheck)}
+          {!isSolicitante && navBtn("cockpit", "Visão Geral (CFO)", LayoutDashboard)}
           {navBtn("contas-a-pagar", "Contas a Pagar", CreditCard)}
           {!isSolicitante && navBtn("contas-a-receber", "Contas a Receber", DollarSign)}
-          {!isSolicitante && navBtn("fluxo-caixa", "Fluxo de Caixa Diário", TrendingUp)}
-          {!isSolicitante && !isContador && navBtn("remessa-cnab", "Remessa CNAB 240", Send)}
-          {!isSolicitante && navBtn("bancos-ofx", "Bancos & OFX", Landmark)}
-          {!isSolicitante && navBtn("fixas", "Fixas & Recorrências", Repeat)}
+          {!isSolicitante && navBtn("fluxo-caixa", "Fluxo de Caixa", TrendingUp)}
+          {!isSolicitante && navBtn("bancos-ofx", "Bancos & Extrato", Landmark)}
+          {!isSolicitante && navBtn("dre", "DRE & Lucro", BarChart3)}
+          {navBtn("orcamento", "Orçamento", PieChart)}
 
-          <div className="px-2.5 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-            Controladoria & BI
-          </div>
-          {navBtn("orcamento", "Orçamento por Gestor", PieChart)}
-          {!isSolicitante && navBtn("dre", "DRE Gerencial (CFO)", BarChart3)}
+          {modoAvancado && (
+            <>
+              <div className="px-2.5 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                Operação & Tesouraria
+              </div>
+              {navBtn("compras-po", "Compras & Alçadas (PO)", ClipboardCheck)}
+              {!isSolicitante && !isContador && navBtn("remessa-cnab", "Remessa CNAB 240", Send)}
+              {!isSolicitante && navBtn("fixas", "Fixas & Recorrentes", Repeat)}
+
+              {!isSolicitante && (
+                <>
+                  <div className="px-2.5 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                    Fiscal, DP & Integrações
+                  </div>
+                  {navBtn("gnre", "Guias GNRE / DIFAL", FileSpreadsheet)}
+                  {navBtn("retencoes", "Retenções Tributárias", ShieldCheck)}
+                  {navBtn("pessoal", "Pessoal & Folha DP", Users)}
+                  {navBtn("vnda", "Auditoria Vnda", ShoppingCart)}
+                  {!isContador && navBtn("jobs", "Processamentos", Activity)}
+                </>
+              )}
+            </>
+          )}
 
           {!isSolicitante && (
             <>
               <div className="px-2.5 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                Especializados
+                Empresa
               </div>
-              {navBtn("gnre", "GNRE / DUA-ES / SP", FileSpreadsheet)}
-              {navBtn("retencoes", "Guias Retenções", ShieldCheck)}
-              {navBtn("pessoal", "Pessoal & Folha DP", Users)}
-              {navBtn("vnda", "Auditoria Olist/Vnda", ShoppingCart)}
-              {!isContador && navBtn("jobs", "Fila de Jobs (Async)", Activity)}
-
-              <div className="px-2.5 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                Administração
-              </div>
-              {navBtn("admin", "Cadastros & Auditoria", Settings)}
+              {navBtn("admin", "Configurações & Plano", Settings)}
             </>
           )}
         </nav>
 
-        <div className="p-3 border-t border-slate-800">
+        <div className="p-3 border-t border-slate-800 space-y-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              const next = !modoAvancado;
+              setModoAvancado(next);
+              localStorage.setItem("jr_menu_avancado", next ? "1" : "0");
+            }}
+            className="w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-[11px] font-semibold text-slate-300 bg-slate-800/70 hover:bg-slate-800 transition-colors cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <SlidersHorizontal className="w-3.5 h-3.5 text-emerald-400" />
+              {modoAvancado ? "Menu: Completo" : "Menu: Essencial PME"}
+            </span>
+            <span className="text-[10px] text-emerald-400">{modoAvancado ? "Enxugar" : "+ Módulos"}</span>
+          </button>
           <button
             type="button"
             onClick={handleLogout}
@@ -289,10 +381,20 @@ export function App() {
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="bg-white border-b border-slate-200 px-6 py-3.5 flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h1 className="text-base font-bold text-slate-900">{meta.title}</h1>
-            <p className="text-xs text-slate-500">{meta.subtitle}</p>
+        <header className="bg-white border-b border-slate-200 px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              aria-label="Abrir menu"
+              onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden p-2 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer shrink-0"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+            <div className="min-w-0">
+              <h1 className="text-base font-bold text-slate-900 truncate">{meta.title}</h1>
+              <p className="text-xs text-slate-500 truncate">{meta.subtitle}</p>
+            </div>
           </div>
 
           <div className="flex items-center gap-3">
