@@ -253,7 +253,8 @@ def _carregar_dre_gerencial_db(
 
     q = db.query(Titulo).filter(
         Titulo.tenant_id == tenant_id,
-        Titulo.status != "REPROVADO",
+        Titulo.deleted_at.is_(None),
+        Titulo.status.notin_(("REPROVADO", "CANCELADO")),
     )
     if empresa_id:
         q = q.filter(Titulo.empresa_id == empresa_id)
@@ -266,9 +267,14 @@ def _carregar_dre_gerencial_db(
     elif regime_norm == "VENCIMENTO":
         q = q.filter(Titulo.dt_vencimento >= dt_ano_ini, Titulo.dt_vencimento <= dt_ano_fim)
     else:
-        # Regime de Caixa: títulos efetivamente pagos ou conciliados no ano
+        # Regime de Caixa: títulos efetivamente pagos ou conciliados no ano (filtrado no SQL para evitar OOM)
+        from sqlalchemy import func as _sa_func
+
+        dt_caixa_expr = _sa_func.coalesce(Titulo.dt_pagamento, Titulo.dt_vencimento)
         q = q.filter(
-            (Titulo.conciliado.is_(True)) | (Titulo.status.in_(["PAGO", "CONCILIADO"]))
+            (Titulo.conciliado.is_(True)) | (Titulo.status.in_(["PAGO", "CONCILIADO"])),
+            dt_caixa_expr >= dt_ano_ini,
+            dt_caixa_expr <= dt_ano_fim,
         )
 
     titulos = q.all()
@@ -782,7 +788,7 @@ def fechar_periodo_contabil(
     ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR")),
     db: Session = Depends(get_db),
 ):
-    from datetime import date, timedeltatime, timezone
+    from datetime import datetime, timezone
     from ...db.models import PeriodoContabil
 
     row = (

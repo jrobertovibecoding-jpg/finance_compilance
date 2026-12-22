@@ -1,0 +1,31 @@
+name: Backup Logico Diário PostgreSQL (Custo Zero)
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  pg_dump_backup:
+    runs-on: ubuntu-latest
+    if: ${{ secrets.PRODUCTION_DATABASE_URL != '' }}
+    steps:
+      - name: Instalar cliente PostgreSQL 16
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-16
+
+      - name: Gerar dump lógico compactado (pg_dump -Fc)
+        env:
+          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+        run: |
+          DATE_TAG=$(date -u +%Y%m%d_%H%M%S)
+          pg_dump "$DATABASE_URL" -Fc --no-owner --no-privileges -f "jrfincloud_backup_${DATE_TAG}.dump"
+          ls -lh jrfincloud_backup_*.dump
+
+      - name: Salvar Artifact de Backup (Retenção 30 dias)
+        uses: actions/upload-artifact@v4
+        with:
+          name: jrfincloud-pg-backup-${{ github.run_id }}
+          path: jrfincloud_backup_*.dump
+          retention-days: 30

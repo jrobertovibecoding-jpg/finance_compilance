@@ -57,9 +57,9 @@ COOKIE_SAMESITE = _raw_samesite if _raw_samesite in ("lax", "strict", "none") el
 if COOKIE_SAMESITE == "none" and not COOKIE_SECURE:
     COOKIE_SAMESITE = "lax"
 
-# Pool de Conexões SQLAlchemy (PostgreSQL)
-DB_POOL_SIZE = int(os.getenv("DB_POOL_SIZE", "2"))
-DB_MAX_OVERFLOW = int(os.getenv("DB_MAX_OVERFLOW", "3"))
+# Pool de Conexões SQLAlchemy (PostgreSQL) — dimensionado para escala multi-tenant
+DB_POOL_SIZE = int(os.getenv("DB_POOL_SIZE", "5"))
+DB_MAX_OVERFLOW = int(os.getenv("DB_MAX_OVERFLOW", "10"))
 DB_POOL_TIMEOUT = int(os.getenv("DB_POOL_TIMEOUT", "30"))
 DB_POOL_RECYCLE = int(os.getenv("DB_POOL_RECYCLE", "300"))
 

@@ -31,6 +31,7 @@ from .deps import (
     obter_titulo_tenant,
     registrar_audit_v2,
     to_dec,
+    validar_periodo_aberto,
 )
 
 router = APIRouter(tags=["JR FinCloud v2 - Títulos, Rateios, Alçadas & CNAB"])

@@ -4,12 +4,54 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
-from ...core.auth_v2 import TenantContext, get_tenant_context
+from ...core.auth_v2 import TenantContext, get_tenant_context, require_v2_roles
 from ...core.jobs_engine import serializar_job
-from ...db.models import BackgroundJob
+from ...db.models import BackgroundJob, IdempotencyRecord, RefreshToken
 from ...db.session import get_db
 
 router = APIRouter(prefix="/jobs", tags=["Background Jobs (Assíncrono)"])
+
+
+@router.post("/manutencao-banco")
+def executar_manutencao_expurgo_banco(
+    ctx: TenantContext = Depends(require_v2_roles("OWNER")),
+    db: Session = Depends(get_db),
+):
+    """Expurga registros expirados de idempotência, refresh tokens antigos (>30d) e jobs concluídos (>60d)."""
+    from datetime import datetime, timedelta, timezone
+
+    agora = datetime.now(timezone.utc)
+    corte_30d = agora - timedelta(days=30)
+    corte_60d = agora - timedelta(days=60)
+
+    qtd_idem = (
+        db.query(IdempotencyRecord)
+        .filter(IdempotencyRecord.tenant_id == ctx.tenant_id, IdempotencyRecord.expires_at < agora)
+        .delete(synchronize_session=False)
+    )
+    qtd_tokens = (
+        db.query(RefreshToken)
+        .filter(RefreshToken.tenant_id == ctx.tenant_id, RefreshToken.expires_at < corte_30d)
+        .delete(synchronize_session=False)
+    )
+    qtd_jobs = (
+        db.query(BackgroundJob)
+        .filter(
+            BackgroundJob.tenant_id == ctx.tenant_id,
+            BackgroundJob.status.in_(("COMPLETED", "FAILED")),
+            BackgroundJob.criado_em < corte_60d,
+        )
+        .delete(synchronize_session=False)
+    )
+    db.commit()
+    return {
+        "success": True,
+        "removidos": {
+            "idempotency_records": int(qtd_idem or 0),
+            "refresh_tokens": int(qtd_tokens or 0),
+            "background_jobs": int(qtd_jobs or 0),
+        },
+    }
 
 
 @router.get("")

@@ -1183,3 +1183,98 @@ def exportar_backup_lgpd_tenant(
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="{nome_arq}"'},
     )
+
+
+class MfaConfirmarIn(BaseModel):
+    codigo: str
+
+
+@router.post("/auth/mfa/iniciar")
+def iniciar_mfa_totp(
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    """Gera segredo TOTP (RFC 6238) e URI otpauth:// para ativar 2FA (Google Authenticator / Authy)."""
+    from ...core.totp_mfa import gerar_segredo_totp, gerar_uri_totp
+
+    tenant = db.query(Tenant).filter(Tenant.id == ctx.tenant_id).first()
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Workspace não encontrado.")
+
+    segredo = gerar_segredo_totp()
+    cfg = dict(tenant.config_json or {})
+    mfa_map = dict(cfg.get("mfa_secrets") or {})
+    mfa_map[ctx.usuario.id] = segredo
+    cfg["mfa_secrets"] = mfa_map
+    tenant.config_json = cfg
+    db.commit()
+
+    return {
+        "success": True,
+        "secret": segredo,
+        "otpauth_uri": gerar_uri_totp(segredo, ctx.usuario.email),
+    }
+
+
+@router.post("/auth/mfa/confirmar")
+def confirmar_mfa_totp(
+    body: MfaConfirmarIn,
+    request: Request,
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    from ...core.totp_mfa import verificar_codigo_totp
+
+    tenant = db.query(Tenant).filter(Tenant.id == ctx.tenant_id).first()
+    segredo = ((tenant.config_json or {}).get("mfa_secrets") or {}).get(ctx.usuario.id) if tenant else None
+    if not segredo or not verificar_codigo_totp(segredo, body.codigo):
+        raise HTTPException(status_code=400, detail="Código 2FA inválido ou expirado.")
+
+    usr = db.query(Usuario).filter(Usuario.id == ctx.usuario.id).first()
+    if usr:
+        usr.mfa_enabled = True
+    registrar_audit_v2(
+        db, ctx.tenant_id, ctx.usuario, "ATIVAR_MFA_TOTP", "usuarios", ctx.usuario.id, ip=extrair_ip(request)
+    )
+    db.commit()
+    return {"success": True, "mfa_enabled": True}
+
+
+@router.post("/workspaces/lgpd/anonimizar")
+def anonimizar_dados_lgpd_tenant(
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER")),
+    db: Session = Depends(get_db),
+):
+    """LGPD Art. 18: anonimiza dados pessoais em títulos cancelados/excluídos preservando integridade contábil."""
+    from ...db.models import Titulo
+
+    tits_canc = (
+        db.query(Titulo)
+        .filter(
+            Titulo.tenant_id == ctx.tenant_id,
+            (Titulo.deleted_at.isnot(None)) | (Titulo.status == "CANCELADO"),
+        )
+        .all()
+    )
+    qtd_anon = 0
+    for t in tits_canc:
+        if t.favorecido_nome != "[ANONIMIZADO LGPD]":
+            t.favorecido_nome = "[ANONIMIZADO LGPD]"
+            t.favorecido_doc = None
+            t.pix_chave = None
+            t.observacao = "Dados pessoais anonimizados conforme Art. 18 LGPD"
+            qtd_anon += 1
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "LGPD_ANONIMIZACAO",
+        "tenants",
+        ctx.tenant_id,
+        dados_depois={"titulos_anonimizados": qtd_anon},
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    return {"success": True, "titulos_anonimizados": qtd_anon}
