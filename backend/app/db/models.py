@@ -927,6 +927,58 @@ class PeriodoContabil(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     )
 
 
+class AlcadaRegra(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
+    """Matriz de alçadas dinâmica por Centro de Custo e faixa de valor."""
+
+    __tablename__ = "alcada_regras"
+
+    centro_custo_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("centros_custo.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    valor_min: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    valor_max: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2), nullable=True)
+    role_aprovador: Mapped[str] = mapped_column(String(30), default="DIRETOR_APROVADOR", nullable=False)
+    descricao: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    ativo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    __table_args__ = (
+        Index("ix_alcada_regras_tenant_cc_ativo", "tenant_id", "centro_custo_id", "ativo"),
+    )
+
+
+class PedidoCompra(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
+    """Pedido de Compra (PO) com aprovação por alçada dinâmica e 3-Way Match para Contas a Pagar."""
+
+    __tablename__ = "pedidos_compra"
+
+    numero_po: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    empresa_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("empresas.id", ondelete="SET NULL"), nullable=True
+    )
+    centro_custo_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("centros_custo.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    fornecedor_nome: Mapped[str] = mapped_column(String(200), nullable=False)
+    fornecedor_doc: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    descricao: Mapped[str] = mapped_column(Text, nullable=False)
+    valor_previsto: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
+    dt_prevista_entrega: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    status: Mapped[str] = mapped_column(String(30), default="AGUARDANDO_APROVACAO", nullable=False, index=True)
+    role_aprovador_exigido: Mapped[str] = mapped_column(String(30), default="DIRETOR_APROVADOR", nullable=False)
+    solicitante_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    solicitante_email: Mapped[Optional[str]] = mapped_column(String(180), nullable=True)
+    aprovado_por_email: Mapped[Optional[str]] = mapped_column(String(180), nullable=True)
+    aprovado_em: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    titulo_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("titulos.id", ondelete="SET NULL"), nullable=True
+    )
+    observacao: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        Index("ix_pedidos_compra_tenant_status", "tenant_id", "status"),
+    )
+
+
 TENANT_SCOPED_TABLES = [
     "empresas",
     "centros_custo",
@@ -966,4 +1018,6 @@ TENANT_SCOPED_TABLES = [
     "orcamento_metas",
     "background_jobs",
     "periodos_contabeis",
+    "alcada_regras",
+    "pedidos_compra",
 ]

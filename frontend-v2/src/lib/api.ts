@@ -1308,3 +1308,112 @@ export async function fetchMemoriaFornecedor(cnpj?: string, nome?: string): Prom
   if (!resp.ok) return { encontrado: false };
   return resp.json();
 }
+
+// ---------- Compras (PO) & Matriz de Alçadas Dinâmicas ----------
+export interface AlcadaRegraItem {
+  id: string;
+  centro_custo_id?: string | null;
+  centro_custo_nome: string;
+  valor_min: number;
+  valor_max?: number | null;
+  role_aprovador: string;
+  descricao: string;
+}
+
+export interface PedidoCompraItem {
+  id: string;
+  numero_po: string;
+  fornecedor_nome: string;
+  fornecedor_doc: string;
+  centro_custo_nome: string;
+  descricao: string;
+  valor_previsto: number;
+  dt_prevista_entrega?: string | null;
+  status: string;
+  role_aprovador_exigido: string;
+  solicitante_email: string;
+  aprovado_por_email: string;
+  titulo_id?: string | null;
+}
+
+export async function fetchAlcadas(): Promise<AlcadaRegraItem[]> {
+  const resp = await apiFetch("/api/v2/compras/alcadas");
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const data = await resp.json();
+  return Array.isArray(data?.regras) ? data.regras : [];
+}
+
+export async function criarAlcada(payload: {
+  centro_custo_id?: string | null;
+  valor_min: number;
+  valor_max?: number | null;
+  role_aprovador: string;
+  descricao?: string;
+}): Promise<void> {
+  const resp = await apiFetch("/api/v2/compras/alcadas", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function excluirAlcada(id: string): Promise<void> {
+  const resp = await apiFetch(`/api/v2/compras/alcadas/${encodeURIComponent(id)}`, { method: "DELETE" });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function fetchPedidosCompra(): Promise<{
+  resumo: { total_comprometido: number; total_aguardando: number; qtd_pedidos: number };
+  pedidos: PedidoCompraItem[];
+}> {
+  const resp = await apiFetch("/api/v2/compras/pedidos");
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function criarPedidoCompra(payload: {
+  fornecedor_nome: string;
+  fornecedor_doc?: string;
+  centro_custo_id?: string | null;
+  descricao: string;
+  valor_previsto: number;
+  dt_prevista_entrega?: string;
+}): Promise<{ numero_po: string; role_aprovador_exigido: string }> {
+  const resp = await apiFetch("/api/v2/compras/pedidos", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function aprovarPedidoCompra(id: string): Promise<void> {
+  const resp = await apiFetch(`/api/v2/compras/pedidos/${encodeURIComponent(id)}/aprovar`, { method: "POST" });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function reprovarPedidoCompra(id: string): Promise<void> {
+  const resp = await apiFetch(`/api/v2/compras/pedidos/${encodeURIComponent(id)}/reprovar`, { method: "POST" });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function faturarPedidoCompra(
+  id: string,
+  payload: {
+    numero_doc: string;
+    valor_faturado: number;
+    vencimento: string;
+    forma_pgto: string;
+    forcar_divergencia?: boolean;
+    justificativa_divergencia?: string;
+  }
+): Promise<void> {
+  const resp = await apiFetch(`/api/v2/compras/pedidos/${encodeURIComponent(id)}/faturar`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}

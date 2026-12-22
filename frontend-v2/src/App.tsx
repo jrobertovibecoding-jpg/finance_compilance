@@ -4,6 +4,7 @@ import {
   Activity,
   BarChart3,
   Building2,
+  ClipboardCheck,
   CreditCard,
   DollarSign,
   FileSpreadsheet,
@@ -30,6 +31,7 @@ import type { AuthSession } from "./types/api";
 
 const AdminCadastrosView = lazy(() => import("./components/AdminCadastrosView").then((m) => ({ default: m.AdminCadastrosView })));
 const CockpitCfoView = lazy(() => import("./components/CockpitCfoView").then((m) => ({ default: m.CockpitCfoView })));
+const ComprasPoView = lazy(() => import("./components/ComprasPoView").then((m) => ({ default: m.ComprasPoView })));
 const BancosOfxView = lazy(() => import("./components/BancosOfxView").then((m) => ({ default: m.BancosOfxView })));
 const ContasAReceberView = lazy(() => import("./components/ContasAReceberView").then((m) => ({ default: m.ContasAReceberView })));
 const DreGerencialView = lazy(() => import("./components/DreGerencialView").then((m) => ({ default: m.DreGerencialView })));
@@ -45,6 +47,7 @@ const VndaAuditoriaView = lazy(() => import("./components/VndaAuditoriaView").th
 
 type ActiveTab =
   | "cockpit"
+  | "compras-po"
   | "contas-a-pagar"
   | "contas-a-receber"
   | "fluxo-caixa"
@@ -64,6 +67,10 @@ const PAGE_META: Record<ActiveTab, { title: string; subtitle: string }> = {
   cockpit: {
     title: "Cockpit Executivo (CFO)",
     subtitle: "Radar de vencimentos do dia, projeção de caixa 7 dias e alertas fiscais/bancários",
+  },
+  "compras-po": {
+    title: "Compras (PO) & Matriz de Alçadas",
+    subtitle: "Pedidos de compra com aprovação dinâmica por alçada e 3-Way Match para Contas a Pagar",
   },
   "contas-a-pagar": {
     title: "Contas a Pagar",
@@ -235,6 +242,7 @@ export function App() {
             Financeiro
           </div>
           {!isSolicitante && navBtn("cockpit", "Cockpit CFO", LayoutDashboard)}
+          {navBtn("compras-po", "Compras & Alçadas (PO)", ClipboardCheck)}
           {navBtn("contas-a-pagar", "Contas a Pagar", CreditCard)}
           {!isSolicitante && navBtn("contas-a-receber", "Contas a Receber", DollarSign)}
           {!isSolicitante && navBtn("fluxo-caixa", "Fluxo de Caixa Diário", TrendingUp)}
@@ -328,6 +336,7 @@ export function App() {
               {activeTab === "cockpit" && (
                 <CockpitCfoView tenantId={tenantId} onNavigate={(t) => setActiveTab(t as ActiveTab)} />
               )}
+              {activeTab === "compras-po" && <ComprasPoView tenantId={tenantId} />}
               {activeTab === "contas-a-pagar" && (
                 <ContasAPagarView
                   tenantId={tenantId}
