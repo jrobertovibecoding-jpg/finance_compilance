@@ -119,6 +119,47 @@ async def webhook_asaas(
         or ""
     ).strip()
 
+    # Caso 1: Liquidação automática de Contas a Receber (externalReference = "receber:<tenant_id>:<titulo_id>")
+    m_rec = re.match(r"^receber:([a-zA-Z0-9-]+):([a-zA-Z0-9-]+)$", ext_ref)
+    if m_rec:
+        from datetime import date as _date
+        from ...db.models import Titulo as _Titulo
+        from .deps import to_dec as _to_dec
+
+        rec_tenant_id, rec_titulo_id = m_rec.group(1), m_rec.group(2)
+        set_rls_context(db, rec_tenant_id)
+        tit = (
+            db.query(_Titulo)
+            .filter(
+                _Titulo.id == rec_titulo_id,
+                _Titulo.tenant_id == rec_tenant_id,
+                _Titulo.tipo_movimento == "RECEBER",
+            )
+            .with_for_update()
+            .first()
+        )
+        if not tit:
+            return {"received": True, "ignored": True, "motivo": "recebível não localizado"}
+        if evento in ("PAYMENT_RECEIVED", "PAYMENT_CONFIRMED"):
+            val_rec = _to_dec(payment.get("value") or tit.valor_liquido)
+            tit.status = "PAGO"
+            tit.conciliado = True
+            tit.dt_pagamento = _date.today()
+            tit.valor_pago = val_rec
+            registrar_audit_v2(
+                db,
+                rec_tenant_id,
+                None,
+                "ASAAS_BAIXA_AUTO_RECEBIVEL",
+                "titulos",
+                tit.id,
+                dados_depois={"evento": evento, "valor_pago": str(val_rec)},
+                ip=extrair_ip(request),
+            )
+            db.commit()
+        return {"received": True, "tipo": "RECEBER", "titulo_id": tit.id, "status": tit.status}
+
+    # Caso 2: Assinatura SaaS do tenant (externalReference = "tenant:<tenant_id>:plano:<plano>")
     m = re.match(r"^tenant:([a-zA-Z0-9-]+):plano:([A-Z0-9_]+)$", ext_ref)
     if not m:
         return {"received": True, "ignored": True, "motivo": "externalReference fora do padrão JR FinCloud"}

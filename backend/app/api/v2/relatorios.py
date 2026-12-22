@@ -992,3 +992,86 @@ def cockpit_cfo_v2(
             for t in prox_rows
         ],
     }
+
+
+class ExportarLoteContabilIn(BaseModel):
+    ano: int = Field(..., ge=2020, le=2100)
+    mes: int = Field(..., ge=1, le=12)
+    layout: str = Field(default="DOMINIO")  # DOMINIO | ALTERDATA | FORTES
+    somente_pagos: bool = False
+    conta_banco_padrao: str = Field(default="1.1.01.002", max_length=40)
+    conta_fornecedores_padrao: str = Field(default="2.1.01.001", max_length=40)
+
+
+@router.post("/relatorios/exportar-lote-contabil")
+def exportar_lote_contabil_v2(
+    body: ExportarLoteContabilIn,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONTADOR_LEITURA")),
+    db: Session = Depends(get_db),
+):
+    """Exporta lote contábil em Partidas Dobradas (Domínio Sistemas, Alterdata ou Fortes)."""
+    from fastapi.responses import Response
+    from sqlalchemy import func as _sa_func
+    from ...core.exportacao_contabil import gerar_lote_contabil_partidas_dobradas
+    from ...db.models import CentroCusto, PlanoConta
+
+    dt_ini = date(body.ano, body.mes, 1)
+    dt_fim = date(body.ano, body.mes, calendar.monthrange(body.ano, body.mes)[1])
+
+    q = db.query(Titulo).filter(
+        Titulo.tenant_id == ctx.tenant_id,
+        Titulo.tipo_movimento == "PAGAR",
+        Titulo.status.notin_(("REPROVADO", "CANCELADO")),
+    )
+    if body.somente_pagos:
+        q = q.filter(Titulo.dt_pagamento >= dt_ini, Titulo.dt_pagamento <= dt_fim)
+    else:
+        dt_comp = _sa_func.coalesce(Titulo.dt_competencia, Titulo.dt_emissao)
+        q = q.filter(dt_comp >= dt_ini, dt_comp <= dt_fim)
+
+    titulos = q.order_by(Titulo.dt_emissao.asc()).all()
+    pc_map = {p.id: p.codigo for p in db.query(PlanoConta).filter(PlanoConta.tenant_id == ctx.tenant_id).all()}
+    cc_map = {c.id: c.nome for c in db.query(CentroCusto).filter(CentroCusto.tenant_id == ctx.tenant_id).all()}
+
+    lancs = []
+    for t in titulos:
+        is_pago = bool(t.conciliado) or t.status in ("PAGO", "CONCILIADO")
+        dt_ref = (t.dt_pagamento if (body.somente_pagos and t.dt_pagamento) else (t.dt_competencia or t.dt_emissao))
+        lancs.append({
+            "data": dt_ref.isoformat() if dt_ref else dt_ini.isoformat(),
+            "conta_debito": pc_map.get(t.plano_conta_id or "") or "4.1.01.001",
+            "pago": is_pago,
+            "valor": to_dec(t.valor_pago if (is_pago and t.valor_pago) else t.valor_liquido),
+            "documento": t.numero_documento or t.numero_tx,
+            "centro_custo": cc_map.get(t.centro_custo_id or "") or "",
+            "cnpj": t.favorecido_doc or "",
+            "favorecido": t.favorecido_nome or "",
+            "descricao": t.descricao or t.observacao or "",
+        })
+
+    raw_bytes, fname, resumo = gerar_lote_contabil_partidas_dobradas(
+        lancamentos=lancs,
+        layout=body.layout,
+        conta_banco_padrao=body.conta_banco_padrao,
+        conta_fornecedores_padrao=body.conta_fornecedores_padrao,
+    )
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "EXPORTAR_LOTE_CONTABIL",
+        "titulos",
+        f"{body.ano}-{body.mes:02d}:{resumo['layout']}",
+        dados_depois=resumo,
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    return Response(
+        content=raw_bytes,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{fname}"',
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
+    )

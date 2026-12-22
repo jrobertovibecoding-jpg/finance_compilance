@@ -627,7 +627,10 @@ def padronizar_centros_custo_v2(
       - 201..206: Estilo, Planejamento, Compras, Produção, Suprimentos, Logística
       - 301..307: Marketing, Comercial, Adm/Fin, DP, TI, Diretoria, Corporativo
     """
-    from ...core.dre_engine import CENTROS_CUSTO_OFICIAIS
+    from ...core.dre_engine import obter_centros_custo_padrao
+
+    tenant_obj = db.query(Tenant).filter(Tenant.id == ctx.tenant_id).first()
+    specs_cc = obter_centros_custo_padrao(tenant_obj.nome_fantasia if tenant_obj else "")
 
     emp = (
         db.query(Empresa)
@@ -644,7 +647,7 @@ def padronizar_centros_custo_v2(
     }
     criados = 0
     atualizados = 0
-    for spec in CENTROS_CUSTO_OFICIAIS:
+    for spec in specs_cc:
         cod = spec["codigo"].upper()
         if cod in existentes:
             row = existentes[cod]

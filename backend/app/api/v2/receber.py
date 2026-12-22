@@ -326,6 +326,141 @@ def baixar_recebivel(
     return {"success": True, "titulo": out}
 
 
+class EmitirCobrancaRecebivelIn(BaseModel):
+    billing_type: str = "UNDEFINED"  # UNDEFINED | PIX | BOLETO
+    cliente_email: Optional[str] = ""
+
+
+@router.post("/{titulo_id}/emitir-cobranca")
+def emitir_cobranca_recebivel(
+    titulo_id: str,
+    body: EmitirCobrancaRecebivelIn,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    """Emite Boleto/PIX registrado via Asaas para um recebível em aberto com baixa automática por webhook."""
+    from ...core.asaas_billing import (
+        asaas_configurado,
+        criar_ou_buscar_cliente_asaas,
+        emitir_cobranca_recebivel_asaas,
+    )
+
+    if not asaas_configurado():
+        raise HTTPException(
+            status_code=400,
+            detail="Configure ASAAS_API_KEY no Railway para emitir cobranças Boleto/PIX automáticas.",
+        )
+
+    tit = (
+        db.query(Titulo)
+        .filter(Titulo.id == titulo_id, Titulo.tenant_id == ctx.tenant_id, Titulo.tipo_movimento == "RECEBER")
+        .with_for_update()
+        .first()
+    )
+    if not tit:
+        raise HTTPException(status_code=404, detail="Recebível não encontrado.")
+    if tit.status in ("PAGO", "CONCILIADO"):
+        raise HTTPException(status_code=409, detail="Recebível já liquidado.")
+
+    ext_ref = f"receber:{ctx.tenant_id}:{tit.id}"
+    try:
+        customer_id = criar_ou_buscar_cliente_asaas(
+            nome=tit.favorecido_nome or "Cliente",
+            cnpj_cpf=tit.favorecido_doc or "",
+            email=body.cliente_email or "",
+            external_ref=f"cli:{ctx.tenant_id}:{tit.favorecido_doc or tit.id}",
+        )
+        cob = emitir_cobranca_recebivel_asaas(
+            customer_id=customer_id,
+            valor=float(to_dec(tit.valor_liquido)),
+            vencimento=tit.dt_vencimento.isoformat(),
+            descricao=tit.descricao or f"Cobrança Doc {tit.numero_documento}",
+            external_reference=ext_ref,
+            billing_type=body.billing_type,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Falha ao emitir cobrança no Asaas: {str(exc)[:200]}") from exc
+
+    if cob.get("pix_copia_cola"):
+        tit.pix_chave = cob["pix_copia_cola"]
+    tag_link = f"[Asaas {cob['payment_id']}: {cob['invoice_url']}]"
+    if tag_link not in (tit.observacao or ""):
+        tit.observacao = f"{tit.observacao or ''} {tag_link}".strip()
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "EMITIR_COBRANCA_ASAAS_RECEBIVEL",
+        "titulos",
+        tit.id,
+        dados_depois=cob,
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    return {"success": True, "titulo_id": tit.id, **cob}
+
+
+@router.get("/regua-cobranca")
+def obter_regua_cobranca(
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    """Classifica recebíveis em aberto nos marcos da régua (D-3, D0, D+3, D+7, D+15+) com texto pronto para WhatsApp."""
+    hoje = date.today()
+    abertos = (
+        db.query(Titulo)
+        .filter(
+            Titulo.tenant_id == ctx.tenant_id,
+            Titulo.tipo_movimento == "RECEBER",
+            Titulo.conciliado.is_(False),
+            Titulo.status.notin_(("PAGO", "CONCILIADO", "REPROVADO")),
+        )
+        .order_by(Titulo.dt_vencimento.asc())
+        .all()
+    )
+
+    itens = []
+    for t in abertos:
+        dias = (hoje - t.dt_vencimento).days  # negativo = a vencer, 0 = hoje, positivo = atrasado
+        if dias == -3:
+            estagio = "D-3 (Lembrete Preventivo)"
+        elif dias == 0:
+            estagio = "D0 (Vence Hoje)"
+        elif 1 <= dias <= 6:
+            estagio = f"D+{dias} (Aviso Amigável)"
+        elif 7 <= dias <= 14:
+            estagio = f"D+{dias} (Cobrança Formal)"
+        elif dias >= 15:
+            estagio = f"D+{dias} (Pré-Protesto / Negativação)"
+        else:
+            continue
+
+        val_f = float(to_dec(t.valor_liquido))
+        msg_wa = (
+            f"Olá {t.favorecido_nome}, lembrete da fatura {t.numero_documento} "
+            f"no valor de R$ {val_f:,.2f} com vencimento em {t.dt_vencimento.strftime('%d/%m/%Y')}."
+        )
+        itens.append({
+            "id": t.id,
+            "cliente_nome": t.favorecido_nome,
+            "numero_documento": t.numero_documento,
+            "vencimento": t.dt_vencimento.isoformat(),
+            "valor": val_f,
+            "dias_atraso": dias,
+            "estagio": estagio,
+            "mensagem_whatsapp": msg_wa,
+        })
+
+    return {
+        "success": True,
+        "total_itens": len(itens),
+        "valor_total": round(sum(i["valor"] for i in itens), 2),
+        "itens": itens,
+    }
+
+
 @router.delete("/{titulo_id}")
 def excluir_recebivel(
     titulo_id: str,

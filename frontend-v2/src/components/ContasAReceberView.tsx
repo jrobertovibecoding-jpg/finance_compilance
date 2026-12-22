@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, CalendarClock, CheckCircle2, Clock, RefreshCw, Search, TrendingUp } from "lucide-react";
-import { baixarRecebivel, fetchReceber } from "../lib/api";
+import { AlertCircle, CalendarClock, CheckCircle2, Clock, CreditCard, MessageSquare, RefreshCw, Search, TrendingUp } from "lucide-react";
+import { baixarRecebivel, emitirCobrancaRecebivel, fetchReceber, fetchReguaCobranca } from "../lib/api";
 import { formatBRL, formatDateBR } from "../lib/format";
 
 export function ContasAReceberView({ tenantId }: { tenantId: string }) {
@@ -9,11 +9,31 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
   const [busca, setBusca] = useState("");
   const [statusTab, setStatusTab] = useState<"TODOS" | "ABERTOS" | "RECEBIDOS">("ABERTOS");
   const [baixandoId, setBaixandoId] = useState<string | null>(null);
+  const [banner, setBanner] = useState<{ tipo: "ok" | "erro"; texto: string } | null>(null);
 
   const { data, isLoading, isFetching, refetch } = useQuery({
     queryKey: ["receber", tenantId],
     queryFn: fetchReceber,
     staleTime: 30_000,
+  });
+
+  const { data: regua } = useQuery({
+    queryKey: ["regua-cobranca", tenantId],
+    queryFn: fetchReguaCobranca,
+    staleTime: 30_000,
+  });
+
+  const cobrarMut = useMutation({
+    mutationFn: (id: string) => emitirCobrancaRecebivel(id, "UNDEFINED"),
+    onSuccess: (res) => {
+      if (res.invoice_url) window.open(res.invoice_url, "_blank", "noopener,noreferrer");
+      setBanner({
+        tipo: "ok",
+        texto: `Cobrança Boleto/PIX emitida no Asaas (${res.payment_id}). Baixa será automática após o pagamento.`,
+      });
+      queryClient.invalidateQueries({ queryKey: ["receber", tenantId] });
+    },
+    onError: (e) => setBanner({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao emitir cobrança." }),
   });
 
   const baixaMut = useMutation({
@@ -83,6 +103,43 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
           <div className="mt-1 text-xs text-slate-500">Receita líquida prevista</div>
         </div>
       </div>
+
+      {banner && (
+        <div
+          className={`rounded-xl border px-4 py-2.5 text-xs font-semibold ${
+            banner.tipo === "ok"
+              ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+              : "bg-red-50 border-red-200 text-red-700"
+          }`}
+        >
+          {banner.texto}
+        </div>
+      )}
+
+      {regua && regua.total_itens > 0 && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-2">
+          <div className="flex items-center justify-between text-xs font-bold text-amber-900">
+            <span className="inline-flex items-center gap-1.5">
+              <MessageSquare className="w-4 h-4 text-amber-600" />
+              Régua de Cobrança Ativa: {regua.total_itens} título(s) em marco de cobrança ({formatBRL(regua.valor_total)})
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {regua.itens.slice(0, 5).map((item) => (
+              <a
+                key={item.id}
+                href={`https://wa.me/?text=${encodeURIComponent(item.mensagem_whatsapp)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+              >
+                <span>{item.cliente_nome}</span>
+                <span className="text-amber-700">({item.estagio} • {formatBRL(item.valor)})</span>
+              </a>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-lg">
@@ -175,17 +232,29 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
                         {t.status}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
                       {t.status !== "RECEBIDO" && (
-                        <button
-                          type="button"
-                          disabled={baixandoId === t.id}
-                          onClick={() => baixaMut.mutate(t.id)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-700 cursor-pointer"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          {baixandoId === t.id ? "..." : "Receber"}
-                        </button>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={cobrarMut.isPending}
+                            onClick={() => cobrarMut.mutate(t.id)}
+                            title="Emitir Boleto / PIX automático via Asaas"
+                            className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1 text-xs font-semibold text-indigo-700 cursor-pointer"
+                          >
+                            <CreditCard className="w-3.5 h-3.5" />
+                            Cobrar PIX/Boleto
+                          </button>
+                          <button
+                            type="button"
+                            disabled={baixandoId === t.id}
+                            onClick={() => baixaMut.mutate(t.id)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-700 cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            {baixandoId === t.id ? "..." : "Receber"}
+                          </button>
+                        </div>
                       )}
                     </td>
                   </tr>

@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Download, FileUp, Lock, LockOpen, Plus, RefreshCw } from "lucide-react";
 import {
+  exportarLoteContabil,
   fecharPeriodoContabil,
   fetchDreGerencial,
   fetchPeriodosContabeis,
@@ -190,20 +191,46 @@ export function DreGerencialView({ tenantId }: { tenantId: string }) {
           </button>
 
           {mes > 0 && (
-            <button
-              type="button"
-              disabled={ocupado}
-              onClick={handleToggleFechamento}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border cursor-pointer ${
-                mesFechado
-                  ? "bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100"
-                  : "bg-slate-900 border-slate-900 text-white hover:bg-slate-800"
-              }`}
-              title={mesFechado ? "Período fechado contabilmente — clique para reabrir (OWNER)" : "Travar competência contra alterações retroativas"}
-            >
-              {mesFechado ? <Lock className="w-3.5 h-3.5" /> : <LockOpen className="w-3.5 h-3.5" />}
-              {mesFechado ? "Período Fechado (Reabrir)" : "Fechar Competência"}
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={ocupado}
+                onClick={async () => {
+                  setOcupado(true);
+                  setBanner(null);
+                  try {
+                    await exportarLoteContabil(ano, mes, "DOMINIO");
+                    setBanner({
+                      tipo: "ok",
+                      texto: `Lote Contábil Partidas Dobradas (Domínio Sistemas) exportado para ${String(mes).padStart(2, "0")}/${ano}.`,
+                    });
+                  } catch (e) {
+                    setBanner({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao exportar lote contábil." });
+                  } finally {
+                    setOcupado(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-xs font-semibold text-indigo-800 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Lote Contábil (Domínio)
+              </button>
+
+              <button
+                type="button"
+                disabled={ocupado}
+                onClick={handleToggleFechamento}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border cursor-pointer ${
+                  mesFechado
+                    ? "bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100"
+                    : "bg-slate-900 border-slate-900 text-white hover:bg-slate-800"
+                }`}
+                title={mesFechado ? "Período fechado contabilmente — clique para reabrir (OWNER)" : "Travar competência contra alterações retroativas"}
+              >
+                {mesFechado ? <Lock className="w-3.5 h-3.5" /> : <LockOpen className="w-3.5 h-3.5" />}
+                {mesFechado ? "Período Fechado (Reabrir)" : "Fechar Competência"}
+              </button>
+            </>
           )}
 
           <a

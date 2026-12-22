@@ -1442,3 +1442,58 @@ export async function sincronizarExtratoItauApi(dias = 7): Promise<{
   if (!resp.ok) throw new Error(await parseError(resp));
   return resp.json();
 }
+
+// ---------- B2: Cobrança Ativa CR (Asaas) + Régua & B3: Lote Contábil Partidas Dobradas ----------
+export async function emitirCobrancaRecebivel(
+  tituloId: string,
+  billingType: "UNDEFINED" | "PIX" | "BOLETO" = "UNDEFINED"
+): Promise<{ payment_id: string; invoice_url: string; pix_copia_cola: string }> {
+  const resp = await apiFetch(`/api/v2/receber/${encodeURIComponent(tituloId)}/emitir-cobranca`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ billing_type: billingType }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function fetchReguaCobranca(): Promise<{
+  total_itens: number;
+  valor_total: number;
+  itens: Array<{
+    id: string;
+    cliente_nome: string;
+    numero_documento: string;
+    vencimento: string;
+    valor: number;
+    dias_atraso: number;
+    estagio: string;
+    mensagem_whatsapp: string;
+  }>;
+}> {
+  const resp = await apiFetch("/api/v2/receber/regua-cobranca");
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function exportarLoteContabil(
+  ano: number,
+  mes: number,
+  layout: "DOMINIO" | "ALTERDATA" | "FORTES" = "DOMINIO"
+): Promise<void> {
+  const resp = await apiFetch("/api/v2/relatorios/exportar-lote-contabil", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ano, mes, layout, somente_pagos: false }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `Lote_Contabil_${layout}_${ano}_${String(mes).padStart(2, "0")}.${layout === "DOMINIO" ? "txt" : "csv"}`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}

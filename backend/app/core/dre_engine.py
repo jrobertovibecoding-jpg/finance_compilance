@@ -65,6 +65,30 @@ CENTROS_CUSTO_OFICIAIS: list[dict[str, str]] = [
     {"codigo": "307", "nome": "Corporativo / Sede (Rateio Geral)", "tipo_unidade": "MATRIZ", "bloco": "CORPORATIVO_GESTAO", "responsavel": "Corporativo"},
 ]
 
+# Estrutura genérica multi-tenant (usada para novos clientes SaaS que não sejam LALUA/BOAH/SOLAR)
+CENTROS_CUSTO_GENERICOS_VAREJO: list[dict[str, str]] = [
+    {"codigo": "101", "nome": "Loja 01 - Matriz", "tipo_unidade": "LOJA_SHOPPING", "bloco": "LOJAS_CANAIS", "responsavel": "Gerência Loja 01"},
+    {"codigo": "102", "nome": "Loja 02 - Filial", "tipo_unidade": "LOJA_SHOPPING", "bloco": "LOJAS_CANAIS", "responsavel": "Gerência Loja 02"},
+    {"codigo": "106", "nome": "E-commerce & Canais Digitais", "tipo_unidade": "ECOMMERCE", "bloco": "LOJAS_CANAIS", "responsavel": "E-commerce"},
+    {"codigo": "201", "nome": "Produto & Compras", "tipo_unidade": "DEPARTAMENTO", "bloco": "PRODUTO_OPERACAO", "responsavel": "Compras"},
+    {"codigo": "204", "nome": "Produção & Operações", "tipo_unidade": "DEPARTAMENTO", "bloco": "PRODUTO_OPERACAO", "responsavel": "Operações"},
+    {"codigo": "206", "nome": "Logística & Expedição", "tipo_unidade": "DEPARTAMENTO", "bloco": "PRODUTO_OPERACAO", "responsavel": "Logística"},
+    {"codigo": "301", "nome": "Marketing & Aquisição", "tipo_unidade": "DEPARTAMENTO", "bloco": "CORPORATIVO_GESTAO", "responsavel": "Marketing"},
+    {"codigo": "302", "nome": "Comercial & Vendas", "tipo_unidade": "DEPARTAMENTO", "bloco": "CORPORATIVO_GESTAO", "responsavel": "Comercial"},
+    {"codigo": "303", "nome": "Administrativo & Financeiro", "tipo_unidade": "ADMINISTRATIVO", "bloco": "CORPORATIVO_GESTAO", "responsavel": "Financeiro"},
+    {"codigo": "304", "nome": "DP / Gente & Gestão", "tipo_unidade": "DEPARTAMENTO", "bloco": "CORPORATIVO_GESTAO", "responsavel": "DP / RH"},
+    {"codigo": "305", "nome": "TI & Sistemas", "tipo_unidade": "DEPARTAMENTO", "bloco": "CORPORATIVO_GESTAO", "responsavel": "TI"},
+    {"codigo": "307", "nome": "Corporativo / Sede (Rateio Geral)", "tipo_unidade": "MATRIZ", "bloco": "CORPORATIVO_GESTAO", "responsavel": "Diretoria"},
+]
+
+
+def obter_centros_custo_padrao(nome_tenant: str = "") -> list[dict[str, str]]:
+    """Retorna estrutura específica para LALUA/BOAH/SOLAR e estrutura genérica SaaS para novos clientes."""
+    up = (nome_tenant or "").upper()
+    if any(k in up for k in ("LALUA", "BOAH", "SOLAR")):
+        return CENTROS_CUSTO_OFICIAIS
+    return CENTROS_CUSTO_GENERICOS_VAREJO
+
 BLOCOS_CCUSTO_ROTULOS = {
     "LOJAS_CANAIS": "Bloco 100 — Centros de Lucro (Lojas & Canais)",
     "PRODUTO_OPERACAO": "Bloco 200 — Cadeia de Produto & Operação",

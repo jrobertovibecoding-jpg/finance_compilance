@@ -144,3 +144,52 @@ def criar_assinatura_recorrente_asaas(
         "next_due_date": str(sub.get("nextDueDate") or prox_venc),
         "invoice_url": invoice_url,
     }
+
+
+def emitir_cobranca_recebivel_asaas(
+    customer_id: str,
+    valor: float,
+    vencimento: str,
+    descricao: str,
+    external_reference: str,
+    billing_type: str = "UNDEFINED",
+) -> dict[str, Any]:
+    """Emite cobrança avulsa (Boleto / PIX / Link) no Asaas vinculada a um título de Contas a Receber."""
+    bt = (billing_type or "UNDEFINED").strip().upper()
+    if bt not in ("UNDEFINED", "BOLETO", "PIX"):
+        bt = "UNDEFINED"
+
+    payload = {
+        "customer": customer_id,
+        "billingType": bt,
+        "value": round(float(valor), 2),
+        "dueDate": vencimento[:10],
+        "description": (descricao or "Cobrança JR FinCloud")[:250],
+        "externalReference": external_reference,
+    }
+    resp = requests.post(
+        f"{_base_url()}/payments",
+        headers=_headers(),
+        json=payload,
+        timeout=25,
+    )
+    resp.raise_for_status()
+    pay = resp.json()
+    pay_id = str(pay.get("id") or "")
+
+    pix_payload = ""
+    if pay_id and bt in ("PIX", "UNDEFINED"):
+        try:
+            r_pix = requests.get(f"{_base_url()}/payments/{pay_id}/pixQrCode", headers=_headers(), timeout=15)
+            if r_pix.ok:
+                pix_payload = str(r_pix.json().get("payload") or "")
+        except Exception:
+            pix_payload = ""
+
+    return {
+        "payment_id": pay_id,
+        "status": str(pay.get("status") or "PENDING"),
+        "invoice_url": str(pay.get("invoiceUrl") or ""),
+        "bank_slip_url": str(pay.get("bankSlipUrl") or ""),
+        "pix_copia_cola": pix_payload,
+    }
