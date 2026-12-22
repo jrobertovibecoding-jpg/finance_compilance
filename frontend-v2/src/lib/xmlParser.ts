@@ -11,7 +11,7 @@ export interface XmlParcelaParsed {
 }
 
 export interface XmlFiscalParsed {
-  tipo_doc: "NFE" | "NFSE";
+  tipo_doc: "NFE" | "NFSE" | "CTE";
   numero_doc: string;
   data_emissao: string;
   vencimento: string;
@@ -102,6 +102,64 @@ export function parseXmlFiscal(xmlText: string, fallbackDateIso: string): XmlFis
       numero_doc: numeroDoc,
       data_emissao: dataEmissao,
       vencimento: parcelas[0]?.vencimento || dataEmissao,
+      favorecido,
+      cnpj,
+      valor_bruto: valorBruto,
+      descricao,
+      impostos: [],
+      parcelas,
+    };
+  }
+
+  // CT-e (Conhecimento de Transporte Eletrônico — Modelo 57, v3.00 / v4.00)
+  const infCte = firstEl(doc, "infCte", "infCTe");
+  if (infCte) {
+    const emit = firstEl(infCte, "emit");
+    const ide = firstEl(infCte, "ide");
+    const vPrest = firstEl(infCte, "vPrest");
+    const rem = firstEl(infCte, "rem");
+
+    const numeroDoc = textOf(ide, "nCT") || "0";
+    const emissaoRaw = textOf(ide, "dhEmi", "dEmi");
+    const dataEmissao = emissaoRaw ? emissaoRaw.slice(0, 10) : fallbackDateIso;
+    const favorecido = textOf(emit, "xNome", "xFant");
+    const cnpj = textOf(emit, "CNPJ", "CPF");
+    const valorBruto = numOf(textOf(vPrest, "vTPrest", "vRec")) || numOf(textOf(infCte, "vTotDFe"));
+
+    const orig = [textOf(ide, "xMunIni"), textOf(ide, "UFIni")].filter(Boolean).join("/");
+    const dest = [textOf(ide, "xMunFim"), textOf(ide, "UFFim")].filter(Boolean).join("/");
+    const rota = orig && dest ? ` (${orig} → ${dest})` : "";
+
+    // Extrai números de NF-e vinculadas pela chave de 44 dígitos (posições 25..34)
+    const nfRefs: string[] = [];
+    const chaves = infCte.getElementsByTagName("chave");
+    for (let i = 0; i < Math.min(chaves.length, 3); i++) {
+      const ch = (chaves[i].textContent || "").replace(/\D/g, "");
+      if (ch.length === 44) {
+        const nNf = ch.slice(25, 34).replace(/^0+/, "") || ch.slice(25, 34);
+        nfRefs.push(nNf);
+      }
+    }
+    const refNfTxt = nfRefs.length ? ` • Ref. NF-e ${nfRefs.join(", ")}` : "";
+    const remNome = textOf(rem, "xNome");
+    const remTxt = remNome ? ` • Rem.: ${remNome.slice(0, 40)}` : "";
+    const descricao = `Frete CT-e nº ${numeroDoc}${rota}${refNfTxt}${remTxt}`.slice(0, 260);
+
+    const parcelas: XmlParcelaParsed[] = [];
+    const dups = infCte.getElementsByTagName("dup");
+    for (let i = 0; i < dups.length; i++) {
+      const vDup = numOf(textOf(dups[i], "vDup"));
+      const dVenc = textOf(dups[i], "dVenc").slice(0, 10) || dataEmissao;
+      const nDup = textOf(dups[i], "nDup") || String(i + 1).padStart(3, "0");
+      if (vDup > 0) parcelas.push({ numero: nDup, vencimento: dVenc, valor: vDup });
+    }
+    const dProg = textOf(infCte, "dProg").slice(0, 10);
+
+    return {
+      tipo_doc: "CTE",
+      numero_doc: numeroDoc,
+      data_emissao: dataEmissao,
+      vencimento: parcelas[0]?.vencimento || dProg || dataEmissao,
       favorecido,
       cnpj,
       valor_bruto: valorBruto,
