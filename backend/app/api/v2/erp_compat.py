@@ -336,6 +336,57 @@ def compat_salvar_fornecedor(
     return {"success": True, "id": forn.id}
 
 
+@router.get("/fornecedores/memoria")
+def compat_memoria_fornecedor(
+    cnpj: Optional[str] = Query(None),
+    nome: Optional[str] = Query(None),
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    """Retorna a classificação aprendida do último lançamento do fornecedor (Centro de Custo,
+    Plano de Contas, Forma de Pagamento e Chave PIX) para auto-preenchimento no lançamento."""
+    cnpj_dig = limpar_documento(cnpj or "")
+    nome_clean = (nome or "").strip()
+    if not cnpj_dig and len(nome_clean) < 3:
+        return {"encontrado": False}
+
+    q = db.query(Titulo).filter(Titulo.tenant_id == ctx.tenant_id, Titulo.tipo_movimento == "PAGAR")
+    if cnpj_dig:
+        q = q.filter(Titulo.favorecido_doc == cnpj_dig)
+    else:
+        q = q.filter(Titulo.favorecido_nome.ilike(f"%{nome_clean}%"))
+
+    ultimo = q.order_by(Titulo.criado_em.desc()).first()
+    forn = (
+        db.query(Fornecedor).filter(Fornecedor.tenant_id == ctx.tenant_id, Fornecedor.cnpj_cpf == cnpj_dig).first()
+        if cnpj_dig
+        else None
+    )
+    if not ultimo and not forn:
+        return {"encontrado": False}
+
+    cc_nome = ""
+    if ultimo and ultimo.centro_custo_id:
+        cc = db.query(CentroCusto).filter(CentroCusto.id == ultimo.centro_custo_id).first()
+        if cc:
+            cc_nome = cc.nome
+    pc_nome = ""
+    if ultimo and ultimo.plano_conta_id:
+        pc = db.query(PlanoConta).filter(PlanoConta.id == ultimo.plano_conta_id).first()
+        if pc:
+            pc_nome = f"{pc.codigo} - {pc.nome}" if pc.codigo and not pc.nome.startswith(str(pc.codigo)) else pc.nome
+
+    return {
+        "encontrado": True,
+        "favorecido": (forn.razao_social if forn else None) or (ultimo.favorecido_nome if ultimo else ""),
+        "ccusto": cc_nome,
+        "plano_conta": pc_nome,
+        "forma_pgto": (ultimo.forma_pgto if ultimo else "") or "PIX",
+        "pix_chave": (forn.pix_chave if forn and forn.pix_chave else None) or (ultimo.pix_chave if ultimo else "") or "",
+        "qtd_historico": q.count(),
+    }
+
+
 @router.get("/titulos")
 def compat_listar_titulos(
     status: Optional[str] = Query(None),

@@ -1,7 +1,7 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { FileCode2, Plus, Save, Trash2, X } from "lucide-react";
-import { gravarDocumento } from "../lib/api";
+import { FileCode2, Plus, Save, Sparkles, Trash2, X } from "lucide-react";
+import { fetchMemoriaFornecedor, gravarDocumento } from "../lib/api";
 import { formatBRL, todayISO } from "../lib/format";
 import { parseXmlFiscal, type XmlImpostoParsed, type XmlParcelaParsed } from "../lib/xmlParser";
 
@@ -31,7 +31,27 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
   const [impostos, setImpostos] = useState<XmlImpostoParsed[]>([]);
   const [parcelas, setParcelas] = useState<XmlParcelaParsed[]>([]);
   const [xmlInfo, setXmlInfo] = useState("");
+  const [memoriaInfo, setMemoriaInfo] = useState("");
   const [erro, setErro] = useState("");
+
+  useEffect(() => {
+    const dig = cnpj.replace(/\D/g, "");
+    if (!open || (dig.length !== 11 && dig.length !== 14)) return;
+    let cancelado = false;
+    fetchMemoriaFornecedor(dig).then((mem) => {
+      if (cancelado || !mem.encontrado) return;
+      if (mem.favorecido && !favorecido.trim()) setFavorecido(mem.favorecido);
+      if (mem.ccusto && (ccusto === "Geral" || !ccusto.trim())) setCcusto(mem.ccusto);
+      if (mem.forma_pgto) setFormaPgto(mem.forma_pgto);
+      if (mem.pix_chave && !pixOuBarras.trim()) setPixOuBarras(mem.pix_chave);
+      setMemoriaInfo(
+        `Memória do fornecedor aplicada (${mem.qtd_historico || 1} lançamento(s)): ${[mem.ccusto, mem.forma_pgto].filter(Boolean).join(" • ")}`
+      );
+    });
+    return () => {
+      cancelado = true;
+    };
+  }, [cnpj, open]);
 
   const mutation = useMutation({
     mutationFn: gravarDocumento,
@@ -143,6 +163,12 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
           {xmlInfo && (
             <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-3.5 py-2 text-xs font-semibold text-emerald-800">
               {xmlInfo}
+            </div>
+          )}
+          {memoriaInfo && (
+            <div className="rounded-lg bg-indigo-50 border border-indigo-200 px-3.5 py-2 text-xs font-medium text-indigo-800 flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+              <span>{memoriaInfo}</span>
             </div>
           )}
           {erro && (

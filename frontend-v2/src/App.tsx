@@ -8,6 +8,7 @@ import {
   DollarSign,
   FileSpreadsheet,
   Landmark,
+  LayoutDashboard,
   LogOut,
   PieChart,
   Plus,
@@ -28,6 +29,7 @@ import { logoutV2, refreshSession, switchWorkspace } from "./lib/api";
 import type { AuthSession } from "./types/api";
 
 const AdminCadastrosView = lazy(() => import("./components/AdminCadastrosView").then((m) => ({ default: m.AdminCadastrosView })));
+const CockpitCfoView = lazy(() => import("./components/CockpitCfoView").then((m) => ({ default: m.CockpitCfoView })));
 const BancosOfxView = lazy(() => import("./components/BancosOfxView").then((m) => ({ default: m.BancosOfxView })));
 const ContasAReceberView = lazy(() => import("./components/ContasAReceberView").then((m) => ({ default: m.ContasAReceberView })));
 const DreGerencialView = lazy(() => import("./components/DreGerencialView").then((m) => ({ default: m.DreGerencialView })));
@@ -42,6 +44,7 @@ const RetencoesView = lazy(() => import("./components/RetencoesView").then((m) =
 const VndaAuditoriaView = lazy(() => import("./components/VndaAuditoriaView").then((m) => ({ default: m.VndaAuditoriaView })));
 
 type ActiveTab =
+  | "cockpit"
   | "contas-a-pagar"
   | "contas-a-receber"
   | "fluxo-caixa"
@@ -58,6 +61,10 @@ type ActiveTab =
   | "admin";
 
 const PAGE_META: Record<ActiveTab, { title: string; subtitle: string }> = {
+  cockpit: {
+    title: "Cockpit Executivo (CFO)",
+    subtitle: "Radar de vencimentos do dia, projeção de caixa 7 dias e alertas fiscais/bancários",
+  },
   "contas-a-pagar": {
     title: "Contas a Pagar",
     subtitle: "Agenda de vencimentos, filtros instantâneos e baixas idempotentes",
@@ -227,6 +234,7 @@ export function App() {
           <div className="px-2.5 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
             Financeiro
           </div>
+          {!isSolicitante && navBtn("cockpit", "Cockpit CFO", LayoutDashboard)}
           {navBtn("contas-a-pagar", "Contas a Pagar", CreditCard)}
           {!isSolicitante && navBtn("contas-a-receber", "Contas a Receber", DollarSign)}
           {!isSolicitante && navBtn("fluxo-caixa", "Fluxo de Caixa Diário", TrendingUp)}
@@ -317,6 +325,9 @@ export function App() {
                 </div>
               }
             >
+              {activeTab === "cockpit" && (
+                <CockpitCfoView tenantId={tenantId} onNavigate={(t) => setActiveTab(t as ActiveTab)} />
+              )}
               {activeTab === "contas-a-pagar" && (
                 <ContasAPagarView
                   tenantId={tenantId}

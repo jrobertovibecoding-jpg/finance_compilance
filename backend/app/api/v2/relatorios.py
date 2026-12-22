@@ -865,3 +865,130 @@ def reabrir_periodo_contabil(
         )
         db.commit()
     return {"success": True, "competencia": comp, "status": "ABERTO"}
+
+
+@router.get("/relatorios/cockpit-cfo")
+def cockpit_cfo_v2(
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    """Painel Executivo CFO: KPIs de caixa 7d, vencimentos do dia, alertas críticos
+    (NF-e canceladas SEFAZ, OFX pendentes, Microvix pendentes, GNRE) e próximos vencimentos."""
+    from datetime import timedelta
+    from sqlalchemy import and_, case, func
+    from ...db.models import ContaBancaria, ExtratoTransacao, GnreGuia
+
+    hoje = date.today()
+    em_7d = hoje + timedelta(days=7)
+
+    is_aberto = and_(
+        Titulo.conciliado.is_(False),
+        Titulo.status.notin_(("PAGO", "CONCILIADO", "REPROVADO")),
+    )
+    is_pagar = Titulo.tipo_movimento == "PAGAR"
+    is_receber = Titulo.tipo_movimento == "RECEBER"
+
+    agg = db.query(
+        func.coalesce(func.sum(case((and_(is_pagar, is_aberto, Titulo.dt_vencimento < hoje), Titulo.valor_liquido), else_=0)), 0),
+        func.coalesce(func.sum(case((and_(is_pagar, is_aberto, Titulo.dt_vencimento == hoje), Titulo.valor_liquido), else_=0)), 0),
+        func.coalesce(func.sum(case((and_(is_pagar, is_aberto, Titulo.dt_vencimento >= hoje, Titulo.dt_vencimento <= em_7d), Titulo.valor_liquido), else_=0)), 0),
+        func.coalesce(func.sum(case((and_(is_receber, is_aberto, Titulo.dt_vencimento >= hoje, Titulo.dt_vencimento <= em_7d), Titulo.valor_liquido), else_=0)), 0),
+        func.coalesce(func.sum(case((and_(is_pagar, is_aberto, Titulo.dt_vencimento == hoje), 1), else_=0)), 0),
+        func.coalesce(func.sum(case((and_(is_pagar, is_aberto, Titulo.dt_vencimento < hoje), 1), else_=0)), 0),
+        func.coalesce(func.sum(case((and_(is_pagar, Titulo.status == "AGUARDANDO_APROVACAO"), 1), else_=0)), 0),
+        func.coalesce(func.sum(case((and_(is_pagar, is_aberto, Titulo.exportado_microvix_em.is_(None)), 1), else_=0)), 0),
+    ).filter(Titulo.tenant_id == ctx.tenant_id).one()
+
+    vencidos_val = float(to_dec(agg[0]))
+    hoje_val = float(to_dec(agg[1]))
+    pagar_7d_val = float(to_dec(agg[2]))
+    receber_7d_val = float(to_dec(agg[3]))
+    qtd_hoje = int(agg[4] or 0)
+    qtd_vencidos = int(agg[5] or 0)
+    qtd_aguardando = int(agg[6] or 0)
+    qtd_nao_microvix = int(agg[7] or 0)
+
+    saldo_bancos_row = db.query(func.coalesce(func.sum(ContaBancaria.saldo_inicial), 0)).filter(
+        ContaBancaria.tenant_id == ctx.tenant_id,
+        ContaBancaria.ativo.is_(True),
+    ).scalar()
+    saldo_atual = float(to_dec(saldo_bancos_row))
+    caixa_proj_7d = round(saldo_atual + receber_7d_val - pagar_7d_val - vencidos_val, 2)
+
+    qtd_nfe_canceladas = (
+        db.query(func.count(Titulo.id))
+        .filter(
+            Titulo.tenant_id == ctx.tenant_id,
+            Titulo.tipo_movimento == "PAGAR",
+            is_aberto,
+            Titulo.observacao.contains("ALERTA SEFAZ: NF-e CANCELADA"),
+        )
+        .scalar()
+        or 0
+    )
+    qtd_ofx_pendentes = (
+        db.query(func.count(ExtratoTransacao.id))
+        .filter(
+            ExtratoTransacao.tenant_id == ctx.tenant_id,
+            ExtratoTransacao.conciliado.is_(False),
+            ExtratoTransacao.tipo == "DEBIT",
+        )
+        .scalar()
+        or 0
+    )
+    qtd_gnre_pendentes = (
+        db.query(func.count(GnreGuia.id))
+        .filter(
+            GnreGuia.tenant_id == ctx.tenant_id,
+            GnreGuia.status.in_(("PENDENTE", "ERRO", "AGUARDANDO")),
+        )
+        .scalar()
+        or 0
+    )
+
+    prox_rows = (
+        db.query(Titulo)
+        .filter(
+            Titulo.tenant_id == ctx.tenant_id,
+            Titulo.tipo_movimento == "PAGAR",
+            is_aberto,
+        )
+        .order_by(Titulo.dt_vencimento.asc(), Titulo.valor_liquido.desc())
+        .limit(8)
+        .all()
+    )
+
+    return {
+        "success": True,
+        "referencia": hoje.isoformat(),
+        "kpis": {
+            "saldo_bancos": saldo_atual,
+            "vence_hoje_valor": hoje_val,
+            "vence_hoje_qtd": qtd_hoje,
+            "vencidos_valor": vencidos_val,
+            "vencidos_qtd": qtd_vencidos,
+            "pagar_7d_valor": pagar_7d_val,
+            "receber_7d_valor": receber_7d_val,
+            "caixa_projetado_7d": caixa_proj_7d,
+            "alerta_caixa_negativo": caixa_proj_7d < 0,
+        },
+        "alertas": {
+            "nfe_canceladas_abertas": int(qtd_nfe_canceladas),
+            "aguardando_aprovacao": qtd_aguardando,
+            "ofx_pendentes": int(qtd_ofx_pendentes),
+            "nao_exportados_microvix": qtd_nao_microvix,
+            "gnre_pendentes": int(qtd_gnre_pendentes),
+        },
+        "proximos_vencimentos": [
+            {
+                "id": t.id,
+                "numero_doc": t.numero_documento or "",
+                "favorecido": t.favorecido_nome or "",
+                "vencimento": t.dt_vencimento.isoformat() if t.dt_vencimento else "",
+                "valor": float(to_dec(t.valor_liquido)),
+                "forma_pgto": t.forma_pgto or "",
+                "cancelada_sefaz": "ALERTA SEFAZ: NF-e CANCELADA" in (t.observacao or ""),
+            }
+            for t in prox_rows
+        ],
+    }

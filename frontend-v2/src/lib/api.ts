@@ -1253,3 +1253,58 @@ export async function autoMatchOfx(aplicar = true): Promise<{
   if (!resp.ok) throw new Error(await parseError(resp));
   return resp.json();
 }
+
+// ---------- Cockpit CFO & Memória Inteligente por Fornecedor ----------
+export interface CockpitCfoData {
+  referencia: string;
+  kpis: {
+    saldo_bancos: number;
+    vence_hoje_valor: number;
+    vence_hoje_qtd: number;
+    vencidos_valor: number;
+    vencidos_qtd: number;
+    pagar_7d_valor: number;
+    receber_7d_valor: number;
+    caixa_projetado_7d: number;
+    alerta_caixa_negativo: boolean;
+  };
+  alertas: {
+    nfe_canceladas_abertas: number;
+    aguardando_aprovacao: number;
+    ofx_pendentes: number;
+    nao_exportados_microvix: number;
+    gnre_pendentes: number;
+  };
+  proximos_vencimentos: Array<{
+    id: string;
+    numero_doc: string;
+    favorecido: string;
+    vencimento: string;
+    valor: number;
+    forma_pgto: string;
+    cancelada_sefaz: boolean;
+  }>;
+}
+
+export async function fetchCockpitCfo(): Promise<CockpitCfoData> {
+  const resp = await apiFetch("/api/v2/relatorios/cockpit-cfo");
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function fetchMemoriaFornecedor(cnpj?: string, nome?: string): Promise<{
+  encontrado: boolean;
+  favorecido?: string;
+  ccusto?: string;
+  plano_conta?: string;
+  forma_pgto?: string;
+  pix_chave?: string;
+  qtd_historico?: number;
+}> {
+  const qs = new URLSearchParams();
+  if (cnpj) qs.set("cnpj", cnpj);
+  if (nome) qs.set("nome", nome);
+  const resp = await apiFetch(`/api/v2/erp/fornecedores/memoria?${qs.toString()}`);
+  if (!resp.ok) return { encontrado: false };
+  return resp.json();
+}

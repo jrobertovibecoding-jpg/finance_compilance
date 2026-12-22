@@ -370,6 +370,7 @@ def health_check_deep():
         eng = get_engine()
         dialect = eng.dialect.name
         alembic_rev = None
+        rls_enforced = None
         with eng.connect() as sa_conn:
             sa_conn.execute(text("SELECT 1"))
             try:
@@ -377,6 +378,15 @@ def health_check_deep():
                 alembic_rev = row[0] if row else None
             except Exception:
                 alembic_rev = None
+            if dialect == "postgresql":
+                try:
+                    r_role = sa_conn.execute(
+                        text("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user")
+                    ).fetchone()
+                    if r_role is not None:
+                        rls_enforced = (not bool(r_role[0])) and (not bool(r_role[1]))
+                except Exception:
+                    rls_enforced = None
         db_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         return {
             "status": "healthy",
@@ -387,6 +397,7 @@ def health_check_deep():
                 "status": "ok",
                 "dialect": dialect,
                 "alembic_revision": alembic_rev,
+                "rls_enforced": rls_enforced,
                 "latency_ms": db_ms,
             },
             "observability": {

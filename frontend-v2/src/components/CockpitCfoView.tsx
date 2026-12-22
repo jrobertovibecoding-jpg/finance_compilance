@@ -1,0 +1,272 @@
+import { useQuery } from "@tanstack/react-query";
+import {
+  AlertTriangle,
+  ArrowRight,
+  CalendarClock,
+  CheckCircle2,
+  FileSpreadsheet,
+  Landmark,
+  RefreshCw,
+  ShieldAlert,
+  TrendingDown,
+  TrendingUp,
+} from "lucide-react";
+import { fetchCockpitCfo } from "../lib/api";
+import { formatBRL, formatDateBR } from "../lib/format";
+
+interface CockpitCfoViewProps {
+  tenantId: string;
+  onNavigate: (tab: string) => void;
+}
+
+export function CockpitCfoView({ tenantId, onNavigate }: CockpitCfoViewProps) {
+  const { data, isLoading, isFetching, refetch } = useQuery({
+    queryKey: ["cockpit-cfo", tenantId],
+    queryFn: fetchCockpitCfo,
+    staleTime: 30_000,
+  });
+
+  if (isLoading || !data) {
+    return (
+      <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-sm text-slate-500">
+        Carregando Cockpit Executivo CFO...
+      </div>
+    );
+  }
+
+  const { kpis, alertas, proximos_vencimentos } = data;
+  const totalAlertas =
+    alertas.nfe_canceladas_abertas +
+    alertas.aguardando_aprovacao +
+    alertas.ofx_pendentes +
+    alertas.gnre_pendentes;
+
+  return (
+    <div className="space-y-5">
+      {/* Alerta crítico de caixa negativo ou NF-e cancelada */}
+      {(kpis.alerta_caixa_negativo || alertas.nfe_canceladas_abertas > 0) && (
+        <div className="space-y-2">
+          {alertas.nfe_canceladas_abertas > 0 && (
+            <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-xs font-semibold text-red-800">
+                <ShieldAlert className="w-4 h-4 text-red-600 shrink-0" />
+                <span>
+                  Atenção Fiscal: {alertas.nfe_canceladas_abertas} título(s) em aberto com NF-e CANCELADA na SEFAZ! Revise antes de pagar.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate("contas-a-pagar")}
+                className="text-xs font-bold text-red-700 hover:underline whitespace-nowrap cursor-pointer"
+              >
+                Ver títulos →
+              </button>
+            </div>
+          )}
+
+          {kpis.alerta_caixa_negativo && (
+            <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-xs font-semibold text-amber-900">
+                <TrendingDown className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>
+                  Alerta de Caixa (7 dias): projeção negativa em {formatBRL(kpis.caixa_projetado_7d)}. Confira o Fluxo de Caixa Diário.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate("fluxo-caixa")}
+                className="text-xs font-bold text-amber-800 hover:underline whitespace-nowrap cursor-pointer"
+              >
+                Abrir Fluxo →
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* KPIs Financeiros */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
+          <div className="flex items-center justify-between text-[11px] font-bold uppercase text-slate-500">
+            <span>Vence Hoje ({kpis.vence_hoje_qtd})</span>
+            <CalendarClock className="w-4 h-4 text-amber-500" />
+          </div>
+          <div className="text-2xl font-extrabold text-slate-900 mt-1.5 tabular-nums">
+            {formatBRL(kpis.vence_hoje_valor)}
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate("contas-a-pagar")}
+            className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+          >
+            Ir para Contas a Pagar <ArrowRight className="w-3 h-3" />
+          </button>
+        </div>
+
+        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
+          <div className="flex items-center justify-between text-[11px] font-bold uppercase text-slate-500">
+            <span>Em Atraso ({kpis.vencidos_qtd})</span>
+            <AlertTriangle className={`w-4 h-4 ${kpis.vencidos_qtd > 0 ? "text-red-500" : "text-emerald-500"}`} />
+          </div>
+          <div className={`text-2xl font-extrabold mt-1.5 tabular-nums ${kpis.vencidos_qtd > 0 ? "text-red-600" : "text-slate-900"}`}>
+            {formatBRL(kpis.vencidos_valor)}
+          </div>
+          <div className="mt-2 text-[11px] text-slate-500">
+            Compromissos vencidos antes de {formatDateBR(data.referencia)}
+          </div>
+        </div>
+
+        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
+          <div className="flex items-center justify-between text-[11px] font-bold uppercase text-slate-500">
+            <span>Pagar Próx. 7 Dias</span>
+            <TrendingDown className="w-4 h-4 text-rose-500" />
+          </div>
+          <div className="text-2xl font-extrabold text-slate-900 mt-1.5 tabular-nums">
+            {formatBRL(kpis.pagar_7d_valor)}
+          </div>
+          <div className="mt-2 text-[11px] text-slate-500">
+            Receber 7d: <strong className="text-emerald-700">{formatBRL(kpis.receber_7d_valor)}</strong>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
+          <div className="flex items-center justify-between text-[11px] font-bold uppercase text-slate-500">
+            <span>Caixa Projetado (7d)</span>
+            <TrendingUp className={`w-4 h-4 ${kpis.alerta_caixa_negativo ? "text-red-500" : "text-emerald-600"}`} />
+          </div>
+          <div className={`text-2xl font-extrabold mt-1.5 tabular-nums ${kpis.alerta_caixa_negativo ? "text-red-600" : "text-emerald-700"}`}>
+            {formatBRL(kpis.caixa_projetado_7d)}
+          </div>
+          <div className="mt-2 text-[11px] text-slate-500">
+            Saldo base contas: {formatBRL(kpis.saldo_bancos)}
+          </div>
+        </div>
+      </div>
+
+      {/* Central de Pendências Operacionais */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-bold uppercase tracking-wide text-slate-700">
+              Radar Operacional ({totalAlertas})
+            </h3>
+            <button
+              type="button"
+              onClick={() => refetch()}
+              disabled={isFetching}
+              className="p-1.5 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? "animate-spin" : ""}`} />
+            </button>
+          </div>
+
+          <div className="space-y-2 text-xs">
+            <button
+              type="button"
+              onClick={() => onNavigate("bancos-ofx")}
+              className="w-full flex items-center justify-between p-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-2 font-medium text-slate-700">
+                <Landmark className="w-3.5 h-3.5 text-indigo-600" />
+                OFX aguardando conciliação
+              </span>
+              <span className="font-bold text-slate-900">{alertas.ofx_pendentes}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate("contas-a-pagar")}
+              className="w-full flex items-center justify-between p-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-2 font-medium text-slate-700">
+                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+                Não exportados p/ Microvix
+              </span>
+              <span className="font-bold text-slate-900">{alertas.nao_exportados_microvix}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate("gnre")}
+              className="w-full flex items-center justify-between p-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-2 font-medium text-slate-700">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                Guias GNRE / DIFAL pendentes
+              </span>
+              <span className="font-bold text-slate-900">{alertas.gnre_pendentes}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate("contas-a-pagar")}
+              className="w-full flex items-center justify-between p-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-2 font-medium text-slate-700">
+                <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" />
+                Aguardando aprovação diretoria
+              </span>
+              <span className="font-bold text-slate-900">{alertas.aguardando_aprovacao}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Próximos Vencimentos */}
+        <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+            <h3 className="text-xs font-bold uppercase tracking-wide text-slate-700">
+              Próximos Compromissos em Aberto
+            </h3>
+            <button
+              type="button"
+              onClick={() => onNavigate("contas-a-pagar")}
+              className="text-xs font-semibold text-emerald-700 hover:underline cursor-pointer"
+            >
+              Ver agenda completa →
+            </button>
+          </div>
+          {proximos_vencimentos.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-500">Nenhum título em aberto no momento.</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase text-slate-500">
+                    <th className="px-4 py-2">Vencimento</th>
+                    <th className="px-4 py-2">Favorecido / Doc</th>
+                    <th className="px-4 py-2">Forma</th>
+                    <th className="px-4 py-2 text-right">Valor</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {proximos_vencimentos.map((t) => (
+                    <tr key={t.id} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-2 tabular-nums whitespace-nowrap font-medium">
+                        {formatDateBR(t.vencimento)}
+                      </td>
+                      <td className="px-4 py-2">
+                        <div className="font-semibold text-slate-900 truncate max-w-xs">{t.favorecido}</div>
+                        <div className="text-[10px] text-slate-500 flex items-center gap-1.5">
+                          <span>Doc {t.numero_doc || "—"}</span>
+                          {t.cancelada_sefaz && (
+                            <span className="rounded bg-red-100 text-red-700 px-1.5 py-0.2 font-bold">
+                              NF-e CANCELADA
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-4 py-2 text-slate-600">{t.forma_pgto || "—"}</td>
+                      <td className="px-4 py-2 text-right font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                        {formatBRL(t.valor)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

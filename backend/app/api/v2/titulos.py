@@ -385,7 +385,17 @@ def atualizar_titulo_v2(
     ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
     db: Session = Depends(get_db),
 ):
-    titulo = obter_titulo_tenant(db, ctx.tenant_id, titulo_id)
+    titulo = (
+        db.query(Titulo)
+        .filter(Titulo.id == titulo_id, Titulo.tenant_id == ctx.tenant_id)
+        .with_for_update()
+        .first()
+    )
+    if not titulo:
+        raise HTTPException(status_code=404, detail="Título não encontrado.")
+    from .deps import validar_periodo_aberto
+
+    validar_periodo_aberto(db, ctx.tenant_id, titulo.dt_competencia or titulo.dt_emissao)
 
     if req.valor_bruto is not None and (titulo.conciliado or titulo.status in ("PAGO", "CONCILIADO")):
         raise HTTPException(status_code=409, detail="Não é permitido alterar o valor de um título já pago ou conciliado.")
@@ -454,7 +464,17 @@ def excluir_titulo_v2(
     ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
     db: Session = Depends(get_db),
 ):
-    titulo = obter_titulo_tenant(db, ctx.tenant_id, titulo_id)
+    titulo = (
+        db.query(Titulo)
+        .filter(Titulo.id == titulo_id, Titulo.tenant_id == ctx.tenant_id)
+        .with_for_update()
+        .first()
+    )
+    if not titulo:
+        raise HTTPException(status_code=404, detail="Título não encontrado.")
+    from .deps import validar_periodo_aberto
+
+    validar_periodo_aberto(db, ctx.tenant_id, titulo.dt_competencia or titulo.dt_emissao)
     if titulo.conciliado or titulo.status in ("PAGO", "CONCILIADO", "PARCIAL"):
         raise HTTPException(status_code=409, detail="Título já liquidado/parcial não pode ser excluído.")
 
@@ -515,7 +535,17 @@ def salvar_rateio_titulo(
     ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
     db: Session = Depends(get_db),
 ):
-    titulo = obter_titulo_tenant(db, ctx.tenant_id, titulo_id)
+    titulo = (
+        db.query(Titulo)
+        .filter(Titulo.id == titulo_id, Titulo.tenant_id == ctx.tenant_id)
+        .with_for_update()
+        .first()
+    )
+    if not titulo:
+        raise HTTPException(status_code=404, detail="Título não encontrado.")
+    from .deps import validar_periodo_aberto
+
+    validar_periodo_aberto(db, ctx.tenant_id, titulo.dt_competencia or titulo.dt_emissao)
 
     if not req.itens:
         raise HTTPException(status_code=422, detail="Informe ao menos uma linha de rateio.")
@@ -583,7 +613,17 @@ def submeter_aprovacao(
     ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "SOLICITANTE")),
     db: Session = Depends(get_db),
 ):
-    titulo = obter_titulo_tenant(db, ctx.tenant_id, titulo_id)
+    titulo = (
+        db.query(Titulo)
+        .filter(Titulo.id == titulo_id, Titulo.tenant_id == ctx.tenant_id)
+        .with_for_update()
+        .first()
+    )
+    if not titulo:
+        raise HTTPException(status_code=404, detail="Título não encontrado.")
+    from .deps import validar_periodo_aberto
+
+    validar_periodo_aberto(db, ctx.tenant_id, titulo.dt_competencia or titulo.dt_emissao)
     if titulo.conciliado or titulo.status in ("PAGO", "CONCILIADO"):
         raise HTTPException(status_code=409, detail="Título já liquidado não pode voltar para aprovação.")
 
@@ -612,7 +652,17 @@ def aprovar_titulo(
     ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR")),
     db: Session = Depends(get_db),
 ):
-    titulo = obter_titulo_tenant(db, ctx.tenant_id, titulo_id)
+    titulo = (
+        db.query(Titulo)
+        .filter(Titulo.id == titulo_id, Titulo.tenant_id == ctx.tenant_id)
+        .with_for_update()
+        .first()
+    )
+    if not titulo:
+        raise HTTPException(status_code=404, detail="Título não encontrado.")
+    from .deps import validar_periodo_aberto
+
+    validar_periodo_aberto(db, ctx.tenant_id, titulo.dt_competencia or titulo.dt_emissao)
     if titulo.conciliado or titulo.status in ("PAGO", "CONCILIADO"):
         raise HTTPException(status_code=409, detail="Título já está liquidado.")
 
@@ -702,7 +752,17 @@ def reprovar_titulo(
     if not (req.justificativa or "").strip():
         raise HTTPException(status_code=422, detail="Justificativa obrigatória ao reprovar um título.")
 
-    titulo = obter_titulo_tenant(db, ctx.tenant_id, titulo_id)
+    titulo = (
+        db.query(Titulo)
+        .filter(Titulo.id == titulo_id, Titulo.tenant_id == ctx.tenant_id)
+        .with_for_update()
+        .first()
+    )
+    if not titulo:
+        raise HTTPException(status_code=404, detail="Título não encontrado.")
+    from .deps import validar_periodo_aberto
+
+    validar_periodo_aberto(db, ctx.tenant_id, titulo.dt_competencia or titulo.dt_emissao)
     if titulo.conciliado or titulo.status in ("PAGO", "CONCILIADO"):
         raise HTTPException(status_code=409, detail="Título já está liquidado.")
 
