@@ -15,6 +15,7 @@ import {
   fetchEmpresas,
   fetchFornecedores,
   fetchUsuariosTenant,
+  iniciarCheckoutAsaas,
   manifestarSefazNfe,
   salvarContaBancaria,
   salvarFornecedor,
@@ -137,6 +138,20 @@ export function AdminCadastrosView({ tenantId, userRole = "FINANCEIRO" }: { tena
       });
     },
     onError: (e) => setMsgAdmin({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao aplicar template." }),
+  });
+
+  const checkoutAsaasMut = useMutation({
+    mutationFn: iniciarCheckoutAsaas,
+    onSuccess: (res) => {
+      if (res.invoice_url) {
+        window.open(res.invoice_url, "_blank", "noopener,noreferrer");
+      }
+      setMsgAdmin({
+        tipo: "ok",
+        texto: `Assinatura criada no Asaas (${res.subscription_id}). ${res.invoice_url ? "Link de pagamento aberto em nova aba." : ""}`,
+      });
+    },
+    onError: (e) => setMsgAdmin({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao iniciar checkout Asaas." }),
   });
 
   const criarEmpMut = useMutation({
@@ -757,6 +772,31 @@ export function AdminCadastrosView({ tenantId, userRole = "FINANCEIRO" }: { tena
                   </div>
                 </div>
               </div>
+
+              {podeGerirUsuarios && (
+                <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs text-slate-600 font-medium">
+                    Assinatura recorrente automática via <strong>Asaas</strong> (PIX, Boleto ou Cartão):
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(["CORE", "PRO", "ENTERPRISE"] as const).map((cod) => (
+                      <button
+                        key={cod}
+                        type="button"
+                        disabled={checkoutAsaasMut.isPending}
+                        onClick={() => checkoutAsaasMut.mutate(cod)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                          assinatura.plano_codigo === cod
+                            ? "border border-emerald-300 bg-emerald-50 text-emerald-800"
+                            : "bg-emerald-600 hover:bg-emerald-700 text-white"
+                        }`}
+                      >
+                        Assinar {cod}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

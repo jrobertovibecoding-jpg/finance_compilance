@@ -9,6 +9,7 @@ import {
   fetchExtratoTransacoes,
   fetchTitulos,
   importarOfxArquivo,
+  sincronizarExtratoItauApi,
 } from "../lib/api";
 import { formatBRL, formatDateBR, isTituloAberto } from "../lib/format";
 import type { ExtratoTxItem } from "../types/api";
@@ -60,6 +61,18 @@ export function BancosOfxView({ tenantId }: { tenantId: string }) {
       queryClient.invalidateQueries({ queryKey: ["titulos", tenantId] });
     },
     onError: (e) => setBanner({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro no Auto-Match OFX." }),
+  });
+
+  const syncItauMut = useMutation({
+    mutationFn: () => sincronizarExtratoItauApi(7),
+    onSuccess: (res) => {
+      setBanner({
+        tipo: "ok",
+        texto: `API Itaú sincronizada: ${res.total_lidos} lançamento(s) lido(s), ${res.novas_transacoes} novo(s).`,
+      });
+      refetch();
+    },
+    onError: (e) => setBanner({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao sincronizar API Itaú." }),
   });
 
   const desvincMut = useMutation({
@@ -168,6 +181,16 @@ export function BancosOfxView({ tenantId }: { tenantId: string }) {
           >
             <FileUp className="w-3.5 h-3.5" />
             {importando ? "Importando OFX..." : "Importar Extrato (.OFX)"}
+          </button>
+
+          <button
+            type="button"
+            disabled={syncItauMut.isPending}
+            onClick={() => syncItauMut.mutate()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-orange-300 bg-orange-50 hover:bg-orange-100 text-xs font-semibold text-orange-800 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncItauMut.isPending ? "animate-spin" : ""}`} />
+            {syncItauMut.isPending ? "Sincronizando Itaú..." : "Sincronizar API Itaú"}
           </button>
 
           <button

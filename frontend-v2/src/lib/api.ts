@@ -1417,3 +1417,28 @@ export async function faturarPedidoCompra(
   });
   if (!resp.ok) throw new Error(await parseError(resp));
 }
+
+// ---------- Billing Asaas & Conector API Bancária Itaú ----------
+export async function iniciarCheckoutAsaas(planoCodigo: string): Promise<{
+  subscription_id: string;
+  invoice_url: string;
+}> {
+  const resp = await apiFetch("/api/v2/billing/checkout", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ plano_codigo: planoCodigo, billing_type: "UNDEFINED" }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function sincronizarExtratoItauApi(dias = 7): Promise<{
+  total_lidos: number;
+  novas_transacoes: number;
+}> {
+  const resp = await apiFetch(`/api/v2/erp/ofx/sincronizar-itau-api?dias=${dias}`, {
+    method: "POST",
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}

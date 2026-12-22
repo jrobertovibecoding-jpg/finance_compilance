@@ -891,3 +891,94 @@ def compat_auto_match_ofx(
         "matches": matches,
     }
 
+
+@router.post("/ofx/sincronizar-itau-api")
+def compat_sincronizar_extrato_itau_api(
+    request: Request,
+    dias: int = Query(7, ge=1, le=90),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    """Sincroniza extrato D+0 direto via API Bancária Itaú (OAuth2 + mTLS) para contas Itaú (341)."""
+    from ..core.itau_api_connector import buscar_extrato_itau_api
+
+    cb = (
+        db.query(ContaBancaria)
+        .filter(
+            ContaBancaria.tenant_id == ctx.tenant_id,
+            ContaBancaria.banco_codigo == "341",
+            ContaBancaria.ativo.is_(True),
+        )
+        .first()
+    )
+    if not cb:
+        raise HTTPException(
+            status_code=400,
+            detail="Cadastre ao menos uma Conta Bancária Itaú (341) em Cadastros & Auditoria antes de sincronizar.",
+        )
+
+    dt_fim = date.today()
+    dt_ini = dt_fim - timedelta(days=dias)
+    try:
+        itens = buscar_extrato_itau_api(
+            agencia=cb.agencia,
+            conta=cb.conta,
+            dac=cb.dac or "0",
+            data_inicio=dt_ini,
+            data_fim=dt_fim,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Falha ao consultar API Itaú: {str(exc)[:200]}") from exc
+
+    ext = ExtratoBancario(
+        tenant_id=ctx.tenant_id,
+        conta_bancaria_id=cb.id,
+        origem="ITAU_API",
+        arquivo_nome=f"itau_api_{dt_ini.isoformat()}_{dt_fim.isoformat()}",
+        periodo_inicio=dt_ini,
+        periodo_fim=dt_fim,
+    )
+    db.add(ext)
+    db.flush()
+
+    existentes = {
+        r[0]
+        for r in db.query(ExtratoTransacao.fitid)
+        .filter(ExtratoTransacao.tenant_id == ctx.tenant_id, ExtratoTransacao.conta_bancaria_id == cb.id)
+        .all()
+    }
+    novas = 0
+    for it in itens:
+        if it["fitid"] in existentes:
+            continue
+        db.add(
+            ExtratoTransacao(
+                tenant_id=ctx.tenant_id,
+                extrato_id=ext.id,
+                conta_bancaria_id=cb.id,
+                fitid=it["fitid"],
+                data_movimento=date.fromisoformat(it["data_movimento"][:10]),
+                tipo=it["tipo"],
+                valor=to_dec(it["valor"]),
+                memo=it["memo"],
+                conciliado=False,
+            )
+        )
+        existentes.add(it["fitid"])
+        novas += 1
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "SINCRONIZAR_EXTRATO_ITAU_API",
+        "extratos_bancarios",
+        ext.id,
+        dados_depois={"total_lidos": len(itens), "novas_transacoes": novas},
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    return {"success": True, "total_lidos": len(itens), "novas_transacoes": novas}
+

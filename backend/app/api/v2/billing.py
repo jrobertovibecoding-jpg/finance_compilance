@@ -1,0 +1,162 @@
+"""
+Rotas de Billing Recorrente SaaS (Asaas Checkout + Webhook Automático).
+"""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from ...core.asaas_billing import (
+    asaas_configurado,
+    asaas_env,
+    criar_assinatura_recorrente_asaas,
+    criar_ou_buscar_cliente_asaas,
+    validar_webhook_token_asaas,
+)
+from ...core.auth_v2 import TenantContext, get_tenant_context, require_v2_roles
+from ...core.plan_limits import PLANOS_SAAS, obter_resumo_assinatura
+from ...db.models import Tenant
+from ...db.session import get_db, set_rls_context
+from .deps import extrair_ip, registrar_audit_v2
+
+router = APIRouter(prefix="/billing", tags=["Billing SaaS (Asaas)"])
+
+
+class CheckoutAsaasIn(BaseModel):
+    plano_codigo: str = "PRO"
+    billing_type: str = "UNDEFINED"  # UNDEFINED | PIX | BOLETO | CREDIT_CARD
+
+
+@router.get("/status")
+def status_billing_asaas(
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    return {
+        "success": True,
+        "asaas_configurado": asaas_configurado(),
+        "asaas_env": asaas_env(),
+        "assinatura": obter_resumo_assinatura(db, ctx.tenant_id),
+    }
+
+
+@router.post("/checkout")
+def iniciar_checkout_asaas(
+    body: CheckoutAsaasIn,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER")),
+    db: Session = Depends(get_db),
+):
+    plano_cod = (body.plano_codigo or "").strip().upper()
+    if plano_cod not in PLANOS_SAAS or plano_cod == "TRIAL":
+        raise HTTPException(status_code=422, detail="Plano inválido para assinatura paga.")
+
+    if not asaas_configurado():
+        raise HTTPException(
+            status_code=400,
+            detail="Gateway Asaas não configurado. Defina ASAAS_API_KEY e ASAAS_WEBHOOK_TOKEN no Railway.",
+        )
+
+    tenant = db.query(Tenant).filter(Tenant.id == ctx.tenant_id).first()
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Workspace não encontrado.")
+
+    cfg = PLANOS_SAAS[plano_cod]
+    ext_ref = f"tenant:{tenant.id}:plano:{plano_cod}"
+    try:
+        customer_id = criar_ou_buscar_cliente_asaas(
+            nome=tenant.nome_fantasia,
+            cnpj_cpf=tenant.documento or "",
+            email=ctx.usuario.email if ctx.usuario else "",
+            external_ref=tenant.id,
+        )
+        sub = criar_assinatura_recorrente_asaas(
+            customer_id=customer_id,
+            valor_mensal=float(cfg["preco_mensal_brl"]),
+            descricao=f"JR FinCloud — Plano {cfg['nome']}",
+            external_reference=ext_ref,
+            billing_type=body.billing_type,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Falha ao criar assinatura no Asaas: {str(exc)[:200]}") from exc
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "BILLING_ASAAS_CHECKOUT",
+        "tenants",
+        tenant.id,
+        dados_depois={"plano_solicitado": plano_cod, "subscription_id": sub["subscription_id"]},
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    return {"success": True, "plano_codigo": plano_cod, **sub}
+
+
+@router.post("/webhook/asaas")
+async def webhook_asaas(
+    request: Request,
+    asaas_access_token: str | None = Header(default=None, alias="asaas-access-token"),
+    db: Session = Depends(get_db),
+):
+    """Recebe eventos de pagamento/assinatura do Asaas e ativa/suspende o tenant automaticamente."""
+    if not validar_webhook_token_asaas(asaas_access_token):
+        raise HTTPException(status_code=401, detail="Webhook token Asaas inválido ou não configurado.")
+
+    payload: dict[str, Any] = await request.json()
+    evento = str(payload.get("event") or "").strip().upper()
+    payment = payload.get("payment") or {}
+    subscription = payload.get("subscription") or {}
+    ext_ref = str(
+        payment.get("externalReference")
+        or subscription.get("externalReference")
+        or payload.get("externalReference")
+        or ""
+    ).strip()
+
+    m = re.match(r"^tenant:([a-zA-Z0-9-]+):plano:([A-Z0-9_]+)$", ext_ref)
+    if not m:
+        return {"received": True, "ignored": True, "motivo": "externalReference fora do padrão JR FinCloud"}
+
+    tenant_id, plano_cod = m.group(1), m.group(2)
+    tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
+    if not tenant:
+        return {"received": True, "ignored": True, "motivo": "tenant não localizado"}
+
+    set_rls_context(db, tenant.id)
+    status_anterior = tenant.status_assinatura
+    plano_anterior = tenant.plano
+
+    if evento in ("PAYMENT_RECEIVED", "PAYMENT_CONFIRMED"):
+        tenant.status_assinatura = "ACTIVE"
+        if plano_cod in PLANOS_SAAS:
+            tenant.plano = plano_cod
+    elif evento in ("PAYMENT_OVERDUE",):
+        tenant.status_assinatura = "PAST_DUE"
+    elif evento in ("PAYMENT_DELETED", "SUBSCRIPTION_DELETED", "SUBSCRIPTION_INACTIVATED", "PAYMENT_REFUNDED"):
+        tenant.status_assinatura = "SUSPENDED"
+
+    registrar_audit_v2(
+        db,
+        tenant.id,
+        None,
+        f"ASAAS_WEBHOOK_{evento[:40]}",
+        "tenants",
+        tenant.id,
+        dados_antes={"plano": plano_anterior, "status": status_anterior},
+        dados_depois={"plano": tenant.plano, "status": tenant.status_assinatura, "evento": evento},
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    return {
+        "received": True,
+        "tenant_id": tenant.id,
+        "evento": evento,
+        "plano": tenant.plano,
+        "status_assinatura": tenant.status_assinatura,
+    }
