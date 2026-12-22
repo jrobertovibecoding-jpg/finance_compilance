@@ -218,6 +218,7 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
                 <option value="NFSE">NFS-e (Serviço)</option>
                 <option value="NFE">NF-e (Produto)</option>
                 <option value="FATURA">Fatura / Boleto</option>
+                <option value="TRIBUTO">Imposto / Tributo (DARF, Guia, Taxa)</option>
                 <option value="RECIBO">Recibo / RPA</option>
                 <option value="DESPESA_INTERNA">Despesa Interna</option>
               </select>
