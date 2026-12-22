@@ -1,263 +1,17 @@
 """
-Mapeamento oficial de Lotação (Filial) por Colaborador — BOAH / SOLAR.
-Usado para ratear automaticamente benefícios (Ticket, Salvadorcard, Metropasse,
-Folha, Domingos, Férias, Rescisão) entre Matriz, Lojas e Solar.
+Mapeamento configurável de Lotação (Filial / Centro de Custo) por Colaborador.
+Em conformidade com a LGPD e arquitetura multi-tenant SaaS, nenhum nome pessoal real
+fica hardcoded no código-fonte. O mapeamento pode ser fornecido via mapa por tenant
+ou variável/arquivo privado fora do repositório (LOTACAO_COLABORADORES_JSON / LOTACAO_COLABORADORES_FILE).
 """
 
 from __future__ import annotations
 
+import json
+import os
+from pathlib import Path
 import re
 import unicodedata
-
-
-LOTACAO_COLABORADORES: dict[str, str] = {
-    # --- Boah - Barra ---
-    "ANA LUIZA LEMOS": "Boah - Barra",
-    "AUGUSTO GONCALO": "Boah - Barra",
-    "BEATRIZ FREITAS": "Boah - Barra",
-    "BEATRIZ FREITAS DOS SANTOS": "Boah - Barra",
-    "CELIA DA COSTA": "Boah - Barra",
-    "CINDIA SANTOS SILVA": "Boah - Barra",
-    "EVELYN CASANDRA": "Boah - Barra",
-    "EVELYN CASANDRA DA SILVA ROSA": "Boah - Barra",
-    "GEISA SACRAMENTO MARQUES": "Boah - Barra",
-    "ISANA LAVINIA": "Boah - Barra",
-    "ISANA LAVINIA SOARES DE OLIVEIRA": "Boah - Barra",
-    "JESSICA PINHEIRO": "Boah - Barra",
-    "JESSICA PINHEIRO GARRIDO": "Boah - Barra",
-    "JILVANETE SANTOS": "Boah - Barra",
-    "JILVANETE SANTOS XAVIER": "Boah - Barra",
-    "JOANA NATHALIA": "Boah - Barra",
-    "JOANA NATHALIA NOVAES RODRIGUES": "Boah - Barra",
-    "JULIA LIMA": "Boah - Barra",
-    "JULIA LIMA DE SOUSA MOREIRA": "Boah - Barra",
-    "JULIANA SOUZA DA CRUZ": "Boah - Barra",
-    "JULIANA SOUZA DA CRUZ REGO": "Boah - Barra",
-    "LAIS OLIVEIRA": "Boah - Barra",
-    "LAIS OLIVEIRA DOS SANTOS": "Boah - Barra",
-    "LAISE DA SILVA SANTOS": "Boah - Barra",
-    "LARA SANTANA": "Boah - Barra",
-    "LARA SANTANA KREJCI": "Boah - Barra",
-    "LORENA MENDONCA": "Boah - Barra",
-    "LORENA MENDONCA SANTOS": "Boah - Barra",
-    "LUANA SILVEIRA": "Boah - Barra",
-    "LUDMILA PASSOS": "Boah - Barra",
-    "LUDMILA PASSOS DE JESUS SANTOS": "Boah - Barra",
-    "MAIRA VITORIA": "Boah - Barra",
-    "MAIRA VITORIA SOUZA NOGUEIRA": "Boah - Barra",
-    "MARIA AMALIA": "Boah - Barra",
-    "MARIA AMALIA BRITO RIBEIRO SOUZA": "Boah - Barra",
-    "MARIA EDUARDA": "Boah - Barra",
-    "MARIA EDUARDA SANTANA LOPES": "Boah - Barra",
-    "MICHELE ELAINE": "Boah - Barra",
-    "MICHELE ELAINE DE FREITAS BORBA": "Boah - Barra",
-    "MILENA SILVA": "Boah - Barra",
-    "NAIRAN SILVA": "Boah - Barra",
-    "NAIRAN SILVA CORREIA": "Boah - Barra",
-    "NATHALIA PORTO": "Boah - Barra",
-    "NATHALIA PORTO MACAMBYRA": "Boah - Barra",
-    "PATRICIA DOS SANTOS": "Boah - Barra",
-    "PATRICIA DOS SANTOS NOLOSCO": "Boah - Barra",
-    "QUECIA VITORIA": "Boah - Barra",
-    "QUECIA VITORIA ARAUJO DA SILVA LEAL": "Boah - Barra",
-    "RAIANE SUELEM": "Boah - Barra",
-    "RAIANE SUELEM SANTOS SILVA": "Boah - Barra",
-    "SARAH FERNANDES": "Boah - Barra",
-    "SARAH SANTOS FERNANDES": "Boah - Barra",
-    "THAINA REGO": "Boah - Barra",
-    "THAINA REGO SILVA": "Boah - Barra",
-    "THAIS MILLA": "Boah - Barra",
-    "WAILLYN VIEIRA": "Boah - Barra",
-    "WAILLYN VIEIRA TELES": "Boah - Barra",
-    "WICTOR HUGO": "Boah - Barra",
-    "WICTOR HUGO FERREIRA BARBOSA": "Boah - Barra",
-    # --- Boah - Horto ---
-    "BARBARA BELA": "Boah - Horto",
-    "BARBARA BELA VIEIRA PORTUGAL": "Boah - Horto",
-    "CARLA PATRICIA": "Boah - Horto",
-    "CARLA PATRICIA FRANCA ALMEIDA": "Boah - Horto",
-    "CAROLINE MENEZES": "Boah - Horto",
-    "CAROLINE MENEZES DOS SANTOS": "Boah - Horto",
-    "JOCASTA AVELAR": "Boah - Horto",
-    "JOCASTA AVELAR DE SANTANA FERREIRA": "Boah - Horto",
-    "LUANA LUZIA": "Boah - Horto",
-    "LUANA LUZIA LISBOA FREITAS": "Boah - Horto",
-    "VERONICA PINTO": "Boah - Horto",
-    "VERONICA PINTO DOS SANTOS": "Boah - Horto",
-    # --- Boah - Matriz ---
-    "ADRIANA SOARES": "Boah - Matriz",
-    "ADRIANA SOARES OLIVEIRA SANTOS": "Boah - Matriz",
-    "ALEX FERREIRA": "Boah - Matriz",
-    "ALEX FERREIRA SANTOS": "Boah - Matriz",
-    "AMARILDO FERREIRA": "Boah - Matriz",
-    "AMARILDO FERREIRA DOS ANJOS": "Boah - Matriz",
-    "CAMILLA RODRIGUES": "Boah - Matriz",
-    "CAMILLA RODRIGUES LESSA": "Boah - Matriz",
-    "DANIELLE TEIXEIRA": "Boah - Matriz",
-    "DANIELLE TEIXEIRA DA SILVA": "Boah - Matriz",
-    "EMILE BRANDAO": "Boah - Matriz",
-    "EMILE BRANDAO DO NASCIMENTO": "Boah - Matriz",
-    "JANICLEIDE OLIVEIRA": "Boah - Matriz",
-    "JANICLEIDE OLIVEIRA SILVA": "Boah - Matriz",
-    "JULIANA SOUZA SOARES": "Boah - Matriz",
-    "LILIANE CONCEICAO": "Boah - Matriz",
-    "LUCILEIDE NOGUEIRA": "Boah - Matriz",
-    "NAIARA LANDIM": "Boah - Matriz",
-    "NAIARA LANDIM RAPOSO": "Boah - Matriz",
-    "NAIARA SANTOS GOMES": "Boah - Matriz",
-    "NAIARA SANTOS GOMES BARBOSA": "Boah - Matriz",
-    "RENILDA VIEIRA": "Boah - Matriz",
-    "RENILDA VIEIRA PIRES": "Boah - Matriz",
-    "RUTH FERREIRA": "Boah - Matriz",
-    "RUTH FERREIRA SANTOS": "Boah - Matriz",
-    "SERGIO DOS SANTOS": "Boah - Matriz",
-    "SERGIO DOS SANTOS CERQUEIRA": "Boah - Matriz",
-    # --- Boah - Paseo ---
-    "ALINE CARDOSO": "Boah - Paseo",
-    "ALINE CARDOSO BRITO ALVES": "Boah - Paseo",
-    "AMANDA MARIA": "Boah - Paseo",
-    "AMANDA MARIA MIRANDA DE JESUS": "Boah - Paseo",
-    "ANA CECILIA": "Boah - Paseo",
-    "ANA CECILIA ANDRADE": "Boah - Paseo",
-    "DANIELA BONIFACIO": "Boah - Paseo",
-    "DANIELA BONIFACIO DOS SANTOS": "Boah - Paseo",
-    "DANIELA PAIXAO": "Boah - Paseo",
-    "DANIELA PAIXAO DE JESUS": "Boah - Paseo",
-    "EDILENE GONCALVES": "Boah - Paseo",
-    "EDILENE GONCALVES DOS SANTOS": "Boah - Paseo",
-    "GABRIELA SANTANA": "Boah - Paseo",
-    "GABRIELA SANTANA DE SOUZA": "Boah - Paseo",
-    "GILMARIA DOS SANTOS RIBEIRO": "Boah - Paseo",
-    "GISELE DANTAS": "Boah - Paseo",
-    "GISELE DANTAS DE OLIVEIRA": "Boah - Paseo",
-    "JAMILY FERREIRA": "Boah - Paseo",
-    "LIVIA RIBEIRO": "Boah - Paseo",
-    "LIVIA RIBEIRO CORNELIO": "Boah - Paseo",
-    "MIRIAN DE SOUZA": "Boah - Paseo",
-    "MIRIAN DE SOUZA VIEIRA": "Boah - Paseo",
-    "REGINA FABIANA": "Boah - Paseo",
-    "REGINA FABIANA SANTANA BRITO": "Boah - Paseo",
-    "ROSANGELA CRISTINA": "Boah - Paseo",
-    "ROSANGELA CRISTINA LIMA SILVA": "Boah - Paseo",
-    "RUTILENE REIS": "Boah - Paseo",
-    "RUTILENE REIS DA CRUZ": "Boah - Paseo",
-    "SANDRA REGINA": "Boah - Paseo",
-    "SANDRA REGINA BARROSO DE SOUSA": "Boah - Paseo",
-    "SARA REGINA": "Boah - Paseo",
-    "SARA REGINA MUNIZ DOS SANTOS": "Boah - Paseo",
-    "STERPHANNIE COSTA": "Boah - Paseo",
-    "STERPHANNIE COSTA LIMA": "Boah - Paseo",
-    # --- Boah - SDB ---
-    "AILA MIQUELE": "Boah - SDB",
-    "AILA MIQUELE DE JESUS GOMES NATIVIDADE": "Boah - SDB",
-    "AMBRE AMINA": "Boah - SDB",
-    "ANA BEATRIZ": "Boah - SDB",
-    "ANA BEATRIZ DE MELO SANTOS": "Boah - SDB",
-    "ARI DE CARVALHO": "Boah - SDB",
-    "ARI DE CARVALHO NETO": "Boah - SDB",
-    "BARBARA LUCIA": "Boah - SDB",
-    "BARBARA LUCIA DE SOUSA FONSECA": "Boah - SDB",
-    "BIANCA CATARINA": "Boah - SDB",
-    "BIANCA CATARINA FRANCA MARQUES": "Boah - SDB",
-    "BIANCA DA SILVA": "Boah - SDB",
-    "BIANCA DA SILVA FREITAS MUNIZ": "Boah - SDB",
-    "BRUNA MELO": "Boah - SDB",
-    "BRUNA MELO DA SILVA": "Boah - SDB",
-    "BRUNA SIERPINSKA": "Boah - SDB",
-    "BRUNA SIERPINSKA REIS LOPES": "Boah - SDB",
-    "ELLEN KAYANNE VITOR DA SILVA": "Boah - SDB",
-    "ELLEN KAYANNE VITOR DA SILVA GOMES": "Boah - SDB",
-    "ELMA GUEDES": "Boah - SDB",
-    "ELMA GUEDES DA SILVA": "Boah - SDB",
-    "FATIMA NEVES DE CARVALHO": "Boah - SDB",
-    "FATIMA NEVES DE CARVALHO SANTO": "Boah - SDB",
-    "GABRIELA ALBUQUERQUE": "Boah - SDB",
-    "GABRIELA ALBUQUERQUE DE OLIVEIRA": "Boah - SDB",
-    "GABRIELA PEREIRA": "Boah - SDB",
-    "GABRIELA PEREIRA MATOS": "Boah - SDB",
-    "JAMYLLE LEAO": "Boah - SDB",
-    "JAMYLLE LEAO BARBOSA TANAJURA": "Boah - SDB",
-    "JAQUELINE PINHEIRO": "Boah - SDB",
-    "JAQUELINE PINHEIRO DE QUEIROZ PEREIRA": "Boah - SDB",
-    "LETICIA DA SILVA": "Boah - SDB",
-    "LETICIA DA SILVA LIMA TRINDADE": "Boah - SDB",
-    "MAINARA LIMA": "Boah - SDB",
-    "MAINARA LIMA DE OLIVEIRA": "Boah - SDB",
-    "MARIA CLARA SALES": "Boah - SDB",
-    "MARIA CLARA SALES OLIVEIRA": "Boah - SDB",
-    "MONALISA CARVALHO": "Boah - SDB",
-    "MONALISA CARVALHO DE SOUSA ROSA": "Boah - SDB",
-    "MYLENA KAROLYNA": "Boah - SDB",
-    "RAFAELA SANTANA": "Boah - SDB",
-    "RAFAELA SANTANA FIGUEIREDO": "Boah - SDB",
-    "RAFAELA SIQUEIRA": "Boah - SDB",
-    "RAFAELA SIQUEIRA DOS SANTOS": "Boah - SDB",
-    "REBECA DANIELE": "Boah - SDB",
-    "REBECA DANIELE DA CRUZ SA": "Boah - SDB",
-    "SIMONE DO VALE": "Boah - SDB",
-    "SOFIA DE ALMEIDA SANTOS PINHEIRO": "Boah - SDB",
-    "THAIANE ALVES": "Boah - SDB",
-    "THAIANE ALVES SANTOS": "Boah - SDB",
-    "VIVIANE PLANZO": "Boah - SDB",
-    "VIVIANE PLANZO DE JESUS SILVA": "Boah - SDB",
-    # --- Solar - Geral ---
-    "ANA CRISTINA": "Solar - Geral",
-    "ANA CRISTINA DOS SANTOS DE MENEZES": "Solar - Geral",
-    "ANA MARIA DE SANTANA": "Solar - Geral",
-    "APARECIDA RIBEIRO": "Solar - Geral",
-    "ARY WANDERLEY": "Solar - Geral",
-    "ARY WANDERLEY NEVES SILVA": "Solar - Geral",
-    "DAISY MAIRA": "Solar - Geral",
-    "DAISY MAIRA CERQUEIRA OLIVEIRA SANTOS": "Solar - Geral",
-    "DANIEL MUNIZ": "Solar - Geral",
-    "EDCARLA DOS SANTOS": "Solar - Geral",
-    "EDCARLA DOS SANTOS ASSUNCAO": "Solar - Geral",
-    "ELEN MENDES": "Solar - Geral",
-    "FINELON GOMES": "Solar - Geral",
-    "FINELON GOMES DA SILVA": "Solar - Geral",
-    "JOAO ESTEVAM": "Solar - Geral",
-    "JOAO ESTEVAM LIMA DE ARAUJO CAVALCANTE DOS SANTOS": "Solar - Geral",
-    "JOSE ROBERTO": "Solar - Geral",
-    "JOSE ROBERTO DA SILVA CERQUEIRA": "Solar - Geral",
-    "LILIA DE JESUS": "Solar - Geral",
-    "LILIA DE JESUS PINTO": "Solar - Geral",
-    "LORENA DANTAS": "Solar - Geral",
-    "LORENA DANTAS OLIVEIRA": "Solar - Geral",
-    "MAGNO SENA": "Solar - Geral",
-    "MAGNO SENA DE JESUS": "Solar - Geral",
-    "RAIETE CAROL": "Solar - Geral",
-    "RAIETE CAROL SILVA BEZERRA": "Solar - Geral",
-    "RITA DE CASSIA": "Solar - Geral",
-    "RITA DE CASSIA SALES": "Solar - Geral",
-    "RUTE MARIA": "Solar - Geral",
-    "RUTE MARIA SILVA": "Solar - Geral",
-    "SOFIA CORREIA": "Solar - Geral",
-    "SOFIA CORREIA MARTINS": "Solar - Geral",
-    "VITORIA ARGOLO": "Solar - Geral",
-    "VITORIA ARGOLO AMARAL": "Solar - Geral",
-    # --- Boah - Vilas ---
-    "ALICE DA SILVA": "Boah - Vilas",
-    "ALICE DA SILVA SANTOS": "Boah - Vilas",
-    "ALINE MESQUITA": "Boah - Vilas",
-    "ANA PAULA SANTANA": "Boah - Vilas",
-    "ANA PAULA SANTANA DE MELLO": "Boah - Vilas",
-    "BIANCA CSEKO": "Boah - Vilas",
-    "BIANCA CSEKO NOLASCO BORGES SECCO": "Boah - Vilas",
-    "BIANCA HABIB": "Boah - Vilas",
-    "ERICA LIMA": "Boah - Vilas",
-    "ERICA LIMA RIPARDO DO NASCIMENTO": "Boah - Vilas",
-    "FERNANDA BARRETO": "Boah - Vilas",
-    "GABRIELA TEIXEIRA": "Boah - Vilas",
-    "GABRIELA TEIXEIRA LAMBOGLIA COSTA": "Boah - Vilas",
-    "JOANA BRITO": "Boah - Vilas",
-    "JOANA BRITO DA SILVA": "Boah - Vilas",
-    "JULIANA ACHY": "Boah - Vilas",
-    "JULIANA ACHY BRITTO FRAGA LIMA": "Boah - Vilas",
-    "STEPHANIE ALVES": "Boah - Vilas",
-    "STEPHANIE ALVES DE CARVALHO": "Boah - Vilas",
-    "STEPHANIE DANIELE": "Boah - Vilas",
-    "STEPHANIE DANIELE SATURNINO": "Boah - Vilas",
-}
 
 
 def _norm_nome_lotacao(s: str) -> str:
@@ -267,21 +21,49 @@ def _norm_nome_lotacao(s: str) -> str:
     return " ".join(toks)
 
 
-_LOTACAO_NORM: list[tuple[str, str]] = sorted(
-    [(_norm_nome_lotacao(k), v) for k, v in LOTACAO_COLABORADORES.items()],
-    key=lambda x: len(x[0]),
-    reverse=True,
-)
-_LOTACAO_EXATA: dict[str, str] = dict(_LOTACAO_NORM)
+def _carregar_lotacao_privada() -> dict[str, str]:
+    raw_json = (os.getenv("LOTACAO_COLABORADORES_JSON") or "").strip()
+    if raw_json:
+        try:
+            data = json.loads(raw_json)
+            if isinstance(data, dict):
+                return {str(k): str(v) for k, v in data.items()}
+        except ValueError:
+            pass
+    arq = (os.getenv("LOTACAO_COLABORADORES_FILE") or "").strip()
+    if arq and Path(arq).is_file():
+        try:
+            data = json.loads(Path(arq).read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return {str(k): str(v) for k, v in data.items()}
+        except (OSError, ValueError):
+            pass
+    return {}
 
 
-def resolver_filial_colaborador(nome: str, fallback: str = "A Classificar") -> str:
+LOTACAO_COLABORADORES: dict[str, str] = _carregar_lotacao_privada()
+
+
+def resolver_filial_colaborador(
+    nome: str,
+    fallback: str = "A Classificar",
+    mapa_custom: dict[str, str] | None = None,
+) -> str:
     chave = _norm_nome_lotacao(nome)
     if not chave:
         return fallback
-    if chave in _LOTACAO_EXATA:
-        return _LOTACAO_EXATA[chave]
-    for k_norm, fil in _LOTACAO_NORM:
+    fonte = mapa_custom if mapa_custom is not None else LOTACAO_COLABORADORES
+    if not fonte:
+        return fallback
+    norm_list = sorted(
+        [(_norm_nome_lotacao(k), v) for k, v in fonte.items()],
+        key=lambda x: len(x[0]),
+        reverse=True,
+    )
+    exata = dict(norm_list)
+    if chave in exata:
+        return exata[chave]
+    for k_norm, fil in norm_list:
         if len(k_norm) >= 8 and (k_norm in chave or chave in k_norm):
             return fil
     return fallback

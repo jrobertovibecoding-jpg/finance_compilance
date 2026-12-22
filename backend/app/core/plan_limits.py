@@ -114,15 +114,26 @@ def obter_config_plano(plano_codigo: str | None) -> dict[str, Any]:
 
 
 def verificar_assinatura_ativa(db: Session, tenant_id: str) -> Tenant:
+    from datetime import datetime, timezone
+
     tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
     if not tenant:
         raise HTTPException(status_code=404, detail="Workspace não encontrado.")
     st = (tenant.status_assinatura or "ACTIVE").strip().upper()
-    if st in ("SUSPENDED", "CANCELED", "PAST_DUE_BLOCKED"):
+    if st in ("SUSPENDED", "CANCELED", "PAST_DUE_BLOCKED", "TRIAL_EXPIRED"):
         raise HTTPException(
             status_code=402,
             detail=f"Assinatura do workspace está {st}. Regularize o plano para continuar criando registros.",
         )
+    if st == "TRIAL" and tenant.trial_ends_at is not None:
+        exp = tenant.trial_ends_at
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=timezone.utc)
+        if exp <= datetime.now(timezone.utc):
+            raise HTTPException(
+                status_code=402,
+                detail="Período de teste de 14 dias encerrado. Escolha um plano para continuar operando.",
+            )
     return tenant
 
 
@@ -172,6 +183,8 @@ def obter_resumo_assinatura(db: Session, tenant_id: str) -> dict[str, Any]:
         "plano_codigo": plano_cod,
         "plano_nome": cfg["nome"],
         "status_assinatura": (tenant.status_assinatura or "ACTIVE").upper(),
+        "trial_ends_at": tenant.trial_ends_at.isoformat() if tenant.trial_ends_at else None,
+        "asaas_subscription_id": tenant.asaas_subscription_id,
         "is_bpo_partner": bool(tenant.is_bpo_partner),
         "preco_mensal_brl": cfg["preco_mensal_brl"],
         "uso": {

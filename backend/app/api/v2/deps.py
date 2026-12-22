@@ -300,3 +300,30 @@ def garantir_seed_plano_contas_padrao(db: Session, tenant_id: str) -> int:
     if criados:
         db.flush()
     return criados
+
+
+def exigir_tenant_autorizado_credencial_global(db: Session, tenant_id: str, servico: str) -> None:
+    """Bloqueia em produção o uso de credenciais globais do servidor (Itaú/Asaas CR) por tenants externos."""
+    import os
+    from ...db.models import Tenant
+
+    env = (os.getenv("ENV") or os.getenv("RAILWAY_ENVIRONMENT") or "development").strip().lower()
+    forcar = os.getenv("REQUIRE_PER_TENANT_CREDENTIALS", "").strip().lower() in ("1", "true", "yes")
+    if env != "production" and not forcar:
+        return
+
+    permitidos = {
+        s.strip().lower()
+        for s in os.getenv(
+            "FOUNDER_TENANT_SLUGS",
+            "boah,lalua,solar,lalua-comercio-de-modas,solar-servicos-administrativos",
+        ).split(",")
+        if s.strip()
+    }
+    tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
+    slug = (tenant.slug if tenant else "").strip().lower()
+    if not slug or not any(slug == p or slug.startswith(f"{p}-") for p in permitidos):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Credenciais próprias de {servico} ainda não configuradas para este workspace.",
+        )

@@ -900,7 +900,10 @@ def compat_sincronizar_extrato_itau_api(
     db: Session = Depends(get_db),
 ):
     """Sincroniza extrato D+0 direto via API Bancária Itaú (OAuth2 + mTLS) para contas Itaú (341)."""
+    from ..api.v2.deps import exigir_tenant_autorizado_credencial_global
     from ..core.itau_api_connector import buscar_extrato_itau_api
+
+    exigir_tenant_autorizado_credencial_global(db, ctx.tenant_id, "API Bancária Itaú")
 
     cb = (
         db.query(ContaBancaria)

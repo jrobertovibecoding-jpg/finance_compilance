@@ -189,6 +189,11 @@ def obter_usuario_logado(credentials: Optional[HTTPAuthorizationCredentials] = S
             detail="Sessão expirada ou token inválido. Faça login novamente.",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    if payload.get("v") == 2 or payload.get("tenant_id"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Token multi-tenant v2 não tem acesso a rotas legadas v1.",
+        )
     return payload
 
 

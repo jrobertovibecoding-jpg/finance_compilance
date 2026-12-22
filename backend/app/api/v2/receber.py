@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from ...core.auth_v2 import TenantContext, get_tenant_context, require_v2_roles
 from ...db.models import CentroCusto, ContaBancaria, Empresa, ExtratoTransacao, PlanoConta, Titulo
 from ...db.session import get_db
-from .deps import extrair_ip, registrar_audit_v2, to_dec
+from .deps import extrair_ip, registrar_audit_v2, to_dec, validar_periodo_aberto
 
 router = APIRouter(prefix="/receber", tags=["Contas a Receber & Fluxo de Caixa Diário"])
 
@@ -216,6 +216,7 @@ def lancar_recebivel(
         dt_venc_1 = date.fromisoformat(body.dt_primeiro_vencimento[:10])
     except ValueError:
         raise HTTPException(status_code=422, detail="Data de vencimento inválida.")
+    validar_periodo_aberto(db, ctx.tenant_id, dt_venc_1)
     try:
         dt_emi = date.fromisoformat(body.dt_emissao[:10]) if body.dt_emissao else date.today()
     except ValueError:
@@ -312,6 +313,8 @@ def baixar_recebivel(
             dt_pg = date.fromisoformat(body.dt_pagamento[:10])
         except ValueError:
             pass
+    validar_periodo_aberto(db, ctx.tenant_id, dt_pg)
+    validar_periodo_aberto(db, ctx.tenant_id, tit.dt_vencimento)
     val_pg = to_dec(body.valor_pago) if body.valor_pago is not None else to_dec(tit.valor_liquido)
 
     tit.status = "PAGO"
@@ -345,6 +348,9 @@ def emitir_cobranca_recebivel(
         criar_ou_buscar_cliente_asaas,
         emitir_cobranca_recebivel_asaas,
     )
+    from .deps import exigir_tenant_autorizado_credencial_global
+
+    exigir_tenant_autorizado_credencial_global(db, ctx.tenant_id, "Cobrança Asaas")
 
     if not asaas_configurado():
         raise HTTPException(
@@ -481,6 +487,7 @@ def excluir_recebivel(
             status_code=409,
             detail="Recebível já baixado ou conciliado não pode ser excluído.",
         )
+    validar_periodo_aberto(db, ctx.tenant_id, tit.dt_vencimento)
     db.delete(tit)
     registrar_audit_v2(db, ctx.tenant_id, ctx.usuario, "EXCLUIR_RECEBIVEL", "titulos", titulo_id, ip=extrair_ip(request))
     db.commit()
@@ -499,6 +506,7 @@ def antecipar_recebiveis(
         dt_cred = date.fromisoformat(body.data_credito[:10])
     except ValueError:
         raise HTTPException(status_code=422, detail="Data de crédito inválida.")
+    validar_periodo_aberto(db, ctx.tenant_id, dt_cred)
 
     rows = (
         db.query(Titulo)
@@ -1074,6 +1082,7 @@ def simular_antecipacao_recebiveis(
         dt_cred = date.fromisoformat(body.data_credito[:10])
     except ValueError:
         raise HTTPException(status_code=422, detail="Data de crédito inválida.")
+    validar_periodo_aberto(db, ctx.tenant_id, dt_cred)
 
     rows = (
         db.query(Titulo)

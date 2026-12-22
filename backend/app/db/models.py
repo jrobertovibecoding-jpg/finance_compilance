@@ -28,6 +28,8 @@ class Tenant(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     documento: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     plano: Mapped[str] = mapped_column(String(40), default="PRO", nullable=False)
     status_assinatura: Mapped[str] = mapped_column(String(30), default="ACTIVE", nullable=False)
+    trial_ends_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    asaas_subscription_id: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
     is_bpo_partner: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     parent_bpo_tenant_id: Mapped[Optional[str]] = mapped_column(
         String(36), ForeignKey("tenants.id", ondelete="SET NULL"), nullable=True

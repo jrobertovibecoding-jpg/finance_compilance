@@ -157,15 +157,33 @@ def register_tenant(
         slug = f"{base_slug}-{idx}"
 
     cnpj_limpo = limpar_documento(req.cnpj)
-    plano_inicial = "TRIAL" if req.iniciar_trial else "PRO"
-    status_inicial = "TRIAL" if req.iniciar_trial else "ACTIVE"
+    import os
+    from datetime import timedelta
+
+    env_prod = (os.getenv("ENV") or os.getenv("RAILWAY_ENVIRONMENT") or "development").strip().lower() == "production"
+    forcar_trial = env_prod or os.getenv("ENFORCE_PUBLIC_SIGNUP_TRIAL", "").strip().lower() in ("1", "true", "yes")
+    if env_prod and not req.parent_bpo_tenant_id:
+        ip_reg = extrair_ip(request)
+        if not login_rate_limiter.permitir(f"register:{ip_reg}"):
+            raise HTTPException(
+                status_code=429,
+                detail="Muitas tentativas de cadastro a partir deste IP. Aguarde alguns minutos.",
+            )
+
+    usar_trial = bool(req.iniciar_trial or (forcar_trial and not req.parent_bpo_tenant_id))
+    plano_inicial = "TRIAL" if usar_trial else "PRO"
+    status_inicial = "TRIAL" if usar_trial else "ACTIVE"
+    trial_fim = (datetime.now(timezone.utc) + timedelta(days=14)) if usar_trial else None
+    bpo_permitido = bool(req.is_bpo_partner) if (not forcar_trial or req.parent_bpo_tenant_id) else False
+
     tenant = Tenant(
         nome_fantasia=req.nome_empresa.strip(),
         slug=slug,
         documento=cnpj_limpo,
         plano=plano_inicial,
         status_assinatura=status_inicial,
-        is_bpo_partner=req.is_bpo_partner,
+        trial_ends_at=trial_fim,
+        is_bpo_partner=bpo_permitido,
         parent_bpo_tenant_id=req.parent_bpo_tenant_id,
     )
     db.add(tenant)

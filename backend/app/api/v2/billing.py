@@ -84,6 +84,7 @@ def iniciar_checkout_asaas(
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Falha ao criar assinatura no Asaas: {str(exc)[:200]}") from exc
 
+    tenant.asaas_subscription_id = sub["subscription_id"]
     registrar_audit_v2(
         db,
         ctx.tenant_id,

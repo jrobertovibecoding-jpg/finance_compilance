@@ -23,12 +23,9 @@ interface TransferenciaRow {
 }
 
 const DEFAULT_TRANSFERENCIAS: TransferenciaRow[] = [
-  { id: "t-barra", origem: "Boah - Barra", destino: "Matriz (Itaú Ag 0334 Cc 98775-7)", finalidade: "Reforço de Caixa", valorStr: "" },
-  { id: "t-horto", origem: "Boah - Horto", destino: "Matriz (Itaú Ag 0334 Cc 98775-7)", finalidade: "Reforço de Caixa", valorStr: "" },
-  { id: "t-paseo", origem: "Boah - Paseo", destino: "Matriz (Itaú Ag 0334 Cc 98775-7)", finalidade: "Reforço de Caixa", valorStr: "" },
-  { id: "t-sdb", origem: "Boah - SDB", destino: "Matriz (Itaú Ag 0334 Cc 98775-7)", finalidade: "Reforço de Caixa", valorStr: "" },
-  { id: "t-vilas", origem: "Boah - Vilas", destino: "Matriz (Itaú Ag 0334 Cc 98775-7)", finalidade: "Reforço de Caixa", valorStr: "" },
-  { id: "t-online", origem: "Boah - Online", destino: "Matriz (Itaú Ag 0334 Cc 98775-7)", finalidade: "Reforço de Caixa", valorStr: "" },
+  { id: "t-filial-1", origem: "Filial 01", destino: "Conta Principal (Matriz)", finalidade: "Reforço de Caixa", valorStr: "" },
+  { id: "t-filial-2", origem: "Filial 02", destino: "Conta Principal (Matriz)", finalidade: "Reforço de Caixa", valorStr: "" },
+  { id: "t-ecommerce", origem: "E-Commerce / Online", destino: "Conta Principal (Matriz)", finalidade: "Reforço de Caixa", valorStr: "" },
 ];
 
 function parseBRNumber(raw: string): number {
@@ -875,7 +872,7 @@ export function AutorizacaoPagamentoModal({
                         {
                           id: `t-${Date.now()}`,
                           origem: "",
-                          destino: "Matriz (Itaú Ag 0334 Cc 98775-7)",
+                          destino: "Conta Principal (Matriz)",
                           finalidade: "Reforço de Caixa",
                           valorStr: "",
                         },

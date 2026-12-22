@@ -623,12 +623,16 @@ def vincular_conciliacao_v2(
     tx = (
         db.query(ExtratoTransacao)
         .filter(ExtratoTransacao.id == req.extrato_transacao_id, ExtratoTransacao.tenant_id == ctx.tenant_id)
+        .with_for_update()
         .first()
     )
     if not tx:
         raise HTTPException(status_code=404, detail="Transação de extrato não encontrada neste workspace.")
     if tx.conciliado:
         raise HTTPException(status_code=409, detail="Transação bancária já conciliada integralmente.")
+    from .deps import validar_periodo_aberto
+
+    validar_periodo_aberto(db, ctx.tenant_id, tx.data_movimento)
 
     itens_existentes = (
         db.query(ConciliacaoItem)

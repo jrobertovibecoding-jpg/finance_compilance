@@ -259,6 +259,8 @@ def criar_titulo_v2(
     if req.valor_bruto <= Decimal("0.00"):
         raise HTTPException(status_code=422, detail="Valor bruto deve ser maior que zero.")
 
+    validar_periodo_aberto(db, ctx.tenant_id, req.dt_vencimento)
+
     if req.verificar_duplicidade and not req.forcar_duplicidade:
         _checar_duplicidade_v2(db, ctx.tenant_id, req)
 

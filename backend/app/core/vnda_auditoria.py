@@ -606,13 +606,54 @@ def _headers_vnda(api_token: str, shop_host: str = "") -> dict[str, str]:
     return headers
 
 
+def _validar_url_externa_vnda(api_url: str) -> str:
+    """Proteção anti-SSRF: permite apenas HTTPS público, bloqueando IPs privados, loopback, link-local e *.internal."""
+    import ipaddress
+    import socket
+    from urllib.parse import urlparse
+
+    base = (api_url or "https://api.vnda.com.br").strip().rstrip("/")
+    parsed = urlparse(base)
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise ValueError("URL da API Vnda inválida: utilize HTTPS com domínio público válido.")
+
+    host = parsed.hostname.lower().strip(".")
+    if host in {"localhost", "127.0.0.1", "0.0.0.0", "::1"} or host.endswith((".internal", ".local", ".localhost", ".lan")):
+        raise ValueError("Host interno ou privado bloqueado por política anti-SSRF.")
+
+    try:
+        ip_literal = ipaddress.ip_address(host)
+        if not ip_literal.is_global:
+            raise ValueError("Endereço IP não público bloqueado por política anti-SSRF.")
+    except ValueError as e:
+        if "anti-SSRF" in str(e):
+            raise
+        try:
+            infos = socket.getaddrinfo(host, parsed.port or 443, type=socket.SOCK_STREAM)
+        except socket.gaierror:
+            return base
+        for info in infos:
+            ip_str = info[4][0]
+            try:
+                ip_obj = ipaddress.ip_address(ip_str)
+                if not ip_obj.is_global:
+                    raise ValueError("Destino resolve para IP interno/privado (bloqueado por anti-SSRF).")
+            except ValueError as ip_err:
+                if "anti-SSRF" in str(ip_err):
+                    raise
+    return base
+
+
 def testar_conexao_vnda_api(
     api_url: str,
     api_token: str,
     shop_host: str = "",
     timeout: int = 15,
 ) -> dict[str, Any]:
-    base = (api_url or "https://api.vnda.com.br").strip().rstrip("/")
+    try:
+        base = _validar_url_externa_vnda(api_url)
+    except ValueError as exc:
+        return {"ok": False, "status_code": 400, "canais": [], "mensagem": str(exc)}
     if not api_token or not api_token.strip():
         return {"ok": False, "status_code": 0, "canais": [], "mensagem": "Token Bearer da Olist Vnda não informado."}
 
@@ -637,7 +678,12 @@ def testar_conexao_vnda_api(
             }
 
         # Fallback: alguns tokens permitem /api/v2/orders mesmo sem /orders/channels
-        resp_ord = requests.get(f"{base}/api/v2/orders", headers=headers, params={"page": 1}, timeout=timeout)
+        resp_ord = requests.get(
+            f"{base}/api/v2/orders",
+            headers=headers,
+            params={"page": 1},
+            timeout=timeout,
+        )
         if resp_ord.status_code == 200:
             return {
                 "ok": True,
@@ -649,10 +695,10 @@ def testar_conexao_vnda_api(
             "ok": False,
             "status_code": resp_ord.status_code,
             "canais": [],
-            "mensagem": f"API Vnda retornou HTTP {resp_ord.status_code}: {(resp_ord.text or '')[:220]}",
+            "mensagem": f"API Vnda retornou HTTP {resp_ord.status_code}. Verifique o token e o shop host.",
         }
-    except requests.RequestException as exc:
-        return {"ok": False, "status_code": 0, "canais": [], "mensagem": f"Falha de rede ao conectar à API Vnda: {exc}"}
+    except requests.RequestException:
+        return {"ok": False, "status_code": 0, "canais": [], "mensagem": "Falha de rede ao conectar à API Vnda."}
 
 
 def consultar_pedidos_vnda_api(
@@ -669,7 +715,7 @@ def consultar_pedidos_vnda_api(
     Usa janela ampliada (start = inicio - 15d, finish = fim + 5d) porque pedidos confirmados no fim do mês anterior
     ou cancelados após o pedido ainda podem afetar o período fechado.
     """
-    base = (api_url or "https://api.vnda.com.br").strip().rstrip("/")
+    base = _validar_url_externa_vnda(api_url)
     if not api_token or not api_token.strip():
         raise ValueError("Token Bearer da API Vnda não configurado.")
 
