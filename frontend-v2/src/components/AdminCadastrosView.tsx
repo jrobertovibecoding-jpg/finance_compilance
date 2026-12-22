@@ -827,6 +827,32 @@ export function AdminCadastrosView({ tenantId, userRole = "FINANCEIRO" }: { tena
               ))}
             </div>
           </div>
+
+          {podeGerirUsuarios && (
+            <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Portabilidade & Compliance LGPD (Backup Completo)</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Baixe um arquivo .ZIP com todos os dados deste workspace (empresas, plano de contas, títulos, rateios, POs e trilha de auditoria).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const { baixarBackupLgpdZip } = await import("../lib/api");
+                    await baixarBackupLgpdZip();
+                    setMsgAdmin({ tipo: "ok", texto: "Backup LGPD (.ZIP) gerado e baixado com sucesso!" });
+                  } catch (e) {
+                    setMsgAdmin({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao exportar backup LGPD." });
+                  }
+                }}
+                className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+              >
+                Baixar Backup Completo (LGPD .ZIP)
+              </button>
+            </div>
+          )}
         </div>
       )}
 

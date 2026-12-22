@@ -19,6 +19,18 @@ export function OrcamentoGestorView({ tenantId }: { tenantId: string }) {
 
   const abas = Array.isArray(data?.resumo_abas) ? data.resumo_abas : [];
   const painelMes = data?.painel?.mes;
+  const compPo = (data as unknown as {
+    comprometido_po?: {
+      mes_total: number;
+      mes_aprovado: number;
+      mes_aguardando: number;
+      qtd_pedidos_abertos: number;
+      orcado_mes: number;
+      consumido_titulos_mes: number;
+      saldo_livre_mes: number;
+      estourou_orcamento: boolean;
+    };
+  })?.comprometido_po;
 
   return (
     <div className="space-y-5">
@@ -110,6 +122,46 @@ export function OrcamentoGestorView({ tenantId }: { tenantId: string }) {
             </div>
             <div className="text-xs text-slate-500 mt-0.5">
               Orçado: {formatBRL(painelMes.variaveis.orcado)}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {compPo && (
+        <div
+          className={`rounded-xl border p-4 shadow-xs flex flex-wrap items-center justify-between gap-4 ${
+            compPo.estourou_orcamento
+              ? "bg-red-50 border-red-200"
+              : "bg-indigo-50/60 border-indigo-200"
+          }`}
+        >
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase text-slate-800">
+              {compPo.estourou_orcamento ? (
+                <AlertTriangle className="w-4 h-4 text-red-600" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 text-indigo-600" />
+              )}
+              <span>Controladoria Fechada — Comprometido em Pedidos de Compra (PO)</span>
+            </div>
+            <div className="text-xs text-slate-600">
+              {compPo.qtd_pedidos_abertos} PO(s) aberto(s) no mês (Aprovados: {formatBRL(compPo.mes_aprovado)} • Aguardando: {formatBRL(compPo.mes_aguardando)})
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-5 text-right">
+            <div>
+              <div className="text-[10px] font-semibold uppercase text-slate-500">Comprometido (PO)</div>
+              <div className="text-base font-bold text-indigo-800 tabular-nums">{formatBRL(compPo.mes_total)}</div>
+            </div>
+            <div>
+              <div className="text-[10px] font-semibold uppercase text-slate-500">Saldo Livre do Mês</div>
+              <div
+                className={`text-base font-bold tabular-nums ${
+                  compPo.saldo_livre_mes < 0 ? "text-red-700" : "text-emerald-700"
+                }`}
+              >
+                {formatBRL(compPo.saldo_livre_mes)}
+              </div>
             </div>
           </div>
         </div>

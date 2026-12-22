@@ -1,19 +1,49 @@
 import { useState, type FormEvent } from "react";
-import { Lock, Mail, ArrowRight, ShieldCheck } from "lucide-react";
-import { loginV2 } from "../lib/api";
+import { Lock, Mail, ArrowRight, ShieldCheck, Building2, Sparkles, ArrowLeft, User } from "lucide-react";
+import { loginV2, registerTenantV2 } from "../lib/api";
 import type { AuthSession } from "../types/api";
 
 interface LoginViewProps {
   onSuccess: (session: AuthSession) => void;
 }
 
+const SEGMENTOS_WIZARD = [
+  {
+    codigo: "MODA_VAREJO",
+    titulo: "Moda & Varejo Multi-Loja",
+    desc: "CMV, facção, aluguel/FPP de shopping, fretes e GNRE.",
+  },
+  {
+    codigo: "ECOMMERCE",
+    titulo: "E-commerce & D2C",
+    desc: "Mídia paga, marketplaces, gateway MDR, fulfillment e logística.",
+  },
+  {
+    codigo: "SERVICOS_BPO",
+    titulo: "Serviços, Agências & BPO",
+    desc: "Prestadores PJ, folha enxuta, ISS/Simples e recorrência.",
+  },
+];
+
 export function LoginView({ onSuccess }: LoginViewProps) {
+  const [modo, setModo] = useState<"LOGIN" | "TRIAL">("LOGIN");
+  const [passo, setPasso] = useState<1 | 2 | 3>(1);
+
+  // Login
   const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
+
+  // Trial Wizard
+  const [adminNome, setAdminNome] = useState("");
+  const [nomeEmpresa, setNomeEmpresa] = useState("");
+  const [cnpj, setCnpj] = useState("");
+  const [regime, setRegime] = useState("SIMPLES_NACIONAL");
+  const [segmento, setSegmento] = useState("MODA_VAREJO");
+
   const [loading, setLoading] = useState(false);
   const [erro, setErro] = useState("");
 
-  async function handleSubmit(e: FormEvent) {
+  async function handleLogin(e: FormEvent) {
     e.preventDefault();
     setErro("");
     setLoading(true);
@@ -27,79 +57,329 @@ export function LoginView({ onSuccess }: LoginViewProps) {
     }
   }
 
+  async function handleFinalizarTrial(e: FormEvent) {
+    e.preventDefault();
+    setErro("");
+    setLoading(true);
+    try {
+      const sess = await registerTenantV2({
+        admin_nome: adminNome.trim(),
+        admin_email: email.trim(),
+        admin_senha: senha,
+        nome_empresa: nomeEmpresa.trim(),
+        cnpj: cnpj.replace(/\D/g, ""),
+        regime_tributario: regime,
+        segmento_template: segmento,
+      });
+      onSuccess(sess);
+    } catch (err) {
+      setErro(err instanceof Error ? err.message : "Falha ao criar conta trial.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   return (
     <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
       <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
         <div className="bg-slate-900 px-6 py-6 text-white">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-600 flex items-center justify-center font-bold text-lg tracking-tight">
-              JR
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-600 flex items-center justify-center font-bold text-lg tracking-tight">
+                JR
+              </div>
+              <div>
+                <h1 className="text-lg font-semibold leading-tight">JR FinCloud</h1>
+                <p className="text-xs text-slate-400">
+                  {modo === "LOGIN" ? "Gestão Financeira & Controladoria" : `Criar Conta Grátis (14 dias) • Passo ${passo}/3`}
+                </p>
+              </div>
             </div>
-            <div>
-              <h1 className="text-lg font-semibold leading-tight">JR FinCloud</h1>
-              <p className="text-xs text-slate-400">Gestão Financeira & Controladoria</p>
-            </div>
+            {modo === "TRIAL" && (
+              <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-bold uppercase">
+                Trial 14d
+              </span>
+            )}
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          {erro && (
-            <div className="rounded-lg bg-red-50 border border-red-200 px-3.5 py-2.5 text-sm text-red-700">
-              {erro}
+        {modo === "LOGIN" ? (
+          <form onSubmit={handleLogin} className="p-6 space-y-4">
+            {erro && (
+              <div className="rounded-lg bg-red-50 border border-red-200 px-3.5 py-2.5 text-sm text-red-700">
+                {erro}
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1.5">
+                E-mail corporativo
+              </label>
+              <div className="relative">
+                <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="seu@email.com.br"
+                  className="w-full pl-9 pr-3 py-2.5 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                />
+              </div>
             </div>
-          )}
 
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1.5">
-              E-mail corporativo
-            </label>
-            <div className="relative">
-              <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="seu@email.com.br"
-                className="w-full pl-9 pr-3 py-2.5 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
-              />
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1.5">
+                Senha
+              </label>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="password"
+                  required
+                  value={senha}
+                  onChange={(e) => setSenha(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full pl-9 pr-3 py-2.5 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                />
+              </div>
             </div>
-          </div>
 
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1.5">
-              Senha
-            </label>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="password"
-                required
-                value={senha}
-                onChange={(e) => setSenha(e.target.value)}
-                placeholder="••••••••"
-                className="w-full pl-9 pr-3 py-2.5 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
-              />
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <span>{loading ? "Entrando..." : "Entrar no sistema"}</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+
+            <div className="pt-2 border-t border-slate-100 text-center space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setErro("");
+                  setModo("TRIAL");
+                  setPasso(1);
+                }}
+                className="w-full py-2 px-4 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Novo por aqui? Criar conta grátis (14 dias)
+              </button>
+              <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Ambiente multi-tenant criptografado com RLS</span>
+              </div>
             </div>
-          </div>
+          </form>
+        ) : (
+          <form onSubmit={handleFinalizarTrial} className="p-6 space-y-4">
+            {erro && (
+              <div className="rounded-lg bg-red-50 border border-red-200 px-3.5 py-2.5 text-sm text-red-700">
+                {erro}
+              </div>
+            )}
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-semibold text-sm py-2.5 px-4 rounded-lg transition-colors cursor-pointer"
-          >
-            <span>{loading ? "Entrando..." : "Entrar no JR FinCloud"}</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
+            {passo === 1 && (
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1">
+                    Seu Nome
+                  </label>
+                  <div className="relative">
+                    <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      required
+                      value={adminNome}
+                      onChange={(e) => setAdminNome(e.target.value)}
+                      placeholder="Ex: Maria Silva"
+                      className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1">
+                    E-mail corporativo
+                  </label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="financeiro@suaempresa.com.br"
+                      className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1">
+                    Crie uma Senha (mín. 8 caracteres)
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="password"
+                      required
+                      minLength={8}
+                      value={senha}
+                      onChange={(e) => setSenha(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!adminNome.trim() || !email.trim() || senha.length < 8) {
+                      setErro("Preencha nome, e-mail e uma senha com pelo menos 8 caracteres.");
+                      return;
+                    }
+                    setErro("");
+                    setPasso(2);
+                  }}
+                  className="w-full py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <span>Próximo: Dados da Empresa</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            )}
 
-          <div className="pt-2 flex items-center justify-between text-xs text-slate-500 border-t border-slate-100">
-            <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              Ambiente criptografado • Multi-empresa
-            </span>
-            <span className="text-slate-400">JR Solutions</span>
-          </div>
-        </form>
+            {passo === 2 && (
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1">
+                    Nome Fantasia da Empresa
+                  </label>
+                  <div className="relative">
+                    <Building2 className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      required
+                      value={nomeEmpresa}
+                      onChange={(e) => setNomeEmpresa(e.target.value)}
+                      placeholder="Ex: Studio Moda Brasil"
+                      className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1">
+                    CNPJ
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={cnpj}
+                    onChange={(e) => setCnpj(e.target.value)}
+                    placeholder="00.000.000/0001-00"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1">
+                    Regime Tributário
+                  </label>
+                  <select
+                    value={regime}
+                    onChange={(e) => setRegime(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white"
+                  >
+                    <option value="SIMPLES_NACIONAL">Simples Nacional</option>
+                    <option value="LUCRO_PRESUMIDO">Lucro Presumido</option>
+                    <option value="LUCRO_REAL">Lucro Real</option>
+                  </select>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPasso(1)}
+                    className="px-3 py-2.5 rounded-lg border border-slate-300 text-slate-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    Voltar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!nomeEmpresa.trim() || cnpj.replace(/\D/g, "").length !== 14) {
+                        setErro("Informe o nome da empresa e um CNPJ válido com 14 dígitos.");
+                        return;
+                      }
+                      setErro("");
+                      setPasso(3);
+                    }}
+                    className="flex-1 py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <span>Próximo: Escolher Segmento</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {passo === 3 && (
+              <div className="space-y-3">
+                <p className="text-xs text-slate-600">
+                  Escolha o modelo de <strong>Plano de Contas e Centros de Custo</strong> para iniciar seu workspace pronto:
+                </p>
+                <div className="space-y-2">
+                  {SEGMENTOS_WIZARD.map((seg) => (
+                    <button
+                      key={seg.codigo}
+                      type="button"
+                      onClick={() => setSegmento(seg.codigo)}
+                      className={`w-full text-left p-3 rounded-xl border transition-colors cursor-pointer ${
+                        segmento === seg.codigo
+                          ? "border-emerald-600 bg-emerald-50/70"
+                          : "border-slate-200 hover:bg-slate-50"
+                      }`}
+                    >
+                      <div className="text-xs font-bold text-slate-900">{seg.titulo}</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">{seg.desc}</div>
+                    </button>
+                  ))}
+                </div>
+                <div className="flex gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setPasso(2)}
+                    className="px-3 py-2.5 rounded-lg border border-slate-300 text-slate-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    Voltar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="flex-1 py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    <span>{loading ? "Criando ambiente..." : "Iniciar Trial de 14 Dias"}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="pt-2 border-t border-slate-100 text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setErro("");
+                  setModo("LOGIN");
+                }}
+                className="text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+              >
+                Já tenho conta — voltar para o Login
+              </button>
+            </div>
+          </form>
+        )}
       </div>
     </div>
   );

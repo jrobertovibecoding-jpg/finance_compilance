@@ -50,6 +50,8 @@ class RegisterTenantRequest(BaseModel):
     admin_nome: str
     admin_email: str
     admin_senha: str
+    segmento_template: Optional[str] = None
+    iniciar_trial: bool = False
 
 
 class LoginV2Request(BaseModel):
@@ -155,12 +157,14 @@ def register_tenant(
         slug = f"{base_slug}-{idx}"
 
     cnpj_limpo = limpar_documento(req.cnpj)
+    plano_inicial = "TRIAL" if req.iniciar_trial else "PRO"
+    status_inicial = "TRIAL" if req.iniciar_trial else "ACTIVE"
     tenant = Tenant(
         nome_fantasia=req.nome_empresa.strip(),
         slug=slug,
         documento=cnpj_limpo,
-        plano="PRO",
-        status_assinatura="ACTIVE",
+        plano=plano_inicial,
+        status_assinatura=status_inicial,
         is_bpo_partner=req.is_bpo_partner,
         parent_bpo_tenant_id=req.parent_bpo_tenant_id,
     )
@@ -187,6 +191,26 @@ def register_tenant(
     )
     db.add(ccusto)
 
+    if req.iniciar_trial:
+        from ...core.dre_engine import obter_centros_custo_padrao
+
+        for cc_item in obter_centros_custo_padrao(req.nome_empresa):
+            cod_cc = str(cc_item["codigo"])
+            if cod_cc.upper() == "MATRIZ":
+                continue
+            db.add(
+                CentroCusto(
+                    tenant_id=tenant.id,
+                    empresa_id=empresa.id,
+                    codigo=cod_cc,
+                    nome=str(cc_item["nome"]),
+                    tipo_unidade=str(cc_item.get("tipo_unidade") or "DEPARTAMENTO"),
+                    bloco=cc_item.get("bloco"),
+                    responsavel=cc_item.get("responsavel"),
+                    ativo=True,
+                )
+            )
+
     usuario = Usuario(
         nome=req.admin_nome.strip(),
         email=email_clean,
@@ -205,6 +229,34 @@ def register_tenant(
         )
     )
     garantir_seed_plano_contas_padrao(db, tenant.id)
+
+    template_aplicado = None
+    if req.segmento_template:
+        from ...core.plan_limits import TEMPLATES_PLANO_CONTAS
+        from ...db.models import PlanoConta
+
+        seg_key = req.segmento_template.strip().upper()
+        tpl = TEMPLATES_PLANO_CONTAS.get(seg_key)
+        if tpl:
+            existentes = {
+                p.codigo
+                for p in db.query(PlanoConta).filter(PlanoConta.tenant_id == tenant.id).all()
+            }
+            for codigo, nome_conta, tipo, grupo in tpl["contas"]:
+                if codigo in existentes:
+                    continue
+                db.add(
+                    PlanoConta(
+                        tenant_id=tenant.id,
+                        codigo=codigo,
+                        nome=nome_conta,
+                        macro_grupo=grupo,
+                        tipo=tipo,
+                        dre_grupo=grupo,
+                        ativo=True,
+                    )
+                )
+            template_aplicado = seg_key
 
     ip = extrair_ip(request)
     ua = request.headers.get("user-agent", "")
@@ -240,10 +292,13 @@ def register_tenant(
             "nome_fantasia": tenant.nome_fantasia,
             "slug": tenant.slug,
             "documento": tenant.documento or "",
+            "plano": tenant.plano,
+            "status_assinatura": tenant.status_assinatura,
             "is_bpo_partner": tenant.is_bpo_partner,
         },
         "empresa_padrao_id": empresa.id,
         "role": "OWNER",
+        "template_aplicado": template_aplicado,
     }
 
 
@@ -783,3 +838,189 @@ def obter_assinatura_v2(
     from ...core.plan_limits import obter_resumo_assinatura
 
     return {"success": True, **obter_resumo_assinatura(db, ctx.tenant_id)}
+
+
+@router.get("/auth/onboarding-templates")
+def listar_onboarding_templates_publico():
+    """Catálogo público de segmentos disponíveis no Wizard Self-Service (Trial 14 dias)."""
+    from ...core.plan_limits import TEMPLATES_PLANO_CONTAS
+
+    return {
+        "success": True,
+        "templates": [
+            {
+                "codigo": k,
+                "nome": v["nome"],
+                "descricao": v["descricao"],
+                "qtd_contas": len(v["contas"]),
+            }
+            for k, v in TEMPLATES_PLANO_CONTAS.items()
+        ],
+    }
+
+
+@router.get("/workspaces/backup-lgpd")
+def exportar_backup_lgpd_tenant(
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER")),
+    db: Session = Depends(get_db),
+):
+    """Exporta pacote portátil LGPD (.ZIP) em memória com todos os dados auditáveis do workspace."""
+    import io
+    import json
+    import zipfile
+    from ...db.models import AuditLog, PedidoCompra, PlanoConta, Titulo, TituloRateio
+
+    def _dump(obj: object) -> str:
+        return json.dumps(obj, ensure_ascii=False, indent=2, default=str)
+
+    tenant_obj = db.query(Tenant).filter(Tenant.id == ctx.tenant_id).first()
+    tenant_nome = tenant_obj.nome_fantasia if tenant_obj else ctx.tenant_id
+    tenant_slug = tenant_obj.slug if tenant_obj else ctx.tenant_id[:8]
+
+    empresas = db.query(Empresa).filter(Empresa.tenant_id == ctx.tenant_id).all()
+    ccs = db.query(CentroCusto).filter(CentroCusto.tenant_id == ctx.tenant_id).all()
+    planos = db.query(PlanoConta).filter(PlanoConta.tenant_id == ctx.tenant_id).all()
+    titulos = db.query(Titulo).filter(Titulo.tenant_id == ctx.tenant_id).all()
+    rateios = db.query(TituloRateio).filter(TituloRateio.tenant_id == ctx.tenant_id).all()
+    pedidos = db.query(PedidoCompra).filter(PedidoCompra.tenant_id == ctx.tenant_id).all()
+    audits = (
+        db.query(AuditLog)
+        .filter(AuditLog.tenant_id == ctx.tenant_id)
+        .order_by(AuditLog.criado_em.desc())
+        .limit(5000)
+        .all()
+    )
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "manifest.json",
+            _dump({
+                "gerado_em_utc": datetime.now(timezone.utc).isoformat(),
+                "tenant_id": ctx.tenant_id,
+                "tenant_nome": tenant_nome,
+                "solicitado_por": ctx.usuario.email,
+                "totais": {
+                    "empresas": len(empresas),
+                    "centros_custo": len(ccs),
+                    "plano_contas": len(planos),
+                    "titulos": len(titulos),
+                    "rateios": len(rateios),
+                    "pedidos_compra": len(pedidos),
+                    "audit_logs": len(audits),
+                },
+            }),
+        )
+        zf.writestr(
+            "empresas.json",
+            _dump([
+                {
+                    "id": e.id,
+                    "razao_social": e.razao_social,
+                    "nome_fantasia": e.nome_fantasia,
+                    "cnpj": e.cnpj,
+                    "regime_tributario": e.regime_tributario,
+                    "ativo": e.ativo,
+                }
+                for e in empresas
+            ]),
+        )
+        zf.writestr(
+            "centros_custo.json",
+            _dump([
+                {"id": c.id, "empresa_id": c.empresa_id, "codigo": c.codigo, "nome": c.nome, "tipo_unidade": c.tipo_unidade}
+                for c in ccs
+            ]),
+        )
+        zf.writestr(
+            "plano_contas.json",
+            _dump([
+                {"id": p.id, "codigo": p.codigo, "nome": p.nome, "tipo": p.tipo, "dre_grupo": p.dre_grupo}
+                for p in planos
+            ]),
+        )
+        zf.writestr(
+            "titulos.json",
+            _dump([
+                {
+                    "id": t.id,
+                    "tipo_movimento": t.tipo_movimento,
+                    "tipo_documento": t.tipo_documento,
+                    "numero_documento": t.numero_documento,
+                    "favorecido_nome": t.favorecido_nome,
+                    "dt_emissao": t.dt_emissao.isoformat() if t.dt_emissao else None,
+                    "dt_vencimento": t.dt_vencimento.isoformat() if t.dt_vencimento else None,
+                    "dt_pagamento": t.dt_pagamento.isoformat() if t.dt_pagamento else None,
+                    "valor_bruto": str(t.valor_bruto),
+                    "valor_liquido": str(t.valor_liquido),
+                    "status": t.status,
+                    "conciliado": bool(t.conciliado),
+                    "descricao": t.descricao,
+                }
+                for t in titulos
+            ]),
+        )
+        zf.writestr(
+            "rateios.json",
+            _dump([
+                {
+                    "id": r.id,
+                    "titulo_id": r.titulo_id,
+                    "centro_custo_id": r.centro_custo_id,
+                    "plano_conta_id": r.plano_conta_id,
+                    "valor": str(r.valor),
+                    "rubrica": r.rubrica,
+                }
+                for r in rateios
+            ]),
+        )
+        zf.writestr(
+            "pedidos_compra.json",
+            _dump([
+                {
+                    "id": p.id,
+                    "numero_po": p.numero_po,
+                    "fornecedor_nome": p.fornecedor_nome,
+                    "descricao": p.descricao,
+                    "valor_previsto": str(p.valor_previsto),
+                    "status": p.status,
+                    "role_aprovador_exigido": p.role_aprovador_exigido,
+                }
+                for p in pedidos
+            ]),
+        )
+        zf.writestr(
+            "audit_logs.json",
+            _dump([
+                {
+                    "id": a.id,
+                    "acao": a.acao,
+                    "entidade": a.entidade,
+                    "entidade_id": a.entidade_id,
+                    "usuario_email": a.usuario_email,
+                    "ip_origem": a.ip_origem,
+                    "criado_em": a.criado_em.isoformat() if a.criado_em else None,
+                }
+                for a in audits
+            ]),
+        )
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "EXPORTAR_BACKUP_LGPD",
+        "tenants",
+        ctx.tenant_id,
+        dados_depois={"qtd_titulos": len(titulos), "qtd_empresas": len(empresas)},
+        ip=extrair_ip(request),
+    )
+    db.commit()
+
+    nome_arq = f"backup_lgpd_{tenant_slug}_{datetime.now(timezone.utc).strftime('%Y%m%d')}.zip"
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{nome_arq}"'},
+    )

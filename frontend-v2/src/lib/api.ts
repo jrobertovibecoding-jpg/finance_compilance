@@ -102,6 +102,38 @@ export async function loginV2(email: string, senha: string): Promise<AuthSession
   };
 }
 
+export async function registerTenantV2(payload: {
+  admin_nome: string;
+  admin_email: string;
+  admin_senha: string;
+  nome_empresa: string;
+  cnpj: string;
+  regime_tributario: string;
+  segmento_template: string;
+}): Promise<AuthSession> {
+  const resp = await fetch("/api/v2/auth/register-tenant", {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...payload, iniciar_trial: true }),
+  });
+  if (!resp.ok) {
+    throw new Error(await parseError(resp));
+  }
+  const data = await resp.json();
+  if (!data?.access_token) {
+    throw new Error("Resposta de cadastro inválida.");
+  }
+  setAccessToken(data.access_token);
+  const workspaces = await fetchWorkspaces(data.access_token);
+  return {
+    accessToken: data.access_token,
+    usuario: data.usuario,
+    tenant: data.tenant || workspaces[0] || null,
+    workspaces,
+  };
+}
+
 export async function logoutV2(): Promise<void> {
   try {
     await fetch("/api/v2/auth/logout", {
@@ -1492,6 +1524,88 @@ export async function exportarLoteContabil(
   const a = document.createElement("a");
   a.href = url;
   a.download = `Lote_Contabil_${layout}_${ano}_${String(mes).padStart(2, "0")}.${layout === "DOMINIO" ? "txt" : "csv"}`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+// ---------- Bloco 3: Auditoria MDR Cartões & Backup LGPD (.ZIP) ----------
+export interface AuditoriaCartoesItem {
+  nsu: string;
+  dt_venda: string;
+  dt_vencimento: string;
+  bandeira: string;
+  modalidade: string;
+  parcelas: number;
+  valor_bruto: number;
+  valor_liquido: number;
+  taxa_cobrada_pct: number;
+  taxa_esperada_pct: number;
+  taxa_cobrada_brl: number;
+  taxa_esperada_brl: number;
+  diferenca_brl: number;
+  divergente: boolean;
+}
+
+export interface AuditoriaCartoesResponse {
+  adquirente: string;
+  total_transacoes: number;
+  qtd_divergentes: number;
+  total_bruto: number;
+  total_liquido: number;
+  total_taxa_cobrada: number;
+  total_taxa_esperada: number;
+  prejuizo_divergencia_brl: number;
+  itens: AuditoriaCartoesItem[];
+}
+
+export async function auditarCartoesMdr(
+  arquivo: File,
+  params: {
+    adquirente: string;
+    taxa_debito: number;
+    taxa_credito_avista: number;
+    taxa_credito_2_6: number;
+    taxa_credito_7_12: number;
+  }
+): Promise<AuditoriaCartoesResponse> {
+  const fd = new FormData();
+  fd.append("arquivo", arquivo);
+  fd.append("adquirente", params.adquirente);
+  fd.append("taxa_debito", String(params.taxa_debito));
+  fd.append("taxa_credito_avista", String(params.taxa_credito_avista));
+  fd.append("taxa_credito_2_6", String(params.taxa_credito_2_6));
+  fd.append("taxa_credito_7_12", String(params.taxa_credito_7_12));
+  const resp = await apiFetch("/api/v2/receber/auditar-cartoes", {
+    method: "POST",
+    body: fd,
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function importarCartoesAuditados(
+  adquirente: string,
+  itens: AuditoriaCartoesItem[]
+): Promise<{ qtd_importados: number; total_liquido: number }> {
+  const resp = await apiFetch("/api/v2/receber/importar-cartoes-auditados", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ adquirente, itens }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function baixarBackupLgpdZip(): Promise<void> {
+  const resp = await apiFetch("/api/v2/workspaces/backup-lgpd");
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `backup_lgpd_jrfincloud_${new Date().toISOString().slice(0, 10)}.zip`;
   document.body.appendChild(a);
   a.click();
   a.remove();

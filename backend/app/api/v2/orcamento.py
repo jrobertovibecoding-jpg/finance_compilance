@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from ...core import orcamento_engine as orc_core
 from ...core.auth_v2 import TenantContext, get_tenant_context, require_v2_roles
-from ...db.models import CentroCusto, DreReceitaMensal, Empresa, OrcamentoMeta, PlanoConta, Titulo, TituloRateio
+from ...db.models import CentroCusto, DreReceitaMensal, Empresa, OrcamentoMeta, PedidoCompra, PlanoConta, Titulo, TituloRateio
 from ...db.session import get_db
 from .deps import extrair_ip, registrar_audit_v2, to_dec
 
@@ -189,6 +189,65 @@ def _carregar_painel_completo(
         for c in db.query(CentroCusto).filter(CentroCusto.tenant_id == tenant_id, CentroCusto.ativo.is_(True)).order_by(CentroCusto.codigo.asc()).all()
         if not (c.codigo and c.codigo.isdigit() and len(c.codigo) == 5)
     ]
+
+    # Controladoria fechada: Comprometido via Pedidos de Compra (PO) ainda não faturados
+    q_po = db.query(PedidoCompra).filter(
+        PedidoCompra.tenant_id == tenant_id,
+        PedidoCompra.status.in_(["AGUARDANDO_APROVACAO", "APROVADO"]),
+    )
+    if empresa_id:
+        q_po = q_po.filter(PedidoCompra.empresa_id == empresa_id)
+    if centro_custo_id:
+        q_po = q_po.filter(PedidoCompra.centro_custo_id == centro_custo_id)
+    pos_abertos = q_po.order_by(PedidoCompra.criado_em.desc()).all()
+
+    cc_nomes = {c["id"]: c["nome"] for c in painel["centros_custo"]}
+    comp_mes_aprov = Decimal("0.00")
+    comp_mes_aguard = Decimal("0.00")
+    comp_ano = Decimal("0.00")
+    pos_mes_detalhe: list[dict[str, Any]] = []
+
+    for po in pos_abertos:
+        dt_ref = po.dt_prevista_entrega or (po.criado_em.date() if po.criado_em else date.today())
+        if dt_ref.year != ano:
+            continue
+        v_po = to_dec(po.valor_previsto)
+        comp_ano += v_po
+        if dt_ref.month == mes:
+            if po.status == "APROVADO":
+                comp_mes_aprov += v_po
+            else:
+                comp_mes_aguard += v_po
+            pos_mes_detalhe.append({
+                "id": po.id,
+                "numero_po": po.numero_po,
+                "fornecedor_nome": po.fornecedor_nome,
+                "centro_custo_nome": cc_nomes.get(po.centro_custo_id or "", "Geral"),
+                "valor_previsto": float(v_po),
+                "status": po.status,
+                "dt_ref": dt_ref.isoformat(),
+            })
+
+    comp_mes_total = comp_mes_aprov + comp_mes_aguard
+    bloco_mes = (painel.get("painel") or {}).get("mes", {}).get("total", {})
+    orcado_mes = to_dec(bloco_mes.get("orcado", 0))
+    if orcado_mes == 0 and metas_list:
+        orcado_mes = sum((to_dec(m["orcamento_mensal"]) for m in metas_list), Decimal("0.00"))
+    consumido_titulos_mes = to_dec(bloco_mes.get("realizado" if modo == "REALIZADO" else "previsto", 0))
+    saldo_livre_mes = orcado_mes - consumido_titulos_mes - comp_mes_total
+
+    painel["comprometido_po"] = {
+        "mes_total": float(comp_mes_total),
+        "mes_aprovado": float(comp_mes_aprov),
+        "mes_aguardando": float(comp_mes_aguard),
+        "ano_total": float(comp_ano),
+        "qtd_pedidos_abertos": len(pos_mes_detalhe),
+        "orcado_mes": float(orcado_mes),
+        "consumido_titulos_mes": float(consumido_titulos_mes),
+        "saldo_livre_mes": float(saldo_livre_mes),
+        "estourou_orcamento": bool(orcado_mes > 0 and saldo_livre_mes < 0),
+        "pedidos": pos_mes_detalhe[:20],
+    }
     return painel
 
 

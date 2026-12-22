@@ -67,9 +67,12 @@ export function ComprasPoView({ tenantId }: { tenantId: string }) {
       setFornDoc("");
       setDescPo("");
       setValPrev("");
+      const alerta = (res as { alerta_orcamento?: { estourou?: boolean; excesso?: number } }).alerta_orcamento;
       setBanner({
-        tipo: "ok",
-        texto: `Pedido ${res.numero_po} criado! Alçada exigida: ${res.role_aprovador_exigido}.`,
+        tipo: alerta?.estourou ? "erro" : "ok",
+        texto: alerta?.estourou
+          ? `Pedido ${res.numero_po} criado (Alçada: ${res.role_aprovador_exigido}), mas ATENÇÃO: estourou o orçamento mensal em ${formatBRL(alerta.excesso || 0)}!`
+          : `Pedido ${res.numero_po} criado! Alçada exigida: ${res.role_aprovador_exigido}.`,
       });
       queryClient.invalidateQueries({ queryKey: ["compras-pedidos", tenantId] });
     },

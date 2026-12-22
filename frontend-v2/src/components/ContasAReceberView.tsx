@@ -1,7 +1,15 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, CalendarClock, CheckCircle2, Clock, CreditCard, MessageSquare, RefreshCw, Search, TrendingUp } from "lucide-react";
-import { baixarRecebivel, emitirCobrancaRecebivel, fetchReceber, fetchReguaCobranca } from "../lib/api";
+import { AlertCircle, CalendarClock, CheckCircle2, Clock, CreditCard, MessageSquare, RefreshCw, Search, TrendingUp, Upload } from "lucide-react";
+import {
+  auditarCartoesMdr,
+  baixarRecebivel,
+  emitirCobrancaRecebivel,
+  fetchReceber,
+  fetchReguaCobranca,
+  importarCartoesAuditados,
+  type AuditoriaCartoesResponse,
+} from "../lib/api";
 import { formatBRL, formatDateBR } from "../lib/format";
 
 export function ContasAReceberView({ tenantId }: { tenantId: string }) {
@@ -10,6 +18,17 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
   const [statusTab, setStatusTab] = useState<"TODOS" | "ABERTOS" | "RECEBIDOS">("ABERTOS");
   const [baixandoId, setBaixandoId] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ tipo: "ok" | "erro"; texto: string } | null>(null);
+
+  // Auditoria MDR Cartões
+  const [mostrarAuditoria, setMostrarAuditoria] = useState(false);
+  const [adquirente, setAdquirente] = useState("STONE");
+  const [taxaDeb, setTaxaDeb] = useState("1.49");
+  const [taxaCred1, setTaxaCred1] = useState("2.79");
+  const [taxaCred26, setTaxaCred26] = useState("3.49");
+  const [taxaCred712, setTaxaCred712] = useState("3.99");
+  const [auditoriaRes, setAuditoriaRes] = useState<AuditoriaCartoesResponse | null>(null);
+  const [auditando, setAuditando] = useState(false);
+  const [importandoCartoes, setImportandoCartoes] = useState(false);
 
   const { data, isLoading, isFetching, refetch } = useQuery({
     queryKey: ["receber", tenantId],
@@ -170,6 +189,18 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
           </div>
           <button
             type="button"
+            onClick={() => setMostrarAuditoria((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold cursor-pointer ${
+              mostrarAuditoria
+                ? "border-indigo-600 bg-indigo-600 text-white"
+                : "border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100"
+            }`}
+          >
+            <CreditCard className="w-3.5 h-3.5" />
+            Auditar Cartões (MDR)
+          </button>
+          <button
+            type="button"
             onClick={() => refetch()}
             disabled={isFetching}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
@@ -179,6 +210,155 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
           </button>
         </div>
       </div>
+
+      {mostrarAuditoria && (
+        <div className="bg-white rounded-xl border border-indigo-200 p-4 shadow-xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Auditoria de Taxas MDR — Adquirentes (Stone, Cielo, Rede, PagSeguro)</h3>
+              <p className="text-xs text-slate-500">
+                Informe suas taxas contratadas e suba o extrato CSV da maquininha para detectar cobranças acima do combinado.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 items-end">
+            <div>
+              <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">Adquirente</label>
+              <select
+                value={adquirente}
+                onChange={(e) => setAdquirente(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              >
+                <option value="STONE">Stone</option>
+                <option value="CIELO">Cielo</option>
+                <option value="REDE">Rede</option>
+                <option value="PAGSEGURO">PagSeguro</option>
+                <option value="GETNET">Getnet</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">Débito (%)</label>
+              <input value={taxaDeb} onChange={(e) => setTaxaDeb(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs" />
+            </div>
+            <div>
+              <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">Créd. 1x (%)</label>
+              <input value={taxaCred1} onChange={(e) => setTaxaCred1(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs" />
+            </div>
+            <div>
+              <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">Créd. 2-6x (%)</label>
+              <input value={taxaCred26} onChange={(e) => setTaxaCred26(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs" />
+            </div>
+            <div>
+              <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">Créd. 7-12x (%)</label>
+              <input value={taxaCred712} onChange={(e) => setTaxaCred712(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs" />
+            </div>
+            <label className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer">
+              <Upload className="w-3.5 h-3.5" />
+              <span>{auditando ? "Auditando..." : "Subir CSV"}</span>
+              <input
+                type="file"
+                accept=".csv,.txt"
+                className="hidden"
+                disabled={auditando}
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!f) return;
+                  setAuditando(true);
+                  setBanner(null);
+                  try {
+                    const res = await auditarCartoesMdr(f, {
+                      adquirente,
+                      taxa_debito: Number(taxaDeb.replace(",", ".")) || 1.49,
+                      taxa_credito_avista: Number(taxaCred1.replace(",", ".")) || 2.79,
+                      taxa_credito_2_6: Number(taxaCred26.replace(",", ".")) || 3.49,
+                      taxa_credito_7_12: Number(taxaCred712.replace(",", ".")) || 3.99,
+                    });
+                    setAuditoriaRes(res);
+                  } catch (err) {
+                    setBanner({ tipo: "erro", texto: err instanceof Error ? err.message : "Erro ao auditar CSV." });
+                  } finally {
+                    setAuditando(false);
+                  }
+                }}
+              />
+            </label>
+          </div>
+
+          {auditoriaRes && (
+            <div className="space-y-3 pt-2 border-t border-slate-100">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap gap-4 text-xs">
+                  <span><strong>{auditoriaRes.total_transacoes}</strong> vendas</span>
+                  <span>Bruto: <strong>{formatBRL(auditoriaRes.total_bruto)}</strong></span>
+                  <span>Líquido: <strong className="text-emerald-700">{formatBRL(auditoriaRes.total_liquido)}</strong></span>
+                  <span className={auditoriaRes.qtd_divergentes > 0 ? "text-red-700 font-bold" : "text-emerald-700 font-semibold"}>
+                    Divergências MDR: {auditoriaRes.qtd_divergentes} ({formatBRL(auditoriaRes.prejuizo_divergencia_brl)} cobrado a mais)
+                  </span>
+                </div>
+                {auditoriaRes.itens.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={importandoCartoes}
+                    onClick={async () => {
+                      setImportandoCartoes(true);
+                      try {
+                        const imp = await importarCartoesAuditados(auditoriaRes.adquirente, auditoriaRes.itens);
+                        setBanner({
+                          tipo: "ok",
+                          texto: `${imp.qtd_importados} recebível(is) de cartão importados (${formatBRL(imp.total_liquido)} líquido).`,
+                        });
+                        setAuditoriaRes(null);
+                        setMostrarAuditoria(false);
+                        queryClient.invalidateQueries({ queryKey: ["receber", tenantId] });
+                      } catch (err) {
+                        setBanner({ tipo: "erro", texto: err instanceof Error ? err.message : "Erro ao importar lote." });
+                      } finally {
+                        setImportandoCartoes(false);
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    {importandoCartoes ? "Importando..." : `Lançar ${auditoriaRes.itens.length} no Contas a Receber`}
+                  </button>
+                )}
+              </div>
+
+              {auditoriaRes.itens.length > 0 && (
+                <div className="overflow-x-auto max-h-56 border border-slate-200 rounded-lg">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase text-slate-500">
+                        <th className="px-3 py-2">NSU / Data</th>
+                        <th className="px-3 py-2">Modalidade</th>
+                        <th className="px-3 py-2 text-right">Bruto</th>
+                        <th className="px-3 py-2 text-right">Taxa Cobrada</th>
+                        <th className="px-3 py-2 text-right">Contratada</th>
+                        <th className="px-3 py-2 text-right">Diferença</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {auditoriaRes.itens.slice(0, 50).map((it, idx) => (
+                        <tr key={`${it.nsu}-${idx}`} className={it.divergente ? "bg-red-50/70" : ""}>
+                          <td className="px-3 py-1.5 font-mono text-[11px]">{it.nsu} • {formatDateBR(it.dt_venda)}</td>
+                          <td className="px-3 py-1.5">{it.bandeira} ({it.modalidade})</td>
+                          <td className="px-3 py-1.5 text-right tabular-nums">{formatBRL(it.valor_bruto)}</td>
+                          <td className="px-3 py-1.5 text-right tabular-nums">{it.taxa_cobrada_pct.toFixed(2)}%</td>
+                          <td className="px-3 py-1.5 text-right tabular-nums">{it.taxa_esperada_pct.toFixed(2)}%</td>
+                          <td className={`px-3 py-1.5 text-right font-semibold tabular-nums ${it.divergente ? "text-red-700" : "text-emerald-700"}`}>
+                            {it.divergente ? `+${formatBRL(it.diferenca_brl)}` : "OK"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
         {isLoading ? (

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from ...core.auth_v2 import TenantContext, get_tenant_context, require_v2_roles
 from ...core.validators import limpar_documento
-from ...db.models import AlcadaRegra, CentroCusto, Empresa, PedidoCompra, Titulo
+from ...db.models import AlcadaRegra, CentroCusto, Empresa, OrcamentoMeta, PedidoCompra, Titulo
 from ...db.session import get_db
 from .deps import extrair_ip, registrar_audit_v2, to_dec, validar_periodo_aberto
 
@@ -241,6 +241,60 @@ def criar_pedido_compra(
 
     role_exigido = resolver_aprovador_por_alcada(db, ctx.tenant_id, body.centro_custo_id, val_dec)
 
+    # Checagem preventiva de Orçamento × Comprometido (PO) × Realizado do mês
+    dt_ref_orc = dt_ent or date.today()
+    orcado_mes = sum(
+        (
+            to_dec(m.orcamento_mensal)
+            for m in db.query(OrcamentoMeta)
+            .filter(OrcamentoMeta.tenant_id == ctx.tenant_id, OrcamentoMeta.ano == dt_ref_orc.year)
+            .all()
+        ),
+        Decimal("0.00"),
+    )
+    alerta_orcamento: Optional[dict] = None
+    if orcado_mes > 0:
+        dt_ini_m = date(dt_ref_orc.year, dt_ref_orc.month, 1)
+        dt_fim_m = date(dt_ref_orc.year + (1 if dt_ref_orc.month == 12 else 0), (dt_ref_orc.month % 12) + 1, 1)
+        titulos_mes = sum(
+            (
+                to_dec(t.valor_liquido)
+                for t in db.query(Titulo)
+                .filter(
+                    Titulo.tenant_id == ctx.tenant_id,
+                    Titulo.tipo_movimento == "PAGAR",
+                    Titulo.status != "REPROVADO",
+                    Titulo.dt_vencimento >= dt_ini_m,
+                    Titulo.dt_vencimento < dt_fim_m,
+                )
+                .all()
+            ),
+            Decimal("0.00"),
+        )
+        pos_existentes_mes = Decimal("0.00")
+        for po_e in (
+            db.query(PedidoCompra)
+            .filter(
+                PedidoCompra.tenant_id == ctx.tenant_id,
+                PedidoCompra.status.in_(["AGUARDANDO_APROVACAO", "APROVADO"]),
+            )
+            .all()
+        ):
+            d_e = po_e.dt_prevista_entrega or (po_e.criado_em.date() if po_e.criado_em else date.today())
+            if d_e.year == dt_ref_orc.year and d_e.month == dt_ref_orc.month:
+                pos_existentes_mes += to_dec(po_e.valor_previsto)
+        consumo_atual = titulos_mes + pos_existentes_mes
+        consumo_com_po = consumo_atual + val_dec
+        excesso = consumo_com_po - orcado_mes
+        alerta_orcamento = {
+            "competencia": f"{dt_ref_orc.year}-{dt_ref_orc.month:02d}",
+            "orcado_mes": float(orcado_mes),
+            "consumo_atual": float(consumo_atual),
+            "consumo_com_po": float(consumo_com_po),
+            "estourou": bool(excesso > 0),
+            "excesso": float(excesso) if excesso > 0 else 0.0,
+        }
+
     po = PedidoCompra(
         tenant_id=ctx.tenant_id,
         numero_po=num_po,
@@ -266,11 +320,22 @@ def criar_pedido_compra(
         "CRIAR_PEDIDO_COMPRA",
         "pedidos_compra",
         po.id,
-        dados_depois={"numero_po": num_po, "valor": str(val_dec), "role_exigido": role_exigido},
+        dados_depois={
+            "numero_po": num_po,
+            "valor": str(val_dec),
+            "role_exigido": role_exigido,
+            "estourou_orcamento": bool(alerta_orcamento and alerta_orcamento["estourou"]),
+        },
         ip=extrair_ip(request),
     )
     db.commit()
-    return {"success": True, "id": po.id, "numero_po": num_po, "role_aprovador_exigido": role_exigido}
+    return {
+        "success": True,
+        "id": po.id,
+        "numero_po": num_po,
+        "role_aprovador_exigido": role_exigido,
+        "alerta_orcamento": alerta_orcamento,
+    }
 
 
 @router.post("/pedidos/{po_id}/aprovar")

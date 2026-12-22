@@ -1241,3 +1241,118 @@ def conciliar_recebiveis_com_ofx(
         "total_conciliado": round(sum(m["valor_extrato"] for m in matches), 2),
         "matches": matches,
     }
+
+
+@router.post("/auditar-cartoes")
+async def auditar_extrato_cartoes_mdr(
+    arquivo: UploadFile = File(...),
+    adquirente: str = Form(default="STONE"),
+    taxa_debito: float = Form(default=1.49),
+    taxa_credito_avista: float = Form(default=2.79),
+    taxa_credito_2_6: float = Form(default=3.49),
+    taxa_credito_7_12: float = Form(default=3.99),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONTADOR_LEITURA")),
+):
+    """Audita CSV de vendas/recebíveis da adquirente (Stone, Cielo, Rede, PagSeguro) comparando MDR contratado × cobrado."""
+    from ...core.auditoria_cartoes import auditar_csv_adquirente
+
+    raw = await arquivo.read()
+    if not raw or len(raw) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=422, detail="Arquivo CSV inválido ou maior que 15MB.")
+
+    resultado = auditar_csv_adquirente(
+        conteudo_bytes=raw,
+        adquirente=adquirente,
+        taxas_contratadas={
+            "taxa_debito": Decimal(str(taxa_debito)),
+            "taxa_credito_avista": Decimal(str(taxa_credito_avista)),
+            "taxa_credito_2_6": Decimal(str(taxa_credito_2_6)),
+            "taxa_credito_7_12": Decimal(str(taxa_credito_7_12)),
+        },
+    )
+    return {"success": True, **resultado}
+
+
+class ImportarCartoesItemIn(BaseModel):
+    nsu: str
+    dt_venda: str
+    dt_vencimento: str
+    bandeira: str = "CARTAO"
+    modalidade: str = "CREDITO_AVISTA"
+    valor_bruto: float = Field(..., gt=0)
+    valor_liquido: float = Field(..., ge=0)
+    taxa_cobrada_brl: float = Field(default=0.0, ge=0)
+
+
+class ImportarCartoesLoteIn(BaseModel):
+    adquirente: str = Field(default="STONE", max_length=40)
+    itens: List[ImportarCartoesItemIn] = Field(..., min_length=1, max_length=500)
+
+
+@router.post("/importar-cartoes-auditados")
+def importar_cartoes_auditados(
+    body: ImportarCartoesLoteIn,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    """Importa em lote os recebíveis líquidos auditados da adquirente para o Contas a Receber."""
+    emp = db.query(Empresa).filter(Empresa.tenant_id == ctx.tenant_id, Empresa.ativo.is_(True)).first()
+    if not emp:
+        raise HTTPException(status_code=400, detail="Nenhuma empresa ativa encontrada.")
+    pc_id = _obter_ou_criar_pc_receita(db, ctx.tenant_id)
+
+    adq = body.adquirente.strip().upper()[:30]
+    criados = 0
+    total_liq = Decimal("0.00")
+    primeiro_id = ""
+    for it in body.itens:
+        bruto = to_dec(it.valor_bruto)
+        liq = to_dec(it.valor_liquido)
+        desc = max(Decimal("0.00"), bruto - liq)
+        try:
+            dt_e = date.fromisoformat(it.dt_venda[:10])
+        except ValueError:
+            dt_e = date.today()
+        try:
+            dt_v = date.fromisoformat(it.dt_vencimento[:10])
+        except ValueError:
+            dt_v = dt_e + timedelta(days=30)
+
+        tit = Titulo(
+            tenant_id=ctx.tenant_id,
+            empresa_id=emp.id,
+            plano_conta_id=pc_id,
+            tipo_movimento="RECEBER",
+            tipo_documento="CARTAO_ADQUIRENTE",
+            numero_documento=f"{adq}-{it.nsu}"[:60],
+            favorecido_nome=f"{adq} ({it.bandeira})"[:200],
+            dt_emissao=dt_e,
+            dt_vencimento=dt_v,
+            valor_bruto=bruto,
+            desconto=desc,
+            valor_liquido=liq,
+            forma_pgto="CARTAO_DEBITO" if "DEBITO" in it.modalidade.upper() else "CARTAO_CREDITO",
+            cod_operacao=adq,
+            descricao=f"Venda {adq} {it.bandeira} {it.modalidade} (NSU {it.nsu})"[:300],
+            status="APROVADO",
+        )
+        db.add(tit)
+        db.flush()
+        if not primeiro_id:
+            primeiro_id = tit.id
+        criados += 1
+        total_liq += liq
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "IMPORTAR_CARTOES_AUDITADOS",
+        "titulos",
+        primeiro_id or ctx.tenant_id,
+        dados_depois={"adquirente": adq, "qtd": criados, "total_liquido": float(total_liq)},
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    return {"success": True, "qtd_importados": criados, "total_liquido": float(total_liq)}
