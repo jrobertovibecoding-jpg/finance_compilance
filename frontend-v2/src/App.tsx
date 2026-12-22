@@ -169,6 +169,16 @@ export function App() {
   const activeWs = session.workspaces.find((w) => w.id === tenantId) || session.tenant;
   const workspaceNomeAtivo = activeWs?.nome || "JR FinCloud";
   const workspaceCnpjAtivo = activeWs?.cnpj || null;
+  const userRole = String(activeWs?.role || session.usuario.role || "FINANCEIRO").toUpperCase();
+  const isContador = userRole === "CONTADOR_LEITURA";
+  const isSolicitante = userRole === "SOLICITANTE";
+  const roleLabel: Record<string, string> = {
+    OWNER: "Owner",
+    DIRETOR_APROVADOR: "Diretor",
+    FINANCEIRO: "Financeiro",
+    CONTADOR_LEITURA: "Contador",
+    SOLICITANTE: "Solicitante",
+  };
   const meta = PAGE_META[activeTab];
 
   const navBtn = (tab: ActiveTab, label: string, Icon: typeof CreditCard) => (
@@ -200,47 +210,53 @@ export function App() {
           </div>
         </div>
 
-        <div className="p-3 pb-1">
-          <button
-            type="button"
-            onClick={() => setModalDespesaAberto(true)}
-            className="w-full inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs py-2.5 px-3 rounded-lg shadow-xs transition-colors cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            Lançar Despesa / NF
-          </button>
-        </div>
+        {!isContador && (
+          <div className="p-3 pb-1">
+            <button
+              type="button"
+              onClick={() => setModalDespesaAberto(true)}
+              className="w-full inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs py-2.5 px-3 rounded-lg shadow-xs transition-colors cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Lançar Despesa / NF
+            </button>
+          </div>
+        )}
 
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
           <div className="px-2.5 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
             Financeiro
           </div>
           {navBtn("contas-a-pagar", "Contas a Pagar", CreditCard)}
-          {navBtn("contas-a-receber", "Contas a Receber", DollarSign)}
-          {navBtn("fluxo-caixa", "Fluxo de Caixa Diário", TrendingUp)}
-          {navBtn("remessa-cnab", "Remessa CNAB 240", Send)}
-          {navBtn("bancos-ofx", "Bancos & OFX", Landmark)}
-          {navBtn("fixas", "Fixas & Recorrências", Repeat)}
+          {!isSolicitante && navBtn("contas-a-receber", "Contas a Receber", DollarSign)}
+          {!isSolicitante && navBtn("fluxo-caixa", "Fluxo de Caixa Diário", TrendingUp)}
+          {!isSolicitante && !isContador && navBtn("remessa-cnab", "Remessa CNAB 240", Send)}
+          {!isSolicitante && navBtn("bancos-ofx", "Bancos & OFX", Landmark)}
+          {!isSolicitante && navBtn("fixas", "Fixas & Recorrências", Repeat)}
 
           <div className="px-2.5 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
             Controladoria & BI
           </div>
           {navBtn("orcamento", "Orçamento por Gestor", PieChart)}
-          {navBtn("dre", "DRE Gerencial (CFO)", BarChart3)}
+          {!isSolicitante && navBtn("dre", "DRE Gerencial (CFO)", BarChart3)}
 
-          <div className="px-2.5 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-            Especializados
-          </div>
-          {navBtn("gnre", "GNRE / DUA-ES / SP", FileSpreadsheet)}
-          {navBtn("retencoes", "Guias Retenções", ShieldCheck)}
-          {navBtn("pessoal", "Pessoal & Folha DP", Users)}
-          {navBtn("vnda", "Auditoria Olist/Vnda", ShoppingCart)}
-          {navBtn("jobs", "Fila de Jobs (Async)", Activity)}
+          {!isSolicitante && (
+            <>
+              <div className="px-2.5 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                Especializados
+              </div>
+              {navBtn("gnre", "GNRE / DUA-ES / SP", FileSpreadsheet)}
+              {navBtn("retencoes", "Guias Retenções", ShieldCheck)}
+              {navBtn("pessoal", "Pessoal & Folha DP", Users)}
+              {navBtn("vnda", "Auditoria Olist/Vnda", ShoppingCart)}
+              {!isContador && navBtn("jobs", "Fila de Jobs (Async)", Activity)}
 
-          <div className="px-2.5 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-            Administração
-          </div>
-          {navBtn("admin", "Cadastros & Auditoria", Settings)}
+              <div className="px-2.5 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                Administração
+              </div>
+              {navBtn("admin", "Cadastros & Auditoria", Settings)}
+            </>
+          )}
         </nav>
 
         <div className="p-3 border-t border-slate-800">
@@ -285,6 +301,9 @@ export function App() {
             <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-700">
               <User className="w-3.5 h-3.5 text-slate-500" />
               <span>{session.usuario.nome}</span>
+              <span className="rounded bg-emerald-50 border border-emerald-200 text-emerald-700 px-1.5 py-0.5 text-[10px] font-bold">
+                {roleLabel[userRole] || userRole}
+              </span>
             </div>
           </div>
         </header>
@@ -317,7 +336,7 @@ export function App() {
               {activeTab === "pessoal" && <PessoalDpView tenantId={tenantId} />}
               {activeTab === "vnda" && <VndaAuditoriaView tenantId={tenantId} />}
               {activeTab === "jobs" && <JobsMonitorView tenantId={tenantId} />}
-              {activeTab === "admin" && <AdminCadastrosView tenantId={tenantId} />}
+              {activeTab === "admin" && <AdminCadastrosView tenantId={tenantId} userRole={userRole} />}
             </Suspense>
           </ErrorBoundary>
         </main>

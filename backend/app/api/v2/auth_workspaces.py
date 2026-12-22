@@ -495,6 +495,10 @@ def criar_empresa_v2(
     if db.query(Empresa).filter(Empresa.tenant_id == ctx.tenant_id, Empresa.cnpj == cnpj_limpo).first():
         raise HTTPException(status_code=409, detail="CNPJ já cadastrado neste workspace.")
 
+    from ...core.plan_limits import verificar_limite_plano
+
+    verificar_limite_plano(db, ctx.tenant_id, "empresas")
+
     empresa = Empresa(
         tenant_id=ctx.tenant_id,
         razao_social=req.razao_social.strip(),
@@ -733,6 +737,10 @@ def criar_usuario_tenant(
     if db.query(Usuario).filter(Usuario.email == email_clean).first():
         raise HTTPException(status_code=409, detail="E-mail já cadastrado no sistema.")
 
+    from ...core.plan_limits import verificar_limite_plano
+
+    verificar_limite_plano(db, ctx.tenant_id, "usuarios")
+
     usr = Usuario(
         nome=req.nome.strip(),
         email=email_clean,
@@ -762,3 +770,13 @@ def criar_usuario_tenant(
     )
     db.commit()
     return {"success": True, "id": usr.id, "email": usr.email, "role": role_norm}
+
+
+@router.get("/assinatura")
+def obter_assinatura_v2(
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    from ...core.plan_limits import obter_resumo_assinatura
+
+    return {"success": True, **obter_resumo_assinatura(db, ctx.tenant_id)}

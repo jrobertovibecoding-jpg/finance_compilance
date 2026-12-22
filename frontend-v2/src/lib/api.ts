@@ -1168,3 +1168,40 @@ export async function importarRetornoCnab240(
   if (!resp.ok) throw new Error(await parseError(resp));
   return resp.json();
 }
+
+// ---------- Plano & Assinatura SaaS + Templates por Vertical ----------
+export interface AssinaturaResumo {
+  plano_codigo: string;
+  plano_nome: string;
+  status_assinatura: string;
+  is_bpo_partner: boolean;
+  preco_mensal_brl: number;
+  uso: {
+    empresas_ativas: number;
+    max_empresas: number;
+    usuarios_ativos: number;
+    max_usuarios: number;
+  };
+  templates_disponiveis: Array<{
+    codigo: string;
+    nome: string;
+    descricao: string;
+    qtd_contas: number;
+  }>;
+}
+
+export async function fetchAssinatura(): Promise<AssinaturaResumo> {
+  const resp = await apiFetch("/api/v2/assinatura");
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function aplicarTemplatePlanoContas(templateCodigo: string): Promise<{ criadas: number; nome: string }> {
+  const resp = await apiFetch("/api/v2/plano-contas/aplicar-template", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ template_codigo: templateCodigo }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}

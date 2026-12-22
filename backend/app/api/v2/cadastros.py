@@ -145,6 +145,62 @@ def criar_plano_conta(
     return {"success": True, "id": pc.id, "codigo": pc.codigo}
 
 
+class AplicarTemplatePlanoIn(BaseModel):
+    template_codigo: str
+
+
+@router.post("/plano-contas/aplicar-template")
+def aplicar_template_plano_contas(
+    req: AplicarTemplatePlanoIn,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    from ...core.plan_limits import TEMPLATES_PLANO_CONTAS
+
+    cod_tpl = (req.template_codigo or "").strip().upper()
+    tpl = TEMPLATES_PLANO_CONTAS.get(cod_tpl)
+    if not tpl:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Template inválido. Disponíveis: {sorted(TEMPLATES_PLANO_CONTAS.keys())}",
+        )
+
+    existentes = {
+        str(c.codigo).strip()
+        for c in db.query(PlanoConta.codigo).filter(PlanoConta.tenant_id == ctx.tenant_id).all()
+    }
+    criadas = 0
+    for codigo, nome, tipo, dre_grupo in tpl["contas"]:
+        if codigo in existentes:
+            continue
+        db.add(
+            PlanoConta(
+                tenant_id=ctx.tenant_id,
+                codigo=codigo,
+                nome=nome,
+                macro_grupo=dre_grupo,
+                tipo=tipo,
+                dre_grupo=dre_grupo,
+            )
+        )
+        existentes.add(codigo)
+        criadas += 1
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "APLICAR_TEMPLATE_PLANO_CONTAS",
+        "plano_contas",
+        cod_tpl,
+        dados_depois={"template": cod_tpl, "criadas": criadas},
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    return {"success": True, "template": cod_tpl, "nome": tpl["nome"], "criadas": criadas}
+
+
 # ---------------------------------------------------------------------------
 # CONTAS BANCÁRIAS POR EMPRESA
 # ---------------------------------------------------------------------------

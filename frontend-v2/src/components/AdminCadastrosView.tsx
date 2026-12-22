@@ -1,10 +1,12 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Building2, History, KeyRound, Landmark, Plus, RefreshCw, Search, Shield, Tags, Users } from "lucide-react";
+import { Building2, CreditCard, History, KeyRound, Landmark, Plus, RefreshCw, Search, Shield, Sparkles, Tags, Users } from "lucide-react";
 import {
+  aplicarTemplatePlanoContas,
   criarCentroCusto,
   criarEmpresa,
   criarUsuarioTenant,
+  fetchAssinatura,
   fetchAuditLogs,
   fetchCentrosCusto,
   fetchCertificadoSefaz,
@@ -17,11 +19,12 @@ import {
   sincronizarSefazDfe,
   uploadCertificadoSefaz,
 } from "../lib/api";
-import { formatDateBR, formatDocBr } from "../lib/format";
+import { formatBRL, formatDateBR, formatDocBr } from "../lib/format";
 
-type AdminTab = "FORNECEDORES" | "CONTAS" | "CCUSTOS" | "EMPRESAS" | "USUARIOS" | "CERTIFICADO" | "AUDITORIA";
+type AdminTab = "FORNECEDORES" | "CONTAS" | "CCUSTOS" | "EMPRESAS" | "USUARIOS" | "CERTIFICADO" | "ASSINATURA" | "AUDITORIA";
 
-export function AdminCadastrosView({ tenantId }: { tenantId: string }) {
+export function AdminCadastrosView({ tenantId, userRole = "FINANCEIRO" }: { tenantId: string; userRole?: string }) {
+  const podeGerirUsuarios = userRole === "OWNER" || userRole === "DIRETOR_APROVADOR";
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<AdminTab>("FORNECEDORES");
   const [buscaForn, setBuscaForn] = useState("");
@@ -97,6 +100,23 @@ export function AdminCadastrosView({ tenantId }: { tenantId: string }) {
     queryKey: ["certificado-sefaz", tenantId],
     queryFn: fetchCertificadoSefaz,
     enabled: tab === "CERTIFICADO",
+  });
+
+  const { data: assinatura } = useQuery({
+    queryKey: ["assinatura", tenantId],
+    queryFn: fetchAssinatura,
+    enabled: tab === "ASSINATURA",
+  });
+
+  const aplicarTplMut = useMutation({
+    mutationFn: aplicarTemplatePlanoContas,
+    onSuccess: (res) => {
+      setMsgAdmin({
+        tipo: "ok",
+        texto: `Template "${res.nome}" aplicado: ${res.criadas} nova(s) conta(s) adicionada(s) ao Plano de Contas.`,
+      });
+    },
+    onError: (e) => setMsgAdmin({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao aplicar template." }),
   });
 
   const criarEmpMut = useMutation({
@@ -219,8 +239,9 @@ export function AdminCadastrosView({ tenantId }: { tenantId: string }) {
             ["CONTAS", "Contas Bancárias", Landmark],
             ["CCUSTOS", "Centros de Custo", Tags],
             ["EMPRESAS", "Empresas / Filiais", Shield],
-            ["USUARIOS", "Usuários & Perfis", Users],
+            ...(podeGerirUsuarios ? ([["USUARIOS", "Usuários & Perfis", Users]] as const) : []),
             ["CERTIFICADO", "Certificado A1 (SEFAZ)", KeyRound],
+            ["ASSINATURA", "Plano & Templates", CreditCard],
             ["AUDITORIA", "Trilha de Auditoria", History],
           ] as const
         ).map(([id, label, Icon]) => (
@@ -575,6 +596,94 @@ export function AdminCadastrosView({ tenantId }: { tenantId: string }) {
                 {uploadCertMut.isPending ? "Validando..." : "Salvar Certificado A1"}
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {tab === "ASSINATURA" && (
+        <div className="space-y-4">
+          {assinatura && (
+            <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-[11px] uppercase font-bold text-slate-500">Plano Ativo do Workspace</div>
+                  <h3 className="text-base font-bold text-slate-900 mt-0.5">
+                    {assinatura.plano_nome}{" "}
+                    <span className="ml-2 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 px-2 py-0.5 text-xs font-bold">
+                      {assinatura.status_assinatura}
+                    </span>
+                  </h3>
+                </div>
+                <div className="text-right">
+                  <div className="text-[11px] uppercase font-bold text-slate-500">Referência Mensal</div>
+                  <div className="text-lg font-extrabold text-emerald-700">{formatBRL(assinatura.preco_mensal_brl)}/mês</div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-100 text-xs">
+                <div className="rounded-lg bg-slate-50 border border-slate-200 p-3.5">
+                  <div className="flex justify-between font-semibold text-slate-700 mb-1.5">
+                    <span>Empresas / CNPJs</span>
+                    <span>
+                      {assinatura.uso.empresas_ativas} / {assinatura.uso.max_empresas}
+                    </span>
+                  </div>
+                  <div className="h-2 rounded-full bg-slate-200 overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-600"
+                      style={{
+                        width: `${Math.min(100, Math.round((assinatura.uso.empresas_ativas / Math.max(1, assinatura.uso.max_empresas)) * 100))}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div className="rounded-lg bg-slate-50 border border-slate-200 p-3.5">
+                  <div className="flex justify-between font-semibold text-slate-700 mb-1.5">
+                    <span>Usuários Ativos</span>
+                    <span>
+                      {assinatura.uso.usuarios_ativos} / {assinatura.uso.max_usuarios}
+                    </span>
+                  </div>
+                  <div className="h-2 rounded-full bg-slate-200 overflow-hidden">
+                    <div
+                      className="h-full bg-indigo-600"
+                      style={{
+                        width: `${Math.min(100, Math.round((assinatura.uso.usuarios_ativos / Math.max(1, assinatura.uso.max_usuarios)) * 100))}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-3">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-emerald-600" />
+              <h3 className="text-sm font-bold text-slate-900">Templates de Plano de Contas por Vertical (Onboarding Rápido)</h3>
+            </div>
+            <p className="text-xs text-slate-500">
+              Aplique contas padronizadas para o segmento deste workspace sem duplicar códigos já existentes.
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+              {(assinatura?.templates_disponiveis || []).map((tpl) => (
+                <div key={tpl.codigo} className="rounded-xl border border-slate-200 p-4 flex flex-col justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">{tpl.nome}</div>
+                    <p className="text-[11px] text-slate-500 mt-1">{tpl.descricao}</p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={aplicarTplMut.isPending}
+                    onClick={() => aplicarTplMut.mutate(tpl.codigo)}
+                    className="w-full py-2 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Aplicar ({tpl.qtd_contas} contas)
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       )}

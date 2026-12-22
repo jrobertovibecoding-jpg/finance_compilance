@@ -1,0 +1,188 @@
+"""
+Motor de Planos, Limites SaaS e Templates de Plano de Contas por Vertical.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import HTTPException
+from sqlalchemy.orm import Session
+
+from ..db.models import Empresa, Tenant, UsuarioTenantRole
+
+PLANOS_SAAS: dict[str, dict[str, Any]] = {
+    "TRIAL": {
+        "nome": "Trial (14 dias)",
+        "preco_mensal_brl": 0.0,
+        "max_empresas": 2,
+        "max_usuarios": 3,
+        "modulos": ["CONTAS_PAGAR", "CONTAS_RECEBER", "FLUXO_CAIXA", "OFX", "DRE"],
+    },
+    "CORE": {
+        "nome": "Varejo Core",
+        "preco_mensal_brl": 890.0,
+        "max_empresas": 3,
+        "max_usuarios": 5,
+        "modulos": ["CONTAS_PAGAR", "CONTAS_RECEBER", "FLUXO_CAIXA", "CNAB_240", "OFX", "DRE", "MICROVIX"],
+    },
+    "PRO": {
+        "nome": "Varejo Pro",
+        "preco_mensal_brl": 1690.0,
+        "max_empresas": 10,
+        "max_usuarios": 15,
+        "modulos": [
+            "CONTAS_PAGAR", "CONTAS_RECEBER", "FLUXO_CAIXA", "CNAB_240", "OFX", "DRE",
+            "ORCAMENTO", "RETENCOES", "GNRE_DIFAL", "FOLHA_DP", "VNDA", "SEFAZ_DFE", "MICROVIX",
+        ],
+    },
+    "ENTERPRISE": {
+        "nome": "Enterprise / Moda & Indústria",
+        "preco_mensal_brl": 3490.0,
+        "max_empresas": 50,
+        "max_usuarios": 100,
+        "modulos": ["*"],
+    },
+    "BPO_PARTNER": {
+        "nome": "BPO Partner Hub",
+        "preco_mensal_brl": 490.0,
+        "max_empresas": 100,
+        "max_usuarios": 50,
+        "modulos": ["*"],
+    },
+}
+
+TEMPLATES_PLANO_CONTAS: dict[str, dict[str, Any]] = {
+    "MODA_VAREJO": {
+        "nome": "Moda & Varejo Multi-Loja (Shopping)",
+        "descricao": "Estrutura completa para redes de moda com produção/facção, aluguel/FPP de shopping e logística.",
+        "contas": [
+            ("11101", "Tecidos e Malhas", "DESPESA", "CMV"),
+            ("11102", "Aviamentos e Etiquetas", "DESPESA", "CMV"),
+            ("11103", "Facção / Mão de Obra Terceirizada", "DESPESA", "CMV"),
+            ("11104", "Embalagens e Sacolas", "DESPESA", "CMV"),
+            ("21101", "Aluguel de Loja / Shopping", "DESPESA", "OCUPACAO"),
+            ("21102", "Condomínio Shopping", "DESPESA", "OCUPACAO"),
+            ("21103", "Fundo de Promoção (FPP)", "DESPESA", "OCUPACAO"),
+            ("21104", "Energia Elétrica", "DESPESA", "OCUPACAO"),
+            ("21401", "Salários e Ordenados", "DESPESA", "PESSOAL"),
+            ("21405", "Vale Alimentação / Refeição", "DESPESA", "PESSOAL"),
+            ("21406", "FGTS", "DESPESA", "PESSOAL"),
+            ("21407", "INSS / Previdência", "DESPESA", "PESSOAL"),
+            ("22101", "Bonificações e Premiações Comerciais", "DESPESA", "COMERCIAL"),
+            ("22201", "Fretes e Entregas (E-commerce / Lojas)", "DESPESA", "LOGISTICA"),
+            ("22301", "GNRE / DIFAL Interestadual", "DESPESA", "TRIBUTOS"),
+        ],
+    },
+    "ECOMMERCE": {
+        "nome": "E-commerce & D2C / Marketplaces",
+        "descricao": "Contas focadas em performance digital, comissões de marketplace, gateway e fulfillment.",
+        "contas": [
+            ("11201", "Compra de Mercadoria para Revenda", "DESPESA", "CMV"),
+            ("11202", "Embalagens de Envio e Caixas", "DESPESA", "CMV"),
+            ("22110", "Mídia Paga (Meta Ads / Google Ads)", "DESPESA", "MARKETING"),
+            ("22111", "Influenciadores e Produção de Conteúdo", "DESPESA", "MARKETING"),
+            ("22112", "Comissões de Plataforma / Marketplace", "DESPESA", "COMERCIAL"),
+            ("22210", "Frete Correios / Transportadoras", "DESPESA", "LOGISTICA"),
+            ("22211", "Fulfillment / Armazenagem", "DESPESA", "LOGISTICA"),
+            ("22401", "Taxas de Gateway / Adquirente (MDR)", "DESPESA", "FINANCEIRO"),
+            ("22402", "Antecipação de Recebíveis", "DESPESA", "FINANCEIRO"),
+            ("21501", "Sistemas SaaS / ERP / Plataforma", "DESPESA", "TECNOLOGIA"),
+        ],
+    },
+    "SERVICOS_BPO": {
+        "nome": "Serviços, Consultoria & BPO",
+        "descricao": "Plano enxuto para prestadores de serviço, agências, clínicas e escritórios BPO.",
+        "contas": [
+            ("21401", "Salários e Pró-Labore", "DESPESA", "PESSOAL"),
+            ("21402", "Prestadores PJ / Terceiros", "DESPESA", "PESSOAL"),
+            ("21406", "FGTS e Encargos", "DESPESA", "PESSOAL"),
+            ("21407", "INSS", "DESPESA", "PESSOAL"),
+            ("21110", "Aluguel e Coworking", "DESPESA", "ADMINISTRATIVO"),
+            ("21112", "Serviços Contábeis e Jurídicos", "DESPESA", "ADMINISTRATIVO"),
+            ("21501", "Softwares, Cloud e Licenças", "DESPESA", "TECNOLOGIA"),
+            ("22101", "Comercial e Marketing", "DESPESA", "COMERCIAL"),
+            ("22302", "ISS / Simples Nacional / Tributos", "DESPESA", "TRIBUTOS"),
+            ("22405", "Tarifas Bancárias", "DESPESA", "FINANCEIRO"),
+        ],
+    },
+}
+
+
+def obter_config_plano(plano_codigo: str | None) -> dict[str, Any]:
+    cod = (plano_codigo or "PRO").strip().upper()
+    return PLANOS_SAAS.get(cod, PLANOS_SAAS["PRO"])
+
+
+def verificar_assinatura_ativa(db: Session, tenant_id: str) -> Tenant:
+    tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Workspace não encontrado.")
+    st = (tenant.status_assinatura or "ACTIVE").strip().upper()
+    if st in ("SUSPENDED", "CANCELED", "PAST_DUE_BLOCKED"):
+        raise HTTPException(
+            status_code=402,
+            detail=f"Assinatura do workspace está {st}. Regularize o plano para continuar criando registros.",
+        )
+    return tenant
+
+
+def verificar_limite_plano(db: Session, tenant_id: str, recurso: str) -> None:
+    tenant = verificar_assinatura_ativa(db, tenant_id)
+    cfg = obter_config_plano("BPO_PARTNER" if tenant.is_bpo_partner else tenant.plano)
+
+    if recurso == "empresas":
+        atual = db.query(Empresa).filter(Empresa.tenant_id == tenant_id).count()
+        limite = int(cfg["max_empresas"])
+        if atual >= limite:
+            raise HTTPException(
+                status_code=402,
+                detail=f"Limite do plano {cfg['nome']} atingido ({atual}/{limite} empresas). Faça upgrade para adicionar mais CNPJs.",
+            )
+    elif recurso == "usuarios":
+        atual = (
+            db.query(UsuarioTenantRole)
+            .filter(UsuarioTenantRole.tenant_id == tenant_id, UsuarioTenantRole.ativo.is_(True))
+            .count()
+        )
+        limite = int(cfg["max_usuarios"])
+        if atual >= limite:
+            raise HTTPException(
+                status_code=402,
+                detail=f"Limite do plano {cfg['nome']} atingido ({atual}/{limite} usuários ativos). Faça upgrade para adicionar mais usuários.",
+            )
+
+
+def obter_resumo_assinatura(db: Session, tenant_id: str) -> dict[str, Any]:
+    tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Workspace não encontrado.")
+
+    plano_cod = "BPO_PARTNER" if tenant.is_bpo_partner else (tenant.plano or "PRO").strip().upper()
+    cfg = obter_config_plano(plano_cod)
+    empresas_ativas = db.query(Empresa).filter(Empresa.tenant_id == tenant_id).count()
+    usuarios_ativos = (
+        db.query(UsuarioTenantRole)
+        .filter(UsuarioTenantRole.tenant_id == tenant_id, UsuarioTenantRole.ativo.is_(True))
+        .count()
+    )
+
+    return {
+        "tenant_id": tenant.id,
+        "nome_fantasia": tenant.nome_fantasia,
+        "plano_codigo": plano_cod,
+        "plano_nome": cfg["nome"],
+        "status_assinatura": (tenant.status_assinatura or "ACTIVE").upper(),
+        "is_bpo_partner": bool(tenant.is_bpo_partner),
+        "preco_mensal_brl": cfg["preco_mensal_brl"],
+        "uso": {
+            "empresas_ativas": empresas_ativas,
+            "max_empresas": cfg["max_empresas"],
+            "usuarios_ativos": usuarios_ativos,
+            "max_usuarios": cfg["max_usuarios"],
+        },
+        "modulos": cfg["modulos"],
+        "templates_disponiveis": [
+            {"codigo": k, "nome": v["nome"], "descricao": v["descricao"], "qtd_contas": len(v["contas"])}
+            for k, v in TEMPLATES_PLANO_CONTAS.items()
+        ],
+    }
