@@ -1,5 +1,5 @@
 import calendar
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Optional
 
@@ -782,7 +782,7 @@ def fechar_periodo_contabil(
     ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR")),
     db: Session = Depends(get_db),
 ):
-    from datetime import datetime, timezone
+    from datetime import date, timedeltatime, timezone
     from ...db.models import PeriodoContabil
 
     row = (
@@ -908,11 +908,9 @@ def cockpit_cfo_v2(
     qtd_aguardando = int(agg[6] or 0)
     qtd_nao_microvix = int(agg[7] or 0)
 
-    saldo_bancos_row = db.query(func.coalesce(func.sum(ContaBancaria.saldo_inicial), 0)).filter(
-        ContaBancaria.tenant_id == ctx.tenant_id,
-        ContaBancaria.ativo.is_(True),
-    ).scalar()
-    saldo_atual = float(to_dec(saldo_bancos_row))
+    from .deps import calcular_saldo_bancario_real
+
+    saldo_atual = float(calcular_saldo_bancario_real(db, ctx.tenant_id))
     caixa_proj_7d = round(saldo_atual + receber_7d_val - pagar_7d_val - vencidos_val, 2)
 
     qtd_nfe_canceladas = (
@@ -1075,3 +1073,188 @@ def exportar_lote_contabil_v2(
             "Access-Control-Expose-Headers": "Content-Disposition",
         },
     )
+
+
+@router.get("/relatorios/dfc")
+def obter_dfc_metodo_direto(
+    ano: int = Query(..., ge=2020, le=2100),
+    mes: Optional[int] = Query(default=None, ge=1, le=12),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONTADOR_LEITURA")),
+    db: Session = Depends(get_db),
+):
+    """DFC — Demonstração dos Fluxos de Caixa (Método Direto): Operacional, Investimento e Financiamento."""
+    from sqlalchemy import func, or_
+    from .deps import calcular_saldo_bancario_real
+
+    if mes:
+        dt_ini = date(ano, mes, 1)
+        dt_fim = date(ano + (1 if mes == 12 else 0), (mes % 12) + 1, 1) - timedelta(days=1)
+    else:
+        dt_ini = date(ano, 1, 1)
+        dt_fim = date(ano, 12, 31)
+
+    is_liq = or_(Titulo.conciliado.is_(True), Titulo.status.in_(("PAGO", "CONCILIADO")))
+    rows = (
+        db.query(Titulo)
+        .filter(
+            Titulo.tenant_id == ctx.tenant_id,
+            Titulo.deleted_at.is_(None),
+            is_liq,
+            func.coalesce(Titulo.dt_pagamento, Titulo.dt_vencimento) >= dt_ini,
+            func.coalesce(Titulo.dt_pagamento, Titulo.dt_vencimento) <= dt_fim,
+        )
+        .all()
+    )
+
+    op_ent = Decimal("0.00")
+    op_sai = Decimal("0.00")
+    inv_ent = Decimal("0.00")
+    inv_sai = Decimal("0.00")
+    fin_ent = Decimal("0.00")
+    fin_sai = Decimal("0.00")
+
+    kw_inv = ("INVEST", "CAPEX", "IMOBILIZ", "EQUIPAM", "REFORMA", "OBRA", "MAQUINA")
+    kw_fin = ("EMPREST", "MUTUO", "MÚTUO", "FINANCIAM", "DIVIDEND", "LUCRO", "ANTECIP", "PRO-LABORE", "SOCIO")
+
+    for t in rows:
+        v = to_dec(t.valor_pago) if to_dec(t.valor_pago) > 0 else to_dec(t.valor_liquido)
+        txt = f"{t.descricao or ''} {t.tipo_documento or ''} {t.cod_operacao or ''}".upper()
+        if any(k in txt for k in kw_inv):
+            if t.tipo_movimento == "RECEBER":
+                inv_ent += v
+            else:
+                inv_sai += v
+        elif any(k in txt for k in kw_fin):
+            if t.tipo_movimento == "RECEBER":
+                fin_ent += v
+            else:
+                fin_sai += v
+        else:
+            if t.tipo_movimento == "RECEBER":
+                op_ent += v
+            else:
+                op_sai += v
+
+    ger_op = op_ent - op_sai
+    ger_inv = inv_ent - inv_sai
+    ger_fin = fin_ent - fin_sai
+    variacao = ger_op + ger_inv + ger_fin
+    saldo_real = calcular_saldo_bancario_real(db, ctx.tenant_id)
+
+    return {
+        "success": True,
+        "periodo": {"ano": ano, "mes": mes, "dt_ini": dt_ini.isoformat(), "dt_fim": dt_fim.isoformat()},
+        "operacional": {"entradas": float(op_ent), "saidas": float(op_sai), "geracao": float(ger_op)},
+        "investimento": {"entradas": float(inv_ent), "saidas": float(inv_sai), "geracao": float(ger_inv)},
+        "financiamento": {"entradas": float(fin_ent), "saidas": float(fin_sai), "geracao": float(ger_fin)},
+        "variacao_liquida": float(variacao),
+        "saldo_caixa_atual": float(saldo_real),
+    }
+
+
+@router.get("/relatorios/consolidado-holding")
+def obter_consolidado_holding_e_kpis_cfo(
+    ano: int = Query(default=None, ge=2020, le=2100),
+    mes: int = Query(default=None, ge=1, le=12),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONTADOR_LEITURA")),
+    db: Session = Depends(get_db),
+):
+    """Consolidação Multiempresa (Holding) de todos os workspaces autorizados do usuário + KPIs CFO (PMR, PMP, Ciclo Financeiro)."""
+    from ...db.models import Tenant, UsuarioTenantRole
+    from .deps import calcular_saldo_bancario_real
+
+    hoje = date.today()
+    ano_ref = ano or hoje.year
+    mes_ref = mes or hoje.month
+    dt_ini = date(ano_ref, mes_ref, 1)
+    dt_fim = date(ano_ref + (1 if mes_ref == 12 else 0), (mes_ref % 12) + 1, 1) - timedelta(days=1)
+
+    membros = (
+        db.query(Tenant)
+        .join(UsuarioTenantRole, UsuarioTenantRole.tenant_id == Tenant.id)
+        .filter(UsuarioTenantRole.usuario_id == ctx.usuario.id, UsuarioTenantRole.ativo.is_(True))
+        .all()
+    )
+    if not membros:
+        t_cur = db.query(Tenant).filter(Tenant.id == ctx.tenant_id).first()
+        membros = [t_cur] if t_cur else []
+
+    empresas_out = []
+    tot_caixa = Decimal("0.00")
+    tot_rec_mes = Decimal("0.00")
+    tot_desp_mes = Decimal("0.00")
+
+    # Para PMR e PMP ponderados
+    pmr_num = Decimal("0.00")
+    pmr_den = Decimal("0.00")
+    pmp_num = Decimal("0.00")
+    pmp_den = Decimal("0.00")
+
+    for t in membros:
+        saldo_t = calcular_saldo_bancario_real(db, t.id)
+        tits_m = (
+            db.query(Titulo)
+            .filter(
+                Titulo.tenant_id == t.id,
+                Titulo.deleted_at.is_(None),
+                Titulo.status.notin_(("REPROVADO", "CANCELADO")),
+                Titulo.dt_vencimento >= dt_ini,
+                Titulo.dt_vencimento <= dt_fim,
+            )
+            .all()
+        )
+        rec_t = Decimal("0.00")
+        desp_t = Decimal("0.00")
+        for tit in tits_m:
+            v = to_dec(tit.valor_liquido)
+            prazo = max(0, (tit.dt_vencimento - (tit.dt_emissao or tit.dt_vencimento)).days)
+            if tit.tipo_movimento == "RECEBER":
+                rec_t += v
+                pmr_num += v * Decimal(prazo)
+                pmr_den += v
+            else:
+                desp_t += v
+                pmp_num += v * Decimal(prazo)
+                pmp_den += v
+
+        tot_caixa += saldo_t
+        tot_rec_mes += rec_t
+        tot_desp_mes += desp_t
+        empresas_out.append({
+            "tenant_id": t.id,
+            "nome": t.nome_fantasia,
+            "saldo_caixa": float(saldo_t),
+            "receita_mes": float(rec_t),
+            "despesa_mes": float(desp_t),
+            "resultado_mes": float(rec_t - desp_t),
+        })
+
+    resultado_tot = tot_rec_mes - tot_desp_mes
+    margem_pct = float(((resultado_tot / tot_rec_mes) * Decimal("100")).quantize(Decimal("0.1"))) if tot_rec_mes > 0 else 0.0
+    pmr_dias = float((pmr_num / pmr_den).quantize(Decimal("0.1"))) if pmr_den > 0 else 0.0
+    pmp_dias = float((pmp_num / pmp_den).quantize(Decimal("0.1"))) if pmp_den > 0 else 0.0
+    ciclo_fin = round(pmr_dias - pmp_dias, 1)
+
+    return {
+        "success": True,
+        "periodo": {"ano": ano_ref, "mes": mes_ref},
+        "consolidado": {
+            "qtd_empresas": len(empresas_out),
+            "saldo_caixa_total": float(tot_caixa),
+            "receita_mes": float(tot_rec_mes),
+            "despesa_mes": float(tot_desp_mes),
+            "resultado_mes": float(resultado_tot),
+            "margem_pct": margem_pct,
+        },
+        "kpis_cfo": {
+            "pmr_dias": pmr_dias,
+            "pmp_dias": pmp_dias,
+            "ciclo_financeiro_dias": ciclo_fin,
+            "diagnostico_ciclo": (
+                "Ciclo negativo (excelente): fornecedores financiam sua operação."
+                if ciclo_fin < 0
+                else ("Ciclo equilibrado." if ciclo_fin <= 15 else "Atenção: ciclo longo exige capital de giro.")
+            ),
+        },
+        "empresas": empresas_out,
+    }

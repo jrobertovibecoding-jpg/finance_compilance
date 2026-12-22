@@ -1644,3 +1644,56 @@ export async function redefinirSenhaV2(token: string, nova_senha: string): Promi
   if (!resp.ok) throw new Error(await parseError(resp));
   return resp.json();
 }
+
+// ---------- Onda 3: DFC Método Direto & Consolidação Holding + KPIs CFO ----------
+export interface DfcResponse {
+  periodo: { ano: number; mes: number | null; dt_ini: string; dt_fim: string };
+  operacional: { entradas: number; saidas: number; geracao: number };
+  investimento: { entradas: number; saidas: number; geracao: number };
+  financiamento: { entradas: number; saidas: number; geracao: number };
+  variacao_liquida: number;
+  saldo_caixa_atual: number;
+}
+
+export async function fetchDfcDireto(ano: number, mes?: number): Promise<DfcResponse> {
+  const qs = mes ? `?ano=${ano}&mes=${mes}` : `?ano=${ano}`;
+  const resp = await apiFetch(`/api/v2/relatorios/dfc${qs}`);
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export interface ConsolidadoHoldingResponse {
+  periodo: { ano: number; mes: number };
+  consolidado: {
+    qtd_empresas: number;
+    saldo_caixa_total: number;
+    receita_mes: number;
+    despesa_mes: number;
+    resultado_mes: number;
+    margem_pct: number;
+  };
+  kpis_cfo: {
+    pmr_dias: number;
+    pmp_dias: number;
+    ciclo_financeiro_dias: number;
+    diagnostico_ciclo: string;
+  };
+  empresas: Array<{
+    tenant_id: string;
+    nome: string;
+    saldo_caixa: number;
+    receita_mes: number;
+    despesa_mes: number;
+    resultado_mes: number;
+  }>;
+}
+
+export async function fetchConsolidadoHolding(ano?: number, mes?: number): Promise<ConsolidadoHoldingResponse> {
+  const params = new URLSearchParams();
+  if (ano) params.set("ano", String(ano));
+  if (mes) params.set("mes", String(mes));
+  const qs = params.toString() ? `?${params.toString()}` : "";
+  const resp = await apiFetch(`/api/v2/relatorios/consolidado-holding${qs}`);
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}

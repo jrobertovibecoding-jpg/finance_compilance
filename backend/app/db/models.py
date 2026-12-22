@@ -234,6 +234,7 @@ class Titulo(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     solicitante: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     conciliado: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     exportado_microvix_em: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     impostos: Mapped[list["TituloImposto"]] = relationship(back_populates="titulo", cascade="all, delete-orphan")
     itens: Mapped[list["TituloItem"]] = relationship(back_populates="titulo", cascade="all, delete-orphan")

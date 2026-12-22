@@ -111,7 +111,8 @@ def listar_recebiveis(
         .filter(
             Titulo.tenant_id == ctx.tenant_id,
             Titulo.tipo_movimento == "RECEBER",
-            Titulo.status != "REPROVADO",
+            Titulo.deleted_at.is_(None),
+            Titulo.status.notin_(("REPROVADO", "CANCELADO")),
         )
         .order_by(Titulo.dt_vencimento.asc())
         .all()
@@ -488,10 +489,12 @@ def excluir_recebivel(
             detail="Recebível já baixado ou conciliado não pode ser excluído.",
         )
     validar_periodo_aberto(db, ctx.tenant_id, tit.dt_vencimento)
-    db.delete(tit)
+    from datetime import timezone
+    tit.deleted_at = datetime.now(timezone.utc)
+    tit.status = "CANCELADO"
     registrar_audit_v2(db, ctx.tenant_id, ctx.usuario, "EXCLUIR_RECEBIVEL", "titulos", titulo_id, ip=extrair_ip(request))
     db.commit()
-    return {"success": True, "id": titulo_id}
+    return {"success": True, "id": titulo_id, "soft_deleted": True}
 
 
 @router.post("/antecipar")
@@ -560,13 +563,15 @@ def fluxo_caixa_diario(
     ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONTADOR_LEITURA")),
     db: Session = Depends(get_db),
 ):
-    """Projeção real de Fluxo de Caixa Diário: Saldo Inicial + Entradas (CR) − Saídas (CP) = Saldo Acumulado."""
+    """Projeção real de Fluxo de Caixa Diário: Saldo Bancário Real Contínuo + Entradas (CR) − Saídas (CP + Recorrências)."""
+    from ...db.models import DespesaRecorrente
+    from .deps import calcular_saldo_bancario_real
+
     hoje = date.today()
     dt_fim = hoje + timedelta(days=dias - 1)
 
     if saldo_inicial is None:
-        contas = db.query(ContaBancaria).filter(ContaBancaria.tenant_id == ctx.tenant_id, ContaBancaria.ativo.is_(True)).all()
-        saldo_base = sum((to_dec(c.saldo_inicial) for c in contas), Decimal("0.00"))
+        saldo_base = calcular_saldo_bancario_real(db, ctx.tenant_id)
     else:
         saldo_base = to_dec(saldo_inicial)
 
@@ -574,12 +579,28 @@ def fluxo_caixa_diario(
         db.query(Titulo)
         .filter(
             Titulo.tenant_id == ctx.tenant_id,
-            Titulo.status != "REPROVADO",
+            Titulo.deleted_at.is_(None),
+            Titulo.status.notin_(("REPROVADO", "CANCELADO")),
             Titulo.dt_vencimento >= hoje,
             Titulo.dt_vencimento <= dt_fim,
         )
         .all()
     )
+
+    # Títulos vencidos ainda em aberto (antes de hoje)
+    vencidos_rows = (
+        db.query(Titulo)
+        .filter(
+            Titulo.tenant_id == ctx.tenant_id,
+            Titulo.deleted_at.is_(None),
+            Titulo.conciliado.is_(False),
+            Titulo.status.notin_(("PAGO", "CONCILIADO", "REPROVADO", "CANCELADO")),
+            Titulo.dt_vencimento < hoje,
+        )
+        .all()
+    )
+    vencidos_pagar = sum((to_dec(t.valor_liquido) for t in vencidos_rows if t.tipo_movimento == "PAGAR"), Decimal("0.00"))
+    vencidos_receber = sum((to_dec(t.valor_liquido) for t in vencidos_rows if t.tipo_movimento == "RECEBER"), Decimal("0.00"))
 
     por_dia: dict[str, dict[str, Decimal]] = {}
     for offset in range(dias):
@@ -605,6 +626,24 @@ def fluxo_caixa_diario(
             por_dia[d_iso]["saidas_prev"] += v
             if is_pago:
                 por_dia[d_iso]["saidas_real"] += v
+
+    # Despesas recorrentes ativas projetadas no horizonte
+    recorrencias_proj = Decimal("0.00")
+    recs = (
+        db.query(DespesaRecorrente)
+        .filter(DespesaRecorrente.tenant_id == ctx.tenant_id, DespesaRecorrente.ativo.is_(True))
+        .all()
+    )
+    for r in recs:
+        val_r = to_dec(getattr(r, "valor_estimado", None) or getattr(r, "valor", 0))
+        dia_v = int(getattr(r, "dia_vencimento", 10) or 10)
+        if val_r <= 0:
+            continue
+        for offset in range(dias):
+            d_obj = hoje + timedelta(days=offset)
+            if d_obj.day == min(dia_v, 28):
+                por_dia[d_obj.isoformat()]["saidas_prev"] += val_r
+                recorrencias_proj += val_r
 
     linhas = []
     saldo_corrente = saldo_base
@@ -644,6 +683,9 @@ def fluxo_caixa_diario(
             "saldo_final_projetado": float(saldo_corrente),
             "menor_saldo": float(menor_saldo),
             "dias_negativos": dias_negativos,
+            "vencidos_pagar": float(vencidos_pagar),
+            "vencidos_receber": float(vencidos_receber),
+            "recorrencias_projetadas": float(recorrencias_proj),
         },
         "linhas": linhas,
     }

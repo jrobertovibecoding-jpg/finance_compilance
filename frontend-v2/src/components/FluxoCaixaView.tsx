@@ -1,10 +1,11 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ArrowDownRight, ArrowUpRight, RefreshCw, TrendingUp, Wallet } from "lucide-react";
-import { fetchFluxoCaixaDiario } from "../lib/api";
+import { fetchDfcDireto, fetchFluxoCaixaDiario } from "../lib/api";
 import { formatBRL, formatDateBR } from "../lib/format";
 
 export function FluxoCaixaView({ tenantId }: { tenantId: string }) {
+  const hoje = new Date();
   const [dias, setDias] = useState<30 | 60 | 90>(30);
   const [saldoInput, setSaldoInput] = useState("");
   const [saldoAplicado, setSaldoAplicado] = useState<number | undefined>(undefined);
@@ -14,6 +15,12 @@ export function FluxoCaixaView({ tenantId }: { tenantId: string }) {
     queryKey: ["fluxo-caixa", tenantId, dias, saldoAplicado],
     queryFn: () => fetchFluxoCaixaDiario(dias, saldoAplicado),
     staleTime: 30_000,
+  });
+
+  const { data: dfc } = useQuery({
+    queryKey: ["dfc-direto", tenantId, hoje.getFullYear(), hoje.getMonth() + 1],
+    queryFn: () => fetchDfcDireto(hoje.getFullYear(), hoje.getMonth() + 1),
+    staleTime: 60_000,
   });
 
   const resumo = data?.resumo;
@@ -45,6 +52,52 @@ export function FluxoCaixaView({ tenantId }: { tenantId: string }) {
 
   return (
     <div className="space-y-4">
+      {/* DFC — Demonstração dos Fluxos de Caixa (Método Direto) */}
+      {dfc && (
+        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-bold uppercase tracking-wide text-slate-700">
+              DFC (Método Direto — Mês Atual)
+            </h3>
+            <span className="text-xs font-semibold text-slate-600">
+              Variação Líquida:{" "}
+              <strong className={dfc.variacao_liquida < 0 ? "text-red-700" : "text-emerald-700"}>
+                {formatBRL(dfc.variacao_liquida)}
+              </strong>
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div className="rounded-lg bg-slate-50 border border-slate-200 p-3">
+              <div className="text-[10px] font-semibold uppercase text-slate-500">Atividades Operacionais</div>
+              <div className={`text-base font-bold mt-0.5 tabular-nums ${dfc.operacional.geracao < 0 ? "text-red-700" : "text-emerald-700"}`}>
+                {formatBRL(dfc.operacional.geracao)}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5">
+                Entradas {formatBRL(dfc.operacional.entradas)} • Saídas {formatBRL(dfc.operacional.saidas)}
+              </div>
+            </div>
+            <div className="rounded-lg bg-slate-50 border border-slate-200 p-3">
+              <div className="text-[10px] font-semibold uppercase text-slate-500">Investimentos (CAPEX)</div>
+              <div className="text-base font-bold mt-0.5 tabular-nums text-slate-900">
+                {formatBRL(dfc.investimento.geracao)}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5">
+                Entradas {formatBRL(dfc.investimento.entradas)} • Saídas {formatBRL(dfc.investimento.saidas)}
+              </div>
+            </div>
+            <div className="rounded-lg bg-slate-50 border border-slate-200 p-3">
+              <div className="text-[10px] font-semibold uppercase text-slate-500">Financiamentos / Mútuo</div>
+              <div className="text-base font-bold mt-0.5 tabular-nums text-slate-900">
+                {formatBRL(dfc.financiamento.geracao)}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5">
+                Entradas {formatBRL(dfc.financiamento.entradas)} • Saídas {formatBRL(dfc.financiamento.saidas)}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Toolbar */}
       <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">

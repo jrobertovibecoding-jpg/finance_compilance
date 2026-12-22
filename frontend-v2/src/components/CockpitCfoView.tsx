@@ -11,7 +11,7 @@ import {
   TrendingDown,
   TrendingUp,
 } from "lucide-react";
-import { fetchCockpitCfo } from "../lib/api";
+import { fetchCockpitCfo, fetchConsolidadoHolding } from "../lib/api";
 import { formatBRL, formatDateBR } from "../lib/format";
 
 interface CockpitCfoViewProps {
@@ -24,6 +24,12 @@ export function CockpitCfoView({ tenantId, onNavigate }: CockpitCfoViewProps) {
     queryKey: ["cockpit-cfo", tenantId],
     queryFn: fetchCockpitCfo,
     staleTime: 30_000,
+  });
+
+  const { data: holding } = useQuery({
+    queryKey: ["consolidado-holding", tenantId],
+    queryFn: () => fetchConsolidadoHolding(),
+    staleTime: 60_000,
   });
 
   if (isLoading || !data) {
@@ -124,6 +130,65 @@ export function CockpitCfoView({ tenantId, onNavigate }: CockpitCfoViewProps) {
               </button>
             </div>
           )}
+        </div>
+      )}
+
+      {/* KPIs CFO (Ciclo Financeiro) & Consolidação Holding */}
+      {holding && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-2">
+            <div className="text-[11px] font-bold uppercase text-slate-500">
+              Indicadores de Ciclo Financeiro (CFO)
+            </div>
+            <div className="grid grid-cols-3 gap-3 pt-1">
+              <div className="rounded-lg bg-slate-50 p-2.5 border border-slate-100">
+                <div className="text-[10px] font-semibold text-slate-500">PMR (Receber)</div>
+                <div className="text-lg font-extrabold text-slate-900 tabular-nums">{holding.kpis_cfo.pmr_dias}d</div>
+              </div>
+              <div className="rounded-lg bg-slate-50 p-2.5 border border-slate-100">
+                <div className="text-[10px] font-semibold text-slate-500">PMP (Pagar)</div>
+                <div className="text-lg font-extrabold text-slate-900 tabular-nums">{holding.kpis_cfo.pmp_dias}d</div>
+              </div>
+              <div className="rounded-lg bg-slate-50 p-2.5 border border-slate-100">
+                <div className="text-[10px] font-semibold text-slate-500">Ciclo Financeiro</div>
+                <div
+                  className={`text-lg font-extrabold tabular-nums ${
+                    holding.kpis_cfo.ciclo_financeiro_dias <= 0 ? "text-emerald-700" : "text-amber-700"
+                  }`}
+                >
+                  {holding.kpis_cfo.ciclo_financeiro_dias}d
+                </div>
+              </div>
+            </div>
+            <p className="text-[11px] text-slate-500">{holding.kpis_cfo.diagnostico_ciclo}</p>
+          </div>
+
+          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase text-slate-500">
+                Visão Consolidada do Grupo ({holding.consolidado.qtd_empresas} workspace{holding.consolidado.qtd_empresas > 1 ? "s" : ""})
+              </span>
+              <span className="text-xs font-bold text-emerald-700">
+                Caixa Total: {formatBRL(holding.consolidado.saldo_caixa_total)}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-3 pt-1 text-xs">
+              <div>
+                <div className="text-[10px] text-slate-500">Receita Mês</div>
+                <div className="font-bold text-slate-900 tabular-nums">{formatBRL(holding.consolidado.receita_mes)}</div>
+              </div>
+              <div>
+                <div className="text-[10px] text-slate-500">Despesa Mês</div>
+                <div className="font-bold text-rose-700 tabular-nums">{formatBRL(holding.consolidado.despesa_mes)}</div>
+              </div>
+              <div>
+                <div className="text-[10px] text-slate-500">Resultado ({holding.consolidado.margem_pct}%)</div>
+                <div className={`font-bold tabular-nums ${holding.consolidado.resultado_mes < 0 ? "text-red-700" : "text-emerald-700"}`}>
+                  {formatBRL(holding.consolidado.resultado_mes)}
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

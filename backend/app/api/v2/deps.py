@@ -327,3 +327,32 @@ def exigir_tenant_autorizado_credencial_global(db: Session, tenant_id: str, serv
             status_code=403,
             detail=f"Credenciais próprias de {servico} ainda não configuradas para este workspace.",
         )
+
+
+def calcular_saldo_bancario_real(db: Session, tenant_id: str) -> Decimal:
+    """Calcula saldo bancário real contínuo via SQL:
+    SUM(ContaBancaria.saldo_inicial) + Recebimentos liquidados - Pagamentos liquidados (excluindo soft-deleted)."""
+    from sqlalchemy import case, func, or_
+    from ...db.models import ContaBancaria, Titulo
+
+    saldo_ini = (
+        db.query(func.coalesce(func.sum(ContaBancaria.saldo_inicial), 0))
+        .filter(ContaBancaria.tenant_id == tenant_id, ContaBancaria.ativo.is_(True))
+        .scalar()
+    )
+    is_liq = or_(Titulo.conciliado.is_(True), Titulo.status.in_(("PAGO", "CONCILIADO")))
+    val_efetivo = case((Titulo.valor_pago > 0, Titulo.valor_pago), else_=Titulo.valor_liquido)
+
+    mov = (
+        db.query(
+            func.coalesce(func.sum(case((Titulo.tipo_movimento == "RECEBER", val_efetivo), else_=0)), 0),
+            func.coalesce(func.sum(case((Titulo.tipo_movimento == "PAGAR", val_efetivo), else_=0)), 0),
+        )
+        .filter(
+            Titulo.tenant_id == tenant_id,
+            Titulo.deleted_at.is_(None),
+            is_liq,
+        )
+        .one()
+    )
+    return to_dec(saldo_ini) + to_dec(mov[0]) - to_dec(mov[1])
