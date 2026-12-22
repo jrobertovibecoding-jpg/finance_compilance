@@ -1205,3 +1205,51 @@ export async function aplicarTemplatePlanoContas(templateCodigo: string): Promis
   if (!resp.ok) throw new Error(await parseError(resp));
   return resp.json();
 }
+
+// ---------- SEFAZ DF-e Documentos & Manifestação + Auto-Match OFX ----------
+export interface SefazDfeDoc {
+  id: string;
+  tipo_doc: string;
+  chave_acesso: string;
+  numero_doc: string;
+  cnpj_emitente: string;
+  nome_emitente: string;
+  data_emissao: string;
+  valor_total: number;
+  manifestado: boolean;
+  status: string;
+  xml_completo_disponivel: boolean;
+}
+
+export async function fetchDocumentosSefaz(): Promise<SefazDfeDoc[]> {
+  const resp = await apiFetch("/api/v2/sefaz/documentos");
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const data = await resp.json();
+  return Array.isArray(data?.documentos) ? data.documentos : [];
+}
+
+export async function manifestarSefazNfe(
+  chaveAcesso: string,
+  tpEvento: "210210" | "210200" | "210220" | "210240",
+  justificativa = ""
+): Promise<{ sucesso: boolean; cStat: string; xMotivo: string }> {
+  const resp = await apiFetch("/api/v2/sefaz/manifestar", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ chave_acesso: chaveAcesso, tp_evento: tpEvento, justificativa }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function autoMatchOfx(aplicar = true): Promise<{
+  qtd_matches: number;
+  qtd_conciliados: number;
+  total_valor: number;
+}> {
+  const resp = await apiFetch(`/api/v2/erp/ofx/auto-match?aplicar=${aplicar ? "true" : "false"}`, {
+    method: "POST",
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}

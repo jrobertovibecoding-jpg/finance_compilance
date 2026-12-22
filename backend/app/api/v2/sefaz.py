@@ -587,6 +587,8 @@ def listar_documentos_sefaz(
             "data_emissao": d.data_emissao or "",
             "valor_total": float(to_dec(d.valor_total)),
             "importado_erp": bool(d.importado_erp),
+            "manifestado": bool(getattr(d, "manifestado", False)),
+            "status": getattr(d, "status", None) or "DISPONIVEL",
             "xml_completo_disponivel": completo,
         })
     return {"success": True, "total": len(saida), "documentos": saida}
@@ -639,3 +641,78 @@ def marcar_documentos_sefaz_importados(
     )
     db.commit()
     return {"success": True, "atualizados": atualizados}
+
+
+class ManifestarDfeRequest(BaseModel):
+    chave_acesso: str
+    tp_evento: str = "210210"  # 210210=Ciência, 210200=Confirmação, 210220=Desconhecimento, 210240=Não Realizada
+    justificativa: str = ""
+
+
+@router.post("/manifestar")
+def manifestar_destinatario_nfe(
+    req: ManifestarDfeRequest,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    """Envia evento de Manifestação do Destinatário (210210/210200/210220/210240) assinado com Certificado A1."""
+    from ...core.sefaz_dfe import enviar_manifestacao_destinatario_nfe
+
+    cert = (
+        db.query(CertificadoDigital)
+        .filter(CertificadoDigital.tenant_id == ctx.tenant_id, CertificadoDigital.ativo.is_(True))
+        .order_by(CertificadoDigital.criado_em.desc())
+        .first()
+    )
+    if not cert:
+        raise HTTPException(status_code=400, detail="Nenhum Certificado Digital A1 ativo configurado.")
+
+    pfx_bytes = descriptografar_bytes(cert.pfx_criptografado)
+    senha = descriptografar_texto(cert.senha_criptografada)
+
+    try:
+        res = enviar_manifestacao_destinatario_nfe(
+            chave_acesso=req.chave_acesso,
+            cnpj=cert.cnpj,
+            tp_evento=req.tp_evento,
+            pfx_bytes=pfx_bytes,
+            senha=senha,
+            ambiente=cert.ambiente,
+            justificativa=req.justificativa,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Falha ao transmitir manifestação à SEFAZ: {str(exc)[:200]}") from exc
+
+    chave_num = res["chave_acesso"]
+    if res["sucesso"]:
+        doc = (
+            db.query(SefazDocumentoDFe)
+            .filter(SefazDocumentoDFe.tenant_id == ctx.tenant_id, SefazDocumentoDFe.chave_acesso == chave_num)
+            .first()
+        )
+        if doc:
+            doc.manifestado = True
+            if req.tp_evento == "210220":
+                doc.status = "DESCONHECIDA"
+            elif req.tp_evento == "210200":
+                doc.status = "CONFIRMADA"
+            elif req.tp_evento == "210210":
+                doc.status = "CIENCIA"
+            elif req.tp_evento == "210240":
+                doc.status = "NAO_REALIZADA"
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        f"SEFAZ_MANIFESTAR_{req.tp_evento}",
+        "sefaz_documentos_dfe",
+        chave_num,
+        dados_depois=res,
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    return {"success": res["sucesso"], **res}

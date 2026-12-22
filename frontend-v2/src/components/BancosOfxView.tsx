@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, FileUp, Link2, RefreshCw, Sparkles, Unlink, X } from "lucide-react";
 import {
+  autoMatchOfx,
   conciliarGrupoOfx,
   deduplicarExtrato,
   desvincularExtratoTx,
@@ -43,6 +44,22 @@ export function BancosOfxView({ tenantId }: { tenantId: string }) {
       setBanner({ tipo: "ok", texto: `Deduplicação concluída: ${res.removidas} duplicata(s) removida(s).` });
       refetch();
     },
+  });
+
+  const autoMatchMut = useMutation({
+    mutationFn: () => autoMatchOfx(true),
+    onSuccess: (res) => {
+      setBanner({
+        tipo: "ok",
+        texto:
+          res.qtd_conciliados > 0
+            ? `Auto-Match concluído: ${res.qtd_conciliados} transação(ões) conciliada(s) automaticamente (${formatBRL(res.total_valor)}).`
+            : "Nenhuma correspondência automática encontrada com valor exato e data próxima.",
+      });
+      queryClient.invalidateQueries({ queryKey: ["extrato-ofx", tenantId] });
+      queryClient.invalidateQueries({ queryKey: ["titulos", tenantId] });
+    },
+    onError: (e) => setBanner({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro no Auto-Match OFX." }),
   });
 
   const desvincMut = useMutation({
@@ -151,6 +168,16 @@ export function BancosOfxView({ tenantId }: { tenantId: string }) {
           >
             <FileUp className="w-3.5 h-3.5" />
             {importando ? "Importando OFX..." : "Importar Extrato (.OFX)"}
+          </button>
+
+          <button
+            type="button"
+            disabled={autoMatchMut.isPending}
+            onClick={() => autoMatchMut.mutate()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+            {autoMatchMut.isPending ? "Conciliando..." : "Auto-Conciliar (1 Clique)"}
           </button>
 
           <button

@@ -705,3 +705,186 @@ def consultar_distdfe_nfse_nacional(
         cnpj_proprio=cnpj_num,
         ult_nsu_anterior=str(nsu_int),
     )
+
+
+# ---------------------------------------------------------------------------
+# Manifestação do Destinatário NF-e (NFeRecepcaoEvento4 - Ambiente Nacional)
+# ---------------------------------------------------------------------------
+NFE_EVENTO_URLS = {
+    "PRODUCAO": "https://www.nfe.fazenda.gov.br/NFeRecepcaoEvento4/NFeRecepcaoEvento4.asmx",
+    "HOMOLOGACAO": "https://hom.nfe.fazenda.gov.br/NFeRecepcaoEvento4/NFeRecepcaoEvento4.asmx",
+}
+
+MANIFESTACAO_EVENTOS = {
+    "210200": "Confirmacao da Operacao",
+    "210210": "Ciencia da Operacao",
+    "210220": "Desconhecimento da Operacao",
+    "210240": "Operacao nao Realizada",
+}
+
+
+def assinar_evento_manifestacao_xml(
+    chave_acesso: str,
+    cnpj: str,
+    tp_evento: str,
+    pfx_bytes: bytes,
+    senha: str,
+    ambiente: str = "PRODUCAO",
+    justificativa: str = "",
+    seq_evento: int = 1,
+) -> str:
+    """Monta e assina XMLDSig (Enveloped RSA-SHA1 + C14N) do envEvento de Manifestação do Destinatário."""
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding as asym_padding
+    from lxml import etree as lxml_et
+
+    chave_num = re.sub(r"\D", "", chave_acesso or "")
+    cnpj_num = re.sub(r"\D", "", cnpj or "")
+    tp_ev = (tp_evento or "").strip()
+    if len(chave_num) != 44:
+        raise ValueError("Chave de acesso NF-e inválida (deve conter 44 dígitos).")
+    if len(cnpj_num) != 14:
+        raise ValueError("CNPJ do destinatário inválido (14 dígitos).")
+    if tp_ev not in MANIFESTACAO_EVENTOS:
+        raise ValueError(f"Tipo de evento inválido. Use: {sorted(MANIFESTACAO_EVENTOS.keys())}")
+    if tp_ev == "210240" and len((justificativa or "").strip()) < 15:
+        raise ValueError("Evento 210240 (Operação não Realizada) exige justificativa com mínimo de 15 caracteres.")
+
+    private_key, cert, _ = pkcs12.load_key_and_certificates(pfx_bytes, (senha or "").encode("utf-8"))
+    if private_key is None or cert is None:
+        raise ValueError("Certificado A1 inválido para assinatura XMLDSig.")
+
+    tp_amb = "2" if (ambiente or "").strip().upper() == "HOMOLOGACAO" else "1"
+    id_evento = f"ID{tp_ev}{chave_num}{seq_evento:02d}"
+    dh_evento = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%dT%H:%M:%S-03:00")
+    desc_ev = MANIFESTACAO_EVENTOS[tp_ev]
+    xjust_xml = f"<xJust>{(justificativa or '').strip()[:255]}</xJust>" if tp_ev == "210240" else ""
+
+    ns = "http://www.portalfiscal.inf.br/nfe"
+    inf_xml = (
+        f'<infEvento xmlns="{ns}" Id="{id_evento}">'
+        f"<cOrgao>91</cOrgao>"
+        f"<tpAmb>{tp_amb}</tpAmb>"
+        f"<CNPJ>{cnpj_num}</CNPJ>"
+        f"<chNFe>{chave_num}</chNFe>"
+        f"<dhEvento>{dh_evento}</dhEvento>"
+        f"<tpEvento>{tp_ev}</tpEvento>"
+        f"<nSeqEvento>{seq_evento}</nSeqEvento>"
+        f"<verEvento>1.00</verEvento>"
+        f'<detEvento versao="1.00"><descEvento>{desc_ev}</descEvento>{xjust_xml}</detEvento>'
+        f"</infEvento>"
+    )
+    inf_node = lxml_et.fromstring(inf_xml.encode("utf-8"))
+    c14n_inf = lxml_et.tostring(inf_node, method="c14n", exclusive=False, with_comments=False)
+    digest_b64 = base64.b64encode(hashlib.sha1(c14n_inf).digest()).decode("ascii")
+
+    ds_ns = "http://www.w3.org/2000/09/xmldsig#"
+    signed_info_xml = (
+        f'<SignedInfo xmlns="{ds_ns}">'
+        '<CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"/>'
+        '<SignatureMethod Algorithm="http://www.w3.org/2000/09/xmldsig#rsa-sha1"/>'
+        f'<Reference URI="#{id_evento}">'
+        "<Transforms>"
+        '<Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/>'
+        '<Transform Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"/>'
+        "</Transforms>"
+        '<DigestMethod Algorithm="http://www.w3.org/2000/09/xmldsig#sha1"/>'
+        f"<DigestValue>{digest_b64}</DigestValue>"
+        "</Reference>"
+        "</SignedInfo>"
+    )
+    si_node = lxml_et.fromstring(signed_info_xml.encode("utf-8"))
+    c14n_si = lxml_et.tostring(si_node, method="c14n", exclusive=False, with_comments=False)
+    sig_bytes = private_key.sign(c14n_si, asym_padding.PKCS1v15(), hashes.SHA1())
+    sig_b64 = base64.b64encode(sig_bytes).decode("ascii")
+    cert_b64 = base64.b64encode(cert.public_bytes(serialization.Encoding.DER)).decode("ascii")
+
+    id_lote = datetime.now(timezone.utc).strftime("%y%m%d%H%M%S")
+    inf_sem_ns = inf_xml.replace(f' xmlns="{ns}"', "", 1)
+    env_evento = (
+        f'<envEvento xmlns="{ns}" versao="1.00">'
+        f"<idLote>{id_lote}</idLote>"
+        f'<evento versao="1.00">'
+        f"{inf_sem_ns}"
+        f'<Signature xmlns="{ds_ns}">'
+        f"{signed_info_xml.replace(f' xmlns=\"{ds_ns}\"', '', 1)}"
+        f"<SignatureValue>{sig_b64}</SignatureValue>"
+        f"<KeyInfo><X509Data><X509Certificate>{cert_b64}</X509Certificate></X509Data></KeyInfo>"
+        f"</Signature>"
+        f"</evento>"
+        f"</envEvento>"
+    )
+    return env_evento
+
+
+def enviar_manifestacao_destinatario_nfe(
+    chave_acesso: str,
+    cnpj: str,
+    tp_evento: str,
+    pfx_bytes: bytes,
+    senha: str,
+    ambiente: str = "PRODUCAO",
+    justificativa: str = "",
+) -> dict[str, Any]:
+    """Transmite evento de Manifestação do Destinatário para a SEFAZ (NFeRecepcaoEvento4)."""
+    env_evento_xml = assinar_evento_manifestacao_xml(
+        chave_acesso=chave_acesso,
+        cnpj=cnpj,
+        tp_evento=tp_evento,
+        pfx_bytes=pfx_bytes,
+        senha=senha,
+        ambiente=ambiente,
+        justificativa=justificativa,
+    )
+    soap_body = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
+        'xmlns:xsd="http://www.w3.org/2001/XMLSchema" '
+        'xmlns:soap12="http://www.w3.org/2003/05/soap-envelope">'
+        "<soap12:Body>"
+        '<nfeDadosMsg xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeRecepcaoEvento4">'
+        f"{env_evento_xml}"
+        "</nfeDadosMsg>"
+        "</soap12:Body>"
+        "</soap12:Envelope>"
+    )
+
+    amb_norm = (ambiente or "PRODUCAO").strip().upper()
+    url = NFE_EVENTO_URLS["HOMOLOGACAO"] if amb_norm == "HOMOLOGACAO" else NFE_EVENTO_URLS["PRODUCAO"]
+    verify_ssl = os.getenv("SEFAZ_VERIFY_SSL", "true").strip().lower() not in ("0", "false", "no")
+
+    with _pem_temp_files(pfx_bytes, senha) as (cert_path, key_path):
+        resp = requests.post(
+            url,
+            data=soap_body.encode("utf-8"),
+            headers={"Content-Type": "application/soap+xml; charset=utf-8"},
+            cert=(cert_path, key_path),
+            timeout=30,
+            verify=verify_ssl,
+        )
+    resp.raise_for_status()
+
+    root = ET.fromstring(resp.text)
+    c_stat = ""
+    x_motivo = ""
+    n_prot = ""
+    for el in root.iter():
+        ln = _local_name(el.tag).lower()
+        if ln == "retEvento".lower():
+            c_stat = _find_first_text(el, ["cStat"])
+            x_motivo = _find_first_text(el, ["xMotivo"])
+            n_prot = _find_first_text(el, ["nProt"])
+            break
+    if not c_stat:
+        c_stat = _find_first_text(root, ["cStat"])
+        x_motivo = _find_first_text(root, ["xMotivo"])
+
+    sucesso = c_stat in ("135", "136", "573")  # 135/136 vinculado, 573 duplicidade (já manifestado)
+    return {
+        "sucesso": sucesso,
+        "cStat": c_stat,
+        "xMotivo": x_motivo,
+        "nProt": n_prot,
+        "tp_evento": tp_evento,
+        "chave_acesso": re.sub(r"\D", "", chave_acesso or ""),
+    }

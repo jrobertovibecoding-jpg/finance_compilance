@@ -11,9 +11,11 @@ import {
   fetchCentrosCusto,
   fetchCertificadoSefaz,
   fetchContasBancarias,
+  fetchDocumentosSefaz,
   fetchEmpresas,
   fetchFornecedores,
   fetchUsuariosTenant,
+  manifestarSefazNfe,
   salvarContaBancaria,
   salvarFornecedor,
   sincronizarSefazDfe,
@@ -100,6 +102,24 @@ export function AdminCadastrosView({ tenantId, userRole = "FINANCEIRO" }: { tena
     queryKey: ["certificado-sefaz", tenantId],
     queryFn: fetchCertificadoSefaz,
     enabled: tab === "CERTIFICADO",
+  });
+
+  const { data: docsSefaz = [] } = useQuery({
+    queryKey: ["sefaz-docs", tenantId],
+    queryFn: fetchDocumentosSefaz,
+    enabled: tab === "CERTIFICADO",
+  });
+
+  const manifestarMut = useMutation({
+    mutationFn: (p: { chave: string; tp: "210210" | "210200" | "210220" }) => manifestarSefazNfe(p.chave, p.tp),
+    onSuccess: (res) => {
+      setMsgAdmin({
+        tipo: res.sucesso ? "ok" : "erro",
+        texto: `SEFAZ (${res.cStat}): ${res.xMotivo || "Evento processado."}`,
+      });
+      queryClient.invalidateQueries({ queryKey: ["sefaz-docs", tenantId] });
+    },
+    onError: (e) => setMsgAdmin({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao manifestar NF-e." }),
   });
 
   const { data: assinatura } = useQuery({
@@ -597,6 +617,88 @@ export function AdminCadastrosView({ tenantId, userRole = "FINANCEIRO" }: { tena
               </button>
             </form>
           </div>
+
+          {docsSefaz.length > 0 && (
+            <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-800">
+                  Documentos Capturados na SEFAZ DF-e ({docsSefaz.length})
+                </span>
+                <span className="text-[11px] text-slate-500">
+                  Manifestação do Destinatário (Ciência 210210 / Confirmação 210200 / Desconhecimento 210220)
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase text-slate-500">
+                      <th className="px-4 py-2.5">Doc / Emissão</th>
+                      <th className="px-4 py-2.5">Emitente</th>
+                      <th className="px-4 py-2.5 text-right">Valor</th>
+                      <th className="px-4 py-2.5">Status</th>
+                      <th className="px-4 py-2.5 text-right">Manifestação SEFAZ</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {docsSefaz.slice(0, 50).map((d) => (
+                      <tr key={d.id} className="hover:bg-slate-50/70">
+                        <td className="px-4 py-2">
+                          <div className="font-semibold text-emerald-700">{d.tipo_doc} {d.numero_doc}</div>
+                          <div className="text-[10px] text-slate-500">{d.data_emissao ? formatDateBR(d.data_emissao.slice(0, 10)) : "—"}</div>
+                        </td>
+                        <td className="px-4 py-2">
+                          <div className="font-medium text-slate-900 truncate max-w-xs">{d.nome_emitente || "—"}</div>
+                          <div className="text-[10px] font-mono text-slate-500">{formatDocBr(d.cnpj_emitente)}</div>
+                        </td>
+                        <td className="px-4 py-2 text-right font-semibold tabular-nums">{formatBRL(d.valor_total)}</td>
+                        <td className="px-4 py-2">
+                          <span className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                            d.status === "CANCELADA_SEFAZ" || d.status === "DESCONHECIDA"
+                              ? "bg-red-50 text-red-700"
+                              : d.manifestado
+                              ? "bg-emerald-50 text-emerald-700"
+                              : "bg-slate-100 text-slate-600"
+                          }`}>
+                            {d.status || (d.manifestado ? "MANIFESTADA" : "PENDENTE")}
+                          </span>
+                        </td>
+                        <td className="px-4 py-2 text-right whitespace-nowrap">
+                          {d.tipo_doc === "NFE" && d.status !== "CANCELADA_SEFAZ" && (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={manifestarMut.isPending}
+                                onClick={() => manifestarMut.mutate({ chave: d.chave_acesso, tp: "210210" })}
+                                className="px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-[10px] font-semibold text-slate-700 cursor-pointer"
+                              >
+                                Ciência
+                              </button>
+                              <button
+                                type="button"
+                                disabled={manifestarMut.isPending}
+                                onClick={() => manifestarMut.mutate({ chave: d.chave_acesso, tp: "210200" })}
+                                className="px-2 py-1 rounded border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-[10px] font-semibold text-emerald-800 cursor-pointer"
+                              >
+                                Confirmar
+                              </button>
+                              <button
+                                type="button"
+                                disabled={manifestarMut.isPending}
+                                onClick={() => manifestarMut.mutate({ chave: d.chave_acesso, tp: "210220" })}
+                                className="px-2 py-1 rounded border border-red-200 bg-red-50 hover:bg-red-100 text-[10px] font-semibold text-red-700 cursor-pointer"
+                              >
+                                Desconhecer
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

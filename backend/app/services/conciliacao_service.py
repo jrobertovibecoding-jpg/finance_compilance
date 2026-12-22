@@ -761,3 +761,133 @@ def compat_desvincular_extrato_transacao(
     db.commit()
     return {"ok": True, "titulos_reabertos": reabertos}
 
+
+@router.post("/ofx/auto-match")
+def compat_auto_match_ofx(
+    request: Request,
+    aplicar: bool = Query(True),
+    tolerancia_dias: int = Query(7, ge=0, le=30),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    """Sugere e (quando aplicar=True) concilia automaticamente transações OFX pendentes
+    contra títulos abertos por valor exato + proximidade de data + similaridade de favorecido."""
+    from ..api.v2.deps import validar_periodo_aberto
+
+    txs = (
+        db.query(ExtratoTransacao)
+        .filter(
+            ExtratoTransacao.tenant_id == ctx.tenant_id,
+            ExtratoTransacao.conciliado.is_(False),
+            ExtratoTransacao.tipo == "DEBIT",
+        )
+        .order_by(ExtratoTransacao.data_movimento.asc())
+        .with_for_update()
+        .all()
+    )
+    tits = (
+        db.query(Titulo)
+        .filter(
+            Titulo.tenant_id == ctx.tenant_id,
+            Titulo.tipo_movimento == "PAGAR",
+            Titulo.conciliado.is_(False),
+            Titulo.status.notin_(("PAGO", "CONCILIADO", "REPROVADO")),
+        )
+        .with_for_update()
+        .all()
+    )
+
+    usados_tit: set[str] = set()
+    matches: list[dict[str, Any]] = []
+    conciliados_count = 0
+
+    for tx in txs:
+        val_tx = abs(round(float(to_dec(tx.valor)), 2))
+        if val_tx <= 0:
+            continue
+        memo_u = (tx.memo or "").upper()
+        melhor_t: Optional[Titulo] = None
+        melhor_score = -1
+
+        for t in tits:
+            if t.id in usados_tit:
+                continue
+            val_t = round(float(to_dec(t.valor_liquido)), 2)
+            if abs(val_tx - val_t) > 0.02:
+                continue
+            diff_dias = abs((tx.data_movimento - t.dt_vencimento).days) if (tx.data_movimento and t.dt_vencimento) else 0
+            if diff_dias > tolerancia_dias:
+                continue
+
+            score = 70 + max(0, (tolerancia_dias - diff_dias) * 2)
+            fav_tokens = [
+                tok
+                for tok in re.findall(r"[A-Z0-9]{4,}", (t.favorecido_nome or "").upper())
+                if tok not in ("LTDA", "EIRELI", "COMERCIO", "SERVICOS")
+            ]
+            if any(tok in memo_u for tok in fav_tokens[:3]):
+                score += 20
+            if t.numero_documento and len(t.numero_documento) >= 4 and t.numero_documento.upper() in memo_u:
+                score += 15
+            if score > melhor_score:
+                melhor_score = score
+                melhor_t = t
+
+        if not melhor_t:
+            continue
+
+        usados_tit.add(melhor_t.id)
+        confianca = "ALTA" if melhor_score >= 85 else "MEDIA"
+
+        if aplicar:
+            validar_periodo_aberto(db, ctx.tenant_id, melhor_t.dt_competencia or melhor_t.dt_emissao)
+            validar_periodo_aberto(db, ctx.tenant_id, tx.data_movimento)
+            db.add(
+                ConciliacaoItem(
+                    tenant_id=ctx.tenant_id,
+                    extrato_transacao_id=tx.id,
+                    titulo_id=melhor_t.id,
+                    valor_alocado=to_dec(val_tx),
+                )
+            )
+            tx.conciliado = True
+            melhor_t.status = "PAGO"
+            melhor_t.conciliado = True
+            melhor_t.dt_pagamento = tx.data_movimento
+            melhor_t.valor_pago = to_dec(val_tx)
+            conciliados_count += 1
+
+        matches.append({
+            "tx_id": tx.id,
+            "tx_data": tx.data_movimento.isoformat() if tx.data_movimento else "",
+            "tx_memo": tx.memo or "",
+            "titulo_id": melhor_t.id,
+            "numero_doc": melhor_t.numero_documento,
+            "favorecido": melhor_t.favorecido_nome,
+            "valor": val_tx,
+            "confianca": confianca,
+            "score": melhor_score,
+        })
+
+    if aplicar and conciliados_count > 0:
+        registrar_audit_v2(
+            db,
+            ctx.tenant_id,
+            ctx.usuario,
+            "AUTO_MATCH_OFX",
+            "conciliacao_itens",
+            ctx.tenant_id,
+            dados_depois={"conciliados": conciliados_count, "total_valor": round(sum(m["valor"] for m in matches), 2)},
+            ip=extrair_ip(request),
+        )
+        db.commit()
+
+    return {
+        "success": True,
+        "aplicado": aplicar,
+        "qtd_matches": len(matches),
+        "qtd_conciliados": conciliados_count,
+        "total_valor": round(sum(m["valor"] for m in matches), 2),
+        "matches": matches,
+    }
+
