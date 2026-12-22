@@ -1,18 +1,25 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Building2, History, Landmark, Plus, Search, Tags } from "lucide-react";
+import { Building2, History, KeyRound, Landmark, Plus, RefreshCw, Search, Shield, Tags, Users } from "lucide-react";
 import {
   criarCentroCusto,
+  criarEmpresa,
+  criarUsuarioTenant,
   fetchAuditLogs,
   fetchCentrosCusto,
+  fetchCertificadoSefaz,
   fetchContasBancarias,
+  fetchEmpresas,
   fetchFornecedores,
+  fetchUsuariosTenant,
   salvarContaBancaria,
   salvarFornecedor,
+  sincronizarSefazDfe,
+  uploadCertificadoSefaz,
 } from "../lib/api";
-import { formatDocBr } from "../lib/format";
+import { formatDateBR, formatDocBr } from "../lib/format";
 
-type AdminTab = "FORNECEDORES" | "CONTAS" | "CCUSTOS" | "AUDITORIA";
+type AdminTab = "FORNECEDORES" | "CONTAS" | "CCUSTOS" | "EMPRESAS" | "USUARIOS" | "CERTIFICADO" | "AUDITORIA";
 
 export function AdminCadastrosView({ tenantId }: { tenantId: string }) {
   const queryClient = useQueryClient();
@@ -33,6 +40,22 @@ export function AdminCadastrosView({ tenantId }: { tenantId: string }) {
 
   const [ccCod, setCcCod] = useState("");
   const [ccNome, setCcNome] = useState("");
+
+  // Empresas, Usuários e Certificado A1
+  const [eRazao, setERazao] = useState("");
+  const [eFantasia, setEFantasia] = useState("");
+  const [eCnpj, setECnpj] = useState("");
+  const [eRegime, setERegime] = useState("LUCRO_PRESUMIDO");
+
+  const [uNome, setUNome] = useState("");
+  const [uEmail, setUEmail] = useState("");
+  const [uSenha, setUSenha] = useState("");
+  const [uRole, setURole] = useState("FINANCEIRO");
+
+  const [certFile, setCertFile] = useState<File | null>(null);
+  const [certSenha, setCertSenha] = useState("");
+  const [certUf, setCertUf] = useState("BA");
+  const [msgAdmin, setMsgAdmin] = useState<{ tipo: "ok" | "erro"; texto: string } | null>(null);
 
   const { data: fornecedores = [] } = useQuery({
     queryKey: ["fornecedores", tenantId],
@@ -56,6 +79,71 @@ export function AdminCadastrosView({ tenantId }: { tenantId: string }) {
     queryKey: ["audit-logs", tenantId],
     queryFn: fetchAuditLogs,
     enabled: tab === "AUDITORIA",
+  });
+
+  const { data: empresas = [] } = useQuery({
+    queryKey: ["empresas", tenantId],
+    queryFn: fetchEmpresas,
+    enabled: tab === "EMPRESAS",
+  });
+
+  const { data: usuarios = [] } = useQuery({
+    queryKey: ["usuarios-tenant", tenantId],
+    queryFn: fetchUsuariosTenant,
+    enabled: tab === "USUARIOS",
+  });
+
+  const { data: certInfo } = useQuery({
+    queryKey: ["certificado-sefaz", tenantId],
+    queryFn: fetchCertificadoSefaz,
+    enabled: tab === "CERTIFICADO",
+  });
+
+  const criarEmpMut = useMutation({
+    mutationFn: criarEmpresa,
+    onSuccess: () => {
+      setERazao("");
+      setEFantasia("");
+      setECnpj("");
+      setMsgAdmin({ tipo: "ok", texto: "Empresa/Filial cadastrada com sucesso." });
+      queryClient.invalidateQueries({ queryKey: ["empresas", tenantId] });
+    },
+    onError: (e) => setMsgAdmin({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao cadastrar empresa." }),
+  });
+
+  const criarUsrMut = useMutation({
+    mutationFn: criarUsuarioTenant,
+    onSuccess: () => {
+      setUNome("");
+      setUEmail("");
+      setUSenha("");
+      setMsgAdmin({ tipo: "ok", texto: "Usuário criado e vinculado ao workspace." });
+      queryClient.invalidateQueries({ queryKey: ["usuarios-tenant", tenantId] });
+    },
+    onError: (e) => setMsgAdmin({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao criar usuário." }),
+  });
+
+  const uploadCertMut = useMutation({
+    mutationFn: () => {
+      if (!certFile) throw new Error("Selecione o arquivo .pfx ou .p12.");
+      return uploadCertificadoSefaz(certFile, certSenha, certUf);
+    },
+    onSuccess: () => {
+      setCertFile(null);
+      setCertSenha("");
+      setMsgAdmin({ tipo: "ok", texto: "Certificado Digital A1 salvo e criptografado com sucesso." });
+      queryClient.invalidateQueries({ queryKey: ["certificado-sefaz", tenantId] });
+    },
+    onError: (e) => setMsgAdmin({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao salvar certificado." }),
+  });
+
+  const syncSefazMut = useMutation({
+    mutationFn: sincronizarSefazDfe,
+    onSuccess: (res) => {
+      setMsgAdmin({ tipo: "ok", texto: res.mensagem || `Sincronização SEFAZ concluída (${res.novos ?? 0} novo(s)).` });
+      queryClient.invalidateQueries({ queryKey: ["certificado-sefaz", tenantId] });
+    },
+    onError: (e) => setMsgAdmin({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao sincronizar SEFAZ." }),
   });
 
   const salvarFornMut = useMutation({
@@ -130,13 +218,19 @@ export function AdminCadastrosView({ tenantId }: { tenantId: string }) {
             ["FORNECEDORES", "Fornecedores & Colaboradores", Building2],
             ["CONTAS", "Contas Bancárias", Landmark],
             ["CCUSTOS", "Centros de Custo", Tags],
+            ["EMPRESAS", "Empresas / Filiais", Shield],
+            ["USUARIOS", "Usuários & Perfis", Users],
+            ["CERTIFICADO", "Certificado A1 (SEFAZ)", KeyRound],
             ["AUDITORIA", "Trilha de Auditoria", History],
           ] as const
         ).map(([id, label, Icon]) => (
           <button
             key={id}
             type="button"
-            onClick={() => setTab(id)}
+            onClick={() => {
+              setTab(id);
+              setMsgAdmin(null);
+            }}
             className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer ${
               tab === id ? "bg-emerald-600 text-white" : "text-slate-600 hover:text-slate-900"
             }`}
@@ -146,6 +240,18 @@ export function AdminCadastrosView({ tenantId }: { tenantId: string }) {
           </button>
         ))}
       </div>
+
+      {msgAdmin && (
+        <div
+          className={`rounded-xl px-4 py-2.5 text-xs font-semibold border ${
+            msgAdmin.tipo === "ok"
+              ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+              : "bg-red-50 border-red-200 text-red-700"
+          }`}
+        >
+          {msgAdmin.texto}
+        </div>
+      )}
 
       {tab === "FORNECEDORES" && (
         <div className="space-y-4">
@@ -259,6 +365,216 @@ export function AdminCadastrosView({ tenantId }: { tenantId: string }) {
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {tab === "EMPRESAS" && (
+        <div className="space-y-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!eRazao.trim() || !eCnpj.trim()) return;
+              criarEmpMut.mutate({
+                razao_social: eRazao.trim(),
+                nome_fantasia: eFantasia.trim() || eRazao.trim(),
+                cnpj: eCnpj.replace(/\D/g, ""),
+                regime_tributario: eRegime,
+              });
+            }}
+            className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs grid grid-cols-1 sm:grid-cols-5 gap-2.5 items-end"
+          >
+            <input type="text" required value={eRazao} onChange={(e) => setERazao(e.target.value)} placeholder="Razão Social" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+            <input type="text" value={eFantasia} onChange={(e) => setEFantasia(e.target.value)} placeholder="Nome Fantasia / Filial" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+            <input type="text" required value={eCnpj} onChange={(e) => setECnpj(e.target.value)} placeholder="CNPJ (14 dígitos)" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+            <select value={eRegime} onChange={(e) => setERegime(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
+              <option value="SIMPLES_NACIONAL">Simples Nacional</option>
+              <option value="LUCRO_PRESUMIDO">Lucro Presumido</option>
+              <option value="LUCRO_REAL">Lucro Real</option>
+            </select>
+            <button type="submit" disabled={criarEmpMut.isPending} className="inline-flex items-center justify-center gap-1 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs py-2 px-3 rounded-lg cursor-pointer">
+              <Plus className="w-3.5 h-3.5" />
+              Cadastrar Empresa
+            </button>
+          </form>
+
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase text-slate-500">
+                  <th className="px-4 py-2.5">Razão Social / Fantasia</th>
+                  <th className="px-4 py-2.5">CNPJ</th>
+                  <th className="px-4 py-2.5">Regime Tributário</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {empresas.map((emp) => (
+                  <tr key={emp.id}>
+                    <td className="px-4 py-2.5">
+                      <div className="font-semibold text-slate-900">{emp.nome_fantasia || emp.razao_social}</div>
+                      <div className="text-[11px] text-slate-500">{emp.razao_social}</div>
+                    </td>
+                    <td className="px-4 py-2.5 font-mono text-slate-700">{formatDocBr(emp.cnpj)}</td>
+                    <td className="px-4 py-2.5 text-slate-600">{emp.regime_tributario || "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {tab === "USUARIOS" && (
+        <div className="space-y-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!uNome.trim() || !uEmail.trim() || !uSenha.trim()) return;
+              criarUsrMut.mutate({ nome: uNome.trim(), email: uEmail.trim(), senha: uSenha, role: uRole });
+            }}
+            className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs grid grid-cols-1 sm:grid-cols-5 gap-2.5 items-end"
+          >
+            <input type="text" required value={uNome} onChange={(e) => setUNome(e.target.value)} placeholder="Nome completo" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+            <input type="email" required value={uEmail} onChange={(e) => setUEmail(e.target.value)} placeholder="E-mail corporativo" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+            <input type="password" required minLength={8} value={uSenha} onChange={(e) => setUSenha(e.target.value)} placeholder="Senha (mín. 8 chars)" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+            <select value={uRole} onChange={(e) => setURole(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
+              <option value="FINANCEIRO">Financeiro</option>
+              <option value="DIRETOR_APROVADOR">Diretor Aprovador</option>
+              <option value="CONTADOR_LEITURA">Contador (Leitura)</option>
+              <option value="SOLICITANTE">Solicitante</option>
+              <option value="OWNER">Owner (Administrador)</option>
+            </select>
+            <button type="submit" disabled={criarUsrMut.isPending} className="inline-flex items-center justify-center gap-1 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs py-2 px-3 rounded-lg cursor-pointer">
+              <Plus className="w-3.5 h-3.5" />
+              Adicionar Usuário
+            </button>
+          </form>
+
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase text-slate-500">
+                  <th className="px-4 py-2.5">Nome</th>
+                  <th className="px-4 py-2.5">E-mail</th>
+                  <th className="px-4 py-2.5">Perfil (RBAC)</th>
+                  <th className="px-4 py-2.5">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {usuarios.map((u) => (
+                  <tr key={u.id}>
+                    <td className="px-4 py-2.5 font-semibold text-slate-900">{u.nome}</td>
+                    <td className="px-4 py-2.5 text-slate-600">{u.email}</td>
+                    <td className="px-4 py-2.5">
+                      <span className="rounded bg-indigo-50 text-indigo-700 px-2 py-0.5 font-semibold">{u.role}</span>
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <span className={`rounded px-2 py-0.5 font-semibold ${u.ativo ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>
+                        {u.ativo ? "Ativo" : "Inativo"}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {tab === "CERTIFICADO" && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Certificado Digital A1 (ICP-Brasil • SEFAZ DF-e)</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Usado para captura automática de NF-e, CT-e e NFS-e Nacional e emissão de guias GNRE/DIFAL.
+                </p>
+              </div>
+              {certInfo?.configurado && (
+                <button
+                  type="button"
+                  onClick={() => syncSefazMut.mutate()}
+                  disabled={syncSefazMut.isPending}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncSefazMut.isPending ? "animate-spin" : ""}`} />
+                  {syncSefazMut.isPending ? "Sincronizando..." : "Sincronizar DF-e SEFAZ"}
+                </button>
+              )}
+            </div>
+
+            {certInfo?.configurado ? (
+              <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-xs text-emerald-900 grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div>
+                  <div className="text-[10px] uppercase font-bold text-emerald-700">CNPJ Titular</div>
+                  <div className="font-mono font-semibold mt-0.5">{formatDocBr(certInfo.cnpj || "")}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] uppercase font-bold text-emerald-700">Razão Social</div>
+                  <div className="font-semibold mt-0.5 truncate">{certInfo.razao_social || "—"}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] uppercase font-bold text-emerald-700">Validade</div>
+                  <div className="font-semibold mt-0.5">{certInfo.valido_ate ? formatDateBR(certInfo.valido_ate.slice(0, 10)) : "—"}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] uppercase font-bold text-emerald-700">UF / Ambiente</div>
+                  <div className="font-semibold mt-0.5">{certInfo.uf_autor || "BA"} • {certInfo.ambiente || "PRODUCAO"}</div>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs text-amber-800 font-medium">
+                Nenhum Certificado A1 configurado neste workspace. Envie o arquivo .pfx/.p12 abaixo.
+              </div>
+            )}
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                uploadCertMut.mutate();
+              }}
+              className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end pt-2 border-t border-slate-100"
+            >
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Arquivo .PFX / .P12</label>
+                <input
+                  type="file"
+                  accept=".pfx,.p12"
+                  onChange={(e) => setCertFile(e.target.files?.[0] || null)}
+                  className="w-full text-xs text-slate-600"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Senha do Certificado</label>
+                <input
+                  type="password"
+                  required
+                  value={certSenha}
+                  onChange={(e) => setCertSenha(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">UF Autor</label>
+                <input
+                  type="text"
+                  maxLength={2}
+                  value={certUf}
+                  onChange={(e) => setCertUf(e.target.value.toUpperCase())}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs uppercase"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={uploadCertMut.isPending || !certFile}
+                className="inline-flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold text-xs py-2 px-3 rounded-lg cursor-pointer"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                {uploadCertMut.isPending ? "Validando..." : "Salvar Certificado A1"}
+              </button>
+            </form>
           </div>
         </div>
       )}

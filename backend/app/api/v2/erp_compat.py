@@ -520,6 +520,7 @@ def compat_listar_titulos(
             "situacao": n_situacao,
             "conciliada": is_pago,
             "data_baixa": t.dt_pagamento.isoformat() if t.dt_pagamento else None,
+            "exportado_microvix_em": t.exportado_microvix_em.isoformat() if getattr(t, "exportado_microvix_em", None) else None,
             "loteId": t.numero_tx,
             "valor_pago": float(to_dec(t.valor_pago)) if t.valor_pago else 0.0,
             "juros_multa": float(to_dec(t.juros_multa)),
@@ -1828,6 +1829,12 @@ def compat_exportar_microvix_xlsx(
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
+
+    from datetime import timezone as _tz
+
+    agora_export = datetime.now(_tz.utc)
+    for t in titulos_ord:
+        t.exportado_microvix_em = agora_export
 
     registrar_audit_v2(
         db,

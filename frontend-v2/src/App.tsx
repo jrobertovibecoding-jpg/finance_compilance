@@ -2,7 +2,6 @@ import { Suspense, lazy, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
-  ArrowUpRight,
   BarChart3,
   Building2,
   CreditCard,
@@ -157,7 +156,7 @@ export function App() {
   if (booting) {
     return (
       <div className="min-h-screen bg-slate-950 text-slate-300 flex items-center justify-center text-sm">
-        Conectando sessão segura JR FinCloud v2...
+        Conectando sessão segura JR FinCloud...
       </div>
     );
   }
@@ -197,7 +196,7 @@ export function App() {
           </div>
           <div>
             <div className="text-sm font-bold text-white leading-tight">JR FinCloud</div>
-            <div className="text-[11px] text-emerald-400 font-medium">v2 • React + TS</div>
+            <div className="text-[11px] text-emerald-400 font-medium">Controladoria & Finanças</div>
           </div>
         </div>
 
@@ -242,17 +241,6 @@ export function App() {
             Administração
           </div>
           {navBtn("admin", "Cadastros & Auditoria", Settings)}
-
-          <div className="px-2.5 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-            ERP Clássico
-          </div>
-          <a
-            href="/classic"
-            className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white transition-colors"
-          >
-            <span>Abrir Versão Clássica</span>
-            <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />
-          </a>
         </nav>
 
         <div className="p-3 border-t border-slate-800">

@@ -37,6 +37,7 @@ export interface TituloCompat {
   status: string;
   conciliado?: boolean;
   data_pagamento?: string | null;
+  exportado_microvix_em?: string | null;
   loteId?: string;
   cod_operacao?: string;
   solicitante?: string;

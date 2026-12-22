@@ -36,8 +36,8 @@ export function LoginView({ onSuccess }: LoginViewProps) {
               JR
             </div>
             <div>
-              <h1 className="text-lg font-semibold leading-tight">JR FinCloud v2</h1>
-              <p className="text-xs text-slate-400">Nova geração • React + TypeScript</p>
+              <h1 className="text-lg font-semibold leading-tight">JR FinCloud</h1>
+              <p className="text-xs text-slate-400">Gestão Financeira & Controladoria</p>
             </div>
           </div>
         </div>
@@ -88,18 +88,16 @@ export function LoginView({ onSuccess }: LoginViewProps) {
             disabled={loading}
             className="w-full inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-semibold text-sm py-2.5 px-4 rounded-lg transition-colors cursor-pointer"
           >
-            <span>{loading ? "Entrando..." : "Entrar no JR FinCloud v2"}</span>
+            <span>{loading ? "Entrando..." : "Entrar no JR FinCloud"}</span>
             <ArrowRight className="w-4 h-4" />
           </button>
 
           <div className="pt-2 flex items-center justify-between text-xs text-slate-500 border-t border-slate-100">
             <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
               <ShieldCheck className="w-3.5 h-3.5" />
-              Sessão segura JWT + RLS
+              Ambiente criptografado • Multi-empresa
             </span>
-            <a href="/classic" className="text-slate-600 hover:text-emerald-700 underline">
-              Voltar à versão clássica
-            </a>
+            <span className="text-slate-400">JR Solutions</span>
           </div>
         </form>
       </div>

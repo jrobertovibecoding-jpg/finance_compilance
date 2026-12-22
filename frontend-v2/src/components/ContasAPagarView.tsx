@@ -53,6 +53,7 @@ export function ContasAPagarView({
   const [tab, setTab] = useState<TabStatus>("ABERTOS");
   const [busca, setBusca] = useState("");
   const [meioFiltro, setMeioFiltro] = useState("TODOS");
+  const [soNaoExportadosMicrovix, setSoNaoExportadosMicrovix] = useState(false);
   const [dataIni, setDataIni] = useState("");
   const [dataFim, setDataFim] = useState("");
   const [ordem, setOrdem] = useState<SortMode>("VENC_ASC");
@@ -158,6 +159,7 @@ export function ContasAPagarView({
         if (tab === "ABERTOS" && !isTituloAberto(t.status)) return false;
         if (tab === "PAGOS" && isTituloAberto(t.status)) return false;
         if (meioFiltro !== "TODOS" && (t.meio_pgto || "") !== meioFiltro) return false;
+        if (soNaoExportadosMicrovix && t.exportado_microvix_em) return false;
         if (dataIni && (!t.vencimento || t.vencimento < dataIni)) return false;
         if (dataFim && (!t.vencimento || t.vencimento > dataFim)) return false;
         if (!q) return true;
@@ -173,7 +175,7 @@ export function ContasAPagarView({
         if (ordem === "VALOR_DESC") return Number(b.valor || 0) - Number(a.valor || 0);
         return (a.vencimento || "").localeCompare(b.vencimento || "");
       });
-  }, [titulos, tab, busca, meioFiltro, dataIni, dataFim, ordem]);
+  }, [titulos, tab, busca, meioFiltro, soNaoExportadosMicrovix, dataIni, dataFim, ordem]);
 
   const subtotalFiltrado = useMemo(
     () => filtrados.reduce((acc, t) => acc + Number(t.valor || 0), 0),
@@ -382,6 +384,16 @@ export function ContasAPagarView({
             ))}
           </select>
 
+          <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 font-medium cursor-pointer">
+            <input
+              type="checkbox"
+              checked={soNaoExportadosMicrovix}
+              onChange={(e) => setSoNaoExportadosMicrovix(e.target.checked)}
+              className="rounded border-slate-300"
+            />
+            Só não exportados Microvix
+          </label>
+
           <span className="text-slate-400">Venc:</span>
           <input
             type="date"
@@ -530,7 +542,17 @@ export function ContasAPagarView({
                     </td>
                     <td className="px-3 py-3 align-top">
                       <div className="font-semibold text-emerald-700 text-xs">{t.doc || "—"}</div>
-                      <div className="text-[11px] text-slate-500 mt-0.5">{t.tipo || "OUTROS"}</div>
+                      <div className="flex items-center gap-1.5 mt-0.5">
+                        <span className="text-[11px] text-slate-500">{t.tipo || "OUTROS"}</span>
+                        {t.exportado_microvix_em && (
+                          <span
+                            title={`Exportado para Linx Microvix em ${formatDateBR(t.exportado_microvix_em.slice(0, 10))}`}
+                            className="inline-flex items-center rounded bg-emerald-50 border border-emerald-200 px-1.5 py-0.2 text-[9px] font-bold text-emerald-700"
+                          >
+                            Microvix ✓
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-3 py-3 align-top">
                       <div className="font-semibold text-slate-900 text-xs">{t.favorecido}</div>
@@ -630,7 +652,10 @@ export function ContasAPagarView({
             : filtrados
         }
         onClose={() => setMicrovixAberto(false)}
-        onSuccess={(msg) => setBanner({ tipo: "ok", texto: msg })}
+        onSuccess={(msg) => {
+          setBanner({ tipo: "ok", texto: msg });
+          queryClient.invalidateQueries({ queryKey: ["titulos", tenantId] });
+        }}
       />
     </div>
   );

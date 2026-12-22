@@ -204,6 +204,7 @@ export async function fetchTitulos(): Promise<TituloCompat[]> {
     status: String(t.status ?? "ABERTO").toUpperCase(),
     conciliado: Boolean(t.conciliada ?? t.conciliado),
     data_pagamento: (t.data_baixa ?? t.data_pagamento) ? String(t.data_baixa ?? t.data_pagamento).slice(0, 10) : null,
+    exportado_microvix_em: t.exportado_microvix_em ? String(t.exportado_microvix_em) : null,
     loteId: t.loteId ? String(t.loteId) : undefined,
     cod_operacao: t.cod_operacao ? String(t.cod_operacao) : undefined,
     solicitante: t.solicitante ? String(t.solicitante) : undefined,
@@ -759,7 +760,7 @@ export async function parseFolhaDpArquivo(file: File): Promise<FolhaDpLote[]> {
     }));
     const somaColabs = colaboradores.reduce((a, c) => a + c.valor, 0);
     const total = Number(l.total_liquido ?? l.valor_total ?? l.total ?? somaColabs);
-    const filial = String(l.filial || (l.eh_solar ? "SOLAR - Adm" : "LALUA - Matriz"));
+    const filial = String(l.filial || "Matriz");
     const categoria = String(l.categoria || "21401 - Salários");
     const comp = String(l.competencia || "").replace(/\D/g, "") || hoje.replace(/-/g, "").slice(0, 6);
     const slugFil = filial.replace(/[^A-Za-z0-9]/g, "").slice(-6).toUpperCase() || String(idx + 1);
@@ -1000,4 +1001,108 @@ export async function baixarFechamentoContabilZip(dataIni?: string, dataFim?: st
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
+}
+
+// ---------- Admin SaaS: Empresas, Usuários & Certificado Digital A1 ----------
+export interface EmpresaItem {
+  id: string;
+  razao_social: string;
+  nome_fantasia?: string;
+  cnpj: string;
+  regime_tributario?: string;
+}
+
+export interface UsuarioTenantItem {
+  id: string;
+  nome: string;
+  email: string;
+  role: string;
+  ativo: boolean;
+}
+
+export interface CertificadoSefazInfo {
+  configurado: boolean;
+  cnpj?: string;
+  razao_social?: string;
+  valido_ate?: string;
+  uf_autor?: string;
+  ambiente?: string;
+  ultimo_nsu?: string;
+}
+
+export async function fetchEmpresas(): Promise<EmpresaItem[]> {
+  const resp = await apiFetch("/api/v2/empresas");
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const data = await resp.json();
+  return Array.isArray(data?.empresas) ? data.empresas : [];
+}
+
+export async function criarEmpresa(payload: {
+  razao_social: string;
+  nome_fantasia?: string;
+  cnpj: string;
+  regime_tributario?: string;
+}): Promise<void> {
+  const resp = await apiFetch("/api/v2/empresas", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function fetchUsuariosTenant(): Promise<UsuarioTenantItem[]> {
+  const resp = await apiFetch("/api/v2/usuarios");
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const data = await resp.json();
+  return Array.isArray(data?.usuarios) ? data.usuarios : [];
+}
+
+export async function criarUsuarioTenant(payload: {
+  nome: string;
+  email: string;
+  senha: string;
+  role: string;
+}): Promise<void> {
+  const resp = await apiFetch("/api/v2/usuarios", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function fetchCertificadoSefaz(): Promise<CertificadoSefazInfo> {
+  const resp = await apiFetch("/api/v2/sefaz/certificado");
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const data = await resp.json();
+  return {
+    configurado: Boolean(data?.configurado ?? data?.cnpj),
+    cnpj: data?.cnpj,
+    razao_social: data?.razao_social || data?.titular,
+    valido_ate: data?.valido_ate,
+    uf_autor: data?.uf_autor,
+    ambiente: data?.ambiente,
+    ultimo_nsu: data?.ultimo_nsu,
+  };
+}
+
+export async function uploadCertificadoSefaz(file: File, senha: string, ufAutor = "BA"): Promise<void> {
+  const fd = new FormData();
+  fd.append("arquivo", file);
+  fd.append("senha", senha);
+  fd.append("uf_autor", ufAutor);
+  fd.append("ambiente", "PRODUCAO");
+  const resp = await apiFetch("/api/v2/sefaz/certificado", { method: "POST", body: fd });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function sincronizarSefazDfe(): Promise<{ novos?: number; mensagem?: string }> {
+  const resp = await apiFetch("/api/v2/sefaz/sincronizar", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
 }
