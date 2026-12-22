@@ -44,6 +44,33 @@ def to_dec(val) -> Decimal:
     return Decimal(str(val or "0")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
+def validar_periodo_aberto(db: Session, tenant_id: str, dt_ref: Optional[object]) -> None:
+    """Bloqueia mutações financeiras em competências já fechadas contabilmente (HTTP 423 Locked)."""
+    if not dt_ref:
+        return
+    from fastapi import HTTPException
+    from ...db.models import PeriodoContabil
+
+    fechado = (
+        db.query(PeriodoContabil)
+        .filter(
+            PeriodoContabil.tenant_id == tenant_id,
+            PeriodoContabil.ano == dt_ref.year,
+            PeriodoContabil.mes == dt_ref.month,
+            PeriodoContabil.status == "FECHADO",
+        )
+        .first()
+    )
+    if fechado:
+        raise HTTPException(
+            status_code=423,
+            detail=(
+                f"Período contábil {dt_ref.month:02d}/{dt_ref.year} está FECHADO. "
+                "Solicite ao OWNER a reabertura da competência antes de alterar lançamentos."
+            ),
+        )
+
+
 def _calcular_hash_audit(
     prev_hash: str,
     tenant_id: str,

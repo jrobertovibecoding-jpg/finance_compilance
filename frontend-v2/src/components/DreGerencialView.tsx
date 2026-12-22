@@ -1,7 +1,14 @@
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, Download, FileUp, Plus, RefreshCw } from "lucide-react";
-import { fetchDreGerencial, importarDreReceitas, salvarDreReceitaManual } from "../lib/api";
+import { ChevronDown, ChevronRight, Download, FileUp, Lock, LockOpen, Plus, RefreshCw } from "lucide-react";
+import {
+  fecharPeriodoContabil,
+  fetchDreGerencial,
+  fetchPeriodosContabeis,
+  importarDreReceitas,
+  reabrirPeriodoContabil,
+  salvarDreReceitaManual,
+} from "../lib/api";
 import { formatBRL } from "../lib/format";
 
 const MESES = [
@@ -38,6 +45,35 @@ export function DreGerencialView({ tenantId }: { tenantId: string }) {
     queryFn: () => fetchDreGerencial(ano, mes === 0 ? null : mes, regime),
     staleTime: 30_000,
   });
+
+  const { data: periodos = [], refetch: refetchPeriodos } = useQuery({
+    queryKey: ["periodos-contabeis", tenantId, ano],
+    queryFn: () => fetchPeriodosContabeis(ano),
+    staleTime: 30_000,
+  });
+
+  const periodoMesAtual = mes > 0 ? periodos.find((p) => p.ano === ano && p.mes === mes) : undefined;
+  const mesFechado = periodoMesAtual?.status === "FECHADO";
+
+  async function handleToggleFechamento() {
+    if (mes <= 0) return;
+    setOcupado(true);
+    setBanner(null);
+    try {
+      if (mesFechado) {
+        await reabrirPeriodoContabil(ano, mes);
+        setBanner({ tipo: "ok", texto: `Competência ${String(mes).padStart(2, "0")}/${ano} reaberta.` });
+      } else {
+        await fecharPeriodoContabil(ano, mes);
+        setBanner({ tipo: "ok", texto: `Competência ${String(mes).padStart(2, "0")}/${ano} FECHADA contabilmente (edições/baixas bloqueadas).` });
+      }
+      await refetchPeriodos();
+    } catch (e) {
+      setBanner({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao alterar trava do período." });
+    } finally {
+      setOcupado(false);
+    }
+  }
 
   const kpis = dre?.kpis;
   const competenciaAtiva = `${ano}-${String(mes === 0 ? now.getMonth() + 1 : mes).padStart(2, "0")}`;
@@ -152,6 +188,23 @@ export function DreGerencialView({ tenantId }: { tenantId: string }) {
             <Plus className="w-3.5 h-3.5" />
             Receita Manual
           </button>
+
+          {mes > 0 && (
+            <button
+              type="button"
+              disabled={ocupado}
+              onClick={handleToggleFechamento}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border cursor-pointer ${
+                mesFechado
+                  ? "bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100"
+                  : "bg-slate-900 border-slate-900 text-white hover:bg-slate-800"
+              }`}
+              title={mesFechado ? "Período fechado contabilmente — clique para reabrir (OWNER)" : "Travar competência contra alterações retroativas"}
+            >
+              {mesFechado ? <Lock className="w-3.5 h-3.5" /> : <LockOpen className="w-3.5 h-3.5" />}
+              {mesFechado ? "Período Fechado (Reabrir)" : "Fechar Competência"}
+            </button>
+          )}
 
           <a
             href={`/api/v2/relatorios/dre-gerencial/exportar?ano=${ano}${mes ? `&mes=${mes}` : ""}&regime=${regime}`}

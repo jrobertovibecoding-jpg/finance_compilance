@@ -213,6 +213,7 @@ class Titulo(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     favorecido_doc: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     dt_emissao: Mapped[date] = mapped_column(Date, nullable=False)
     dt_vencimento: Mapped[date] = mapped_column(Date, nullable=False)
+    dt_competencia: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     dt_pagamento: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     valor_bruto: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
     valor_liquido: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
@@ -907,6 +908,25 @@ class BackgroundJob(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     )
 
 
+class PeriodoContabil(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
+    """Trava de fechamento contábil mensal (impede alterações retroativas em meses fechados)."""
+
+    __tablename__ = "periodos_contabeis"
+
+    ano: Mapped[int] = mapped_column(Integer, nullable=False)
+    mes: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="ABERTO", nullable=False)  # ABERTO | FECHADO
+    fechado_por_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    fechado_por_email: Mapped[Optional[str]] = mapped_column(String(180), nullable=True)
+    fechado_em: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    observacao: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "ano", "mes", name="uq_periodo_contabil_tenant_ano_mes"),
+        Index("ix_periodos_contabeis_tenant_status", "tenant_id", "status"),
+    )
+
+
 TENANT_SCOPED_TABLES = [
     "empresas",
     "centros_custo",
@@ -945,4 +965,5 @@ TENANT_SCOPED_TABLES = [
     "dre_receitas_mensais",
     "orcamento_metas",
     "background_jobs",
+    "periodos_contabeis",
 ]

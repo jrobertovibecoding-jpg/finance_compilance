@@ -1140,6 +1140,11 @@ def compat_baixar_titulo(
     if not titulo:
         raise HTTPException(status_code=404, detail="Título não encontrado.")
 
+    from .deps import validar_periodo_aberto
+
+    validar_periodo_aberto(db, ctx.tenant_id, titulo.dt_competencia or titulo.dt_emissao)
+    validar_periodo_aberto(db, ctx.tenant_id, titulo.dt_pagamento or hoje)
+
     ja_pago = bool(titulo.conciliado) or titulo.status in ("PAGO", "CONCILIADO")
     liquidar = True if forcar_baixa else (not ja_pago)
     if liquidar:
@@ -1196,6 +1201,9 @@ def compat_excluir_titulo(
     )
     if not titulo:
         raise HTTPException(status_code=404, detail="Título não localizado.")
+    from .deps import validar_periodo_aberto
+
+    validar_periodo_aberto(db, ctx.tenant_id, titulo.dt_competencia or titulo.dt_emissao)
     if bool(titulo.conciliado) or titulo.status in ("PAGO", "CONCILIADO", "PARCIAL"):
         raise HTTPException(
             status_code=409,

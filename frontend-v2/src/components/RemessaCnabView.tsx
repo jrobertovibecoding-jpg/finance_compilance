@@ -1,11 +1,12 @@
 import { useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, Download, FileSearch, FileSpreadsheet, Landmark, RefreshCw } from "lucide-react";
-import { baixarArquivoRemessa, conferirPdfItau, fetchContasBancarias, previewRemessaCnab } from "../lib/api";
+import { AlertTriangle, CheckCircle2, Download, FileSearch, FileSpreadsheet, Landmark, RefreshCw, Upload } from "lucide-react";
+import { baixarArquivoRemessa, conferirPdfItau, fetchContasBancarias, importarRetornoCnab240, previewRemessaCnab } from "../lib/api";
 import { formatBRL, formatDateBR, todayISO } from "../lib/format";
 
 export function RemessaCnabView({ tenantId }: { tenantId: string }) {
   const pdfItauRef = useRef<HTMLInputElement | null>(null);
+  const retornoRef = useRef<HTMLInputElement | null>(null);
   const [dataPgto, setDataPgto] = useState(todayISO());
   const [todosPendentes, setTodosPendentes] = useState(false);
   const [contaId, setContaId] = useState("");
@@ -140,6 +141,41 @@ export function RemessaCnabView({ tenantId }: { tenantId: string }) {
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? "animate-spin" : ""}`} />
               Conferir Lote
+            </button>
+
+            <input
+              ref={retornoRef}
+              type="file"
+              accept=".ret,.txt,.cnab"
+              className="hidden"
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                if (!f) return;
+                setGerando(true);
+                setMsg(null);
+                try {
+                  const res = await importarRetornoCnab240(f, true);
+                  setMsg({
+                    tipo: res.resumo.qtd_rejeitados > 0 ? "erro" : "ok",
+                    texto: `Retorno CNAB 240 processado: ${res.resumo.qtd_baixados} baixado(s) (${formatBRL(res.resumo.total_baixado)}), ${res.resumo.qtd_agendados} agendado(s), ${res.resumo.qtd_rejeitados} rejeitado(s).`,
+                  });
+                  await refetch();
+                } catch (err) {
+                  setMsg({ tipo: "erro", texto: err instanceof Error ? err.message : "Erro ao processar Retorno CNAB 240." });
+                } finally {
+                  setGerando(false);
+                  if (retornoRef.current) retornoRef.current.value = "";
+                }
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => retornoRef.current?.click()}
+              disabled={gerando}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-xs font-semibold text-emerald-800 cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              Importar Retorno (.RET)
             </button>
 
             <input

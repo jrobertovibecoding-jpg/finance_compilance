@@ -213,7 +213,24 @@ def _parse_dec(raw: str) -> Decimal:
 def extrair_resumo_xml_dfe(xml_str: str, tipo_doc: str, schema_dfe: str, nsu: str) -> Optional[dict[str, Any]]:
     schema_low = (schema_dfe or "").lower()
     if "evento" in schema_low or "proceventonfe" in schema_low or "proceventocte" in schema_low:
-        return None
+        try:
+            root_ev = ET.fromstring(xml_str)
+        except ET.ParseError:
+            return None
+        tp_ev = _find_first_text(root_ev, ["tpEvento"])
+        if tp_ev not in ("110111", "110112"):
+            return None
+        chave_ev = re.sub(r"\D", "", _find_first_text(root_ev, ["chNFe", "chCTe"]))
+        if len(chave_ev) != 44:
+            return None
+        return {
+            "_evento_cancelamento": True,
+            "tipo_doc": tipo_doc.upper(),
+            "chave_acesso": chave_ev,
+            "tp_evento": tp_ev,
+            "justificativa": _find_first_text(root_ev, ["xJust", "xMotivo"])[:240],
+            "nsu": nsu,
+        }
 
     try:
         root = ET.fromstring(xml_str)

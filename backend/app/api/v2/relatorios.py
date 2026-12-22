@@ -259,7 +259,10 @@ def _carregar_dre_gerencial_db(
         q = q.filter(Titulo.empresa_id == empresa_id)
 
     if regime_norm == "COMPETENCIA":
-        q = q.filter(Titulo.dt_emissao >= dt_ano_ini, Titulo.dt_emissao <= dt_ano_fim)
+        from sqlalchemy import func as _sa_func
+
+        dt_comp_expr = _sa_func.coalesce(Titulo.dt_competencia, Titulo.dt_emissao)
+        q = q.filter(dt_comp_expr >= dt_ano_ini, dt_comp_expr <= dt_ano_fim)
     elif regime_norm == "VENCIMENTO":
         q = q.filter(Titulo.dt_vencimento >= dt_ano_ini, Titulo.dt_vencimento <= dt_ano_fim)
     else:
@@ -308,7 +311,7 @@ def _carregar_dre_gerencial_db(
 
     for t in titulos:
         if regime_norm == "COMPETENCIA":
-            dt_ref = t.dt_emissao
+            dt_ref = t.dt_competencia or t.dt_emissao
         elif regime_norm == "VENCIMENTO":
             dt_ref = t.dt_vencimento
         else:
@@ -734,3 +737,131 @@ def excluir_dre_receita(
     db.delete(row)
     db.commit()
     return {"success": True}
+
+
+class PeriodoContabilActionIn(BaseModel):
+    ano: int = Field(..., ge=2020, le=2100)
+    mes: int = Field(..., ge=1, le=12)
+    observacao: Optional[str] = Field(default="", max_length=500)
+
+
+@router.get("/periodos-contabeis")
+def listar_periodos_contabeis(
+    ano: Optional[int] = Query(default=None, ge=2020, le=2100),
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    from ...db.models import PeriodoContabil
+
+    q = db.query(PeriodoContabil).filter(PeriodoContabil.tenant_id == ctx.tenant_id)
+    if ano:
+        q = q.filter(PeriodoContabil.ano == ano)
+    rows = q.order_by(PeriodoContabil.ano.desc(), PeriodoContabil.mes.desc()).all()
+    return {
+        "success": True,
+        "periodos": [
+            {
+                "id": p.id,
+                "ano": p.ano,
+                "mes": p.mes,
+                "competencia": f"{p.ano}-{p.mes:02d}",
+                "status": p.status,
+                "fechado_por_email": p.fechado_por_email,
+                "fechado_em": p.fechado_em.isoformat() if p.fechado_em else None,
+                "observacao": p.observacao or "",
+            }
+            for p in rows
+        ],
+    }
+
+
+@router.post("/periodos-contabeis/fechar")
+def fechar_periodo_contabil(
+    body: PeriodoContabilActionIn,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR")),
+    db: Session = Depends(get_db),
+):
+    from datetime import datetime, timezone
+    from ...db.models import PeriodoContabil
+
+    row = (
+        db.query(PeriodoContabil)
+        .filter(
+            PeriodoContabil.tenant_id == ctx.tenant_id,
+            PeriodoContabil.ano == body.ano,
+            PeriodoContabil.mes == body.mes,
+        )
+        .first()
+    )
+    agora = datetime.now(timezone.utc)
+    if not row:
+        row = PeriodoContabil(
+            tenant_id=ctx.tenant_id,
+            ano=body.ano,
+            mes=body.mes,
+            status="FECHADO",
+            fechado_por_id=ctx.usuario.id if ctx.usuario else None,
+            fechado_por_email=ctx.usuario.email if ctx.usuario else None,
+            fechado_em=agora,
+            observacao=(body.observacao or "").strip() or None,
+        )
+        db.add(row)
+    else:
+        row.status = "FECHADO"
+        row.fechado_por_id = ctx.usuario.id if ctx.usuario else None
+        row.fechado_por_email = ctx.usuario.email if ctx.usuario else None
+        row.fechado_em = agora
+        if body.observacao:
+            row.observacao = body.observacao.strip()
+
+    comp = f"{body.ano}-{body.mes:02d}"
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "FECHAR_PERIODO_CONTABIL",
+        "periodos_contabeis",
+        comp,
+        dados_depois={"ano": body.ano, "mes": body.mes, "status": "FECHADO"},
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    return {"success": True, "competencia": comp, "status": "FECHADO"}
+
+
+@router.post("/periodos-contabeis/reabrir")
+def reabrir_periodo_contabil(
+    body: PeriodoContabilActionIn,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER")),
+    db: Session = Depends(get_db),
+):
+    from ...db.models import PeriodoContabil
+
+    row = (
+        db.query(PeriodoContabil)
+        .filter(
+            PeriodoContabil.tenant_id == ctx.tenant_id,
+            PeriodoContabil.ano == body.ano,
+            PeriodoContabil.mes == body.mes,
+        )
+        .first()
+    )
+    comp = f"{body.ano}-{body.mes:02d}"
+    if row:
+        row.status = "ABERTO"
+        if body.observacao:
+            row.observacao = body.observacao.strip()
+        registrar_audit_v2(
+            db,
+            ctx.tenant_id,
+            ctx.usuario,
+            "REABRIR_PERIODO_CONTABIL",
+            "periodos_contabeis",
+            comp,
+            dados_depois={"ano": body.ano, "mes": body.mes, "status": "ABERTO", "motivo": body.observacao or ""},
+            ip=extrair_ip(request),
+        )
+        db.commit()
+    return {"success": True, "competencia": comp, "status": "ABERTO"}

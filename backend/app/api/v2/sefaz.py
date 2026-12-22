@@ -338,6 +338,37 @@ def sincronizar_sefaz_dfe(
                 max_nsu_atual = ret["maxNSU"]
 
             for doc_item in ret.get("docs", []):
+                if doc_item.get("_evento_cancelamento"):
+                    chave_canc = doc_item["chave_acesso"]
+                    doc_canc = (
+                        db.query(SefazDocumentoDFe)
+                        .filter(
+                            SefazDocumentoDFe.tenant_id == ctx.tenant_id,
+                            SefazDocumentoDFe.chave_acesso == chave_canc,
+                        )
+                        .first()
+                    )
+                    if doc_canc:
+                        doc_canc.status = "CANCELADA_SEFAZ"
+                    # Sinaliza eventual título em aberto vinculado à chave cancelada
+                    from ...db.models import Titulo as _Titulo
+
+                    tits_canc = (
+                        db.query(_Titulo)
+                        .filter(
+                            _Titulo.tenant_id == ctx.tenant_id,
+                            _Titulo.status.notin_(("PAGO", "CONCILIADO")),
+                            _Titulo.observacao.contains(chave_canc),
+                        )
+                        .all()
+                    )
+                    alerta_txt = f"[ALERTA SEFAZ: NF-e CANCELADA ({doc_item.get('tp_evento', '110111')})]"
+                    for tc in tits_canc:
+                        if alerta_txt not in (tc.observacao or ""):
+                            tc.observacao = f"{alerta_txt} {tc.observacao or ''}".strip()
+                    atualizados_tipo += 1
+                    continue
+
                 dt_doc = (doc_item.get("data_emissao") or "").strip()[:10]
                 if dt_doc and dt_doc > ultima_data_vista:
                     ultima_data_vista = dt_doc

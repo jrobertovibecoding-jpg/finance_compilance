@@ -820,6 +820,172 @@ async def compat_conferir_pdf_itau(
     }
 
 
+@router.post("/remessa/importar-retorno-cnab")
+async def compat_importar_retorno_cnab(
+    request: Request,
+    arquivo: UploadFile = File(...),
+    aplicar_baixas: bool = Query(True),
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    """Processa arquivo Retorno CNAB 240 (.RET/.TXT), dá baixa automática nos títulos liquidados
+    (com trava de período contábil e FOR UPDATE) e sinaliza rejeições bancárias."""
+    from ..core.cnab240_retorno_parser import parse_retorno_cnab240
+    from ..api.v2.deps import validar_periodo_aberto
+
+    raw = await arquivo.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Arquivo retorno CNAB 240 vazio.")
+
+    parsed = parse_retorno_cnab240(raw)
+    itens = parsed["itens"]
+    if not itens:
+        raise HTTPException(
+            status_code=422,
+            detail="Nenhum registro de pagamento (Segmentos A, J ou O) encontrado no arquivo retorno.",
+        )
+
+    abertos = (
+        db.query(Titulo)
+        .filter(
+            Titulo.tenant_id == ctx.tenant_id,
+            Titulo.tipo_movimento == "PAGAR",
+            Titulo.conciliado.is_(False),
+            Titulo.status.notin_(("PAGO", "CONCILIADO", "REPROVADO")),
+        )
+        .with_for_update()
+        .all()
+    )
+
+    by_tx: dict[str, list[Titulo]] = {}
+    for t in abertos:
+        tx_u = (t.numero_tx or "").strip().upper()
+        if tx_u:
+            for k in {tx_u, tx_u[:20], tx_u[-20:]}:
+                by_tx.setdefault(k, []).append(t)
+    by_doc: dict[str, list[Titulo]] = {}
+    for t in abertos:
+        doc_u = (t.numero_documento or "").strip().upper()
+        if doc_u:
+            by_doc.setdefault(doc_u, []).append(t)
+    usados: set[str] = set()
+
+    baixados: list[dict[str, Any]] = []
+    rejeitados: list[dict[str, Any]] = []
+    nao_encontrados: list[dict[str, Any]] = []
+    agendados: list[dict[str, Any]] = []
+
+    def _pick_match(cands: list[Titulo], val_target: float) -> Optional[Titulo]:
+        livres = [c for c in cands if c.id not in usados]
+        if not livres:
+            return None
+        for c in livres:
+            if abs(round(float(to_dec(c.valor_liquido)), 2) - val_target) <= 0.01:
+                return c
+        return livres[0] if len(livres) == 1 else None
+
+    for it in itens:
+        seu_num = (it.get("seu_numero") or "").strip().upper()
+        val_it = round(float(it.get("valor") or 0), 2)
+        fav_it = (it.get("favorecido") or "").strip().upper()
+
+        match_t: Optional[Titulo] = None
+        if seu_num and seu_num in by_tx:
+            match_t = _pick_match(by_tx[seu_num], val_it)
+        if not match_t and seu_num and seu_num in by_doc:
+            match_t = _pick_match(by_doc[seu_num], val_it)
+        if not match_t:
+            for cand in abertos:
+                if cand.id in usados:
+                    continue
+                val_c = round(float(to_dec(cand.valor_liquido)), 2)
+                if abs(val_c - val_it) <= 0.01:
+                    fav_c = (cand.favorecido_nome or "").strip().upper()
+                    if not fav_it or not fav_c or fav_it[:10] in fav_c or fav_c[:10] in fav_it:
+                        match_t = cand
+                        break
+
+        if not match_t:
+            nao_encontrados.append(it)
+            continue
+
+        usados.add(match_t.id)
+        st_ret = it["status_retorno"]
+        if st_ret == "LIQUIDADO":
+            dt_pg_str = it.get("data_pagamento") or date.today().isoformat()
+            dt_pg = date.fromisoformat(dt_pg_str[:10])
+            if aplicar_baixas:
+                validar_periodo_aberto(db, ctx.tenant_id, match_t.dt_competencia or match_t.dt_emissao)
+                validar_periodo_aberto(db, ctx.tenant_id, dt_pg)
+                match_t.status = "PAGO"
+                match_t.conciliado = True
+                match_t.dt_pagamento = dt_pg
+                match_t.valor_pago = to_dec(val_it)
+            baixados.append({
+                "titulo_id": match_t.id,
+                "numero_doc": match_t.numero_documento,
+                "favorecido": match_t.favorecido_nome,
+                "valor": val_it,
+                "data_pagamento": dt_pg_str,
+                "motivo": it["motivo"],
+            })
+        elif st_ret == "AGENDADO":
+            agendados.append({
+                "titulo_id": match_t.id,
+                "numero_doc": match_t.numero_documento,
+                "favorecido": match_t.favorecido_nome,
+                "valor": val_it,
+                "motivo": it["motivo"],
+            })
+        else:
+            tag_rej = f"[RETORNO CNAB REJEITADO: {it['motivo']}]"
+            if tag_rej not in (match_t.observacao or ""):
+                match_t.observacao = f"{tag_rej} {match_t.observacao or ''}".strip()
+            rejeitados.append({
+                "titulo_id": match_t.id,
+                "numero_doc": match_t.numero_documento,
+                "favorecido": match_t.favorecido_nome,
+                "valor": val_it,
+                "motivo": it["motivo"],
+            })
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "IMPORTAR_RETORNO_CNAB240",
+        "titulos",
+        arquivo.filename or "retorno.ret",
+        dados_depois={
+            "banco": parsed["banco_codigo"],
+            "baixados": len(baixados),
+            "agendados": len(agendados),
+            "rejeitados": len(rejeitados),
+            "nao_encontrados": len(nao_encontrados),
+            "aplicar_baixas": aplicar_baixas,
+        },
+        ip=extrair_ip(request),
+    )
+    db.commit()
+
+    return {
+        "success": True,
+        "banco_codigo": parsed["banco_codigo"],
+        "resumo": {
+            "total_registros": parsed["total_registros"],
+            "qtd_baixados": len(baixados),
+            "total_baixado": round(sum(x["valor"] for x in baixados), 2),
+            "qtd_agendados": len(agendados),
+            "qtd_rejeitados": len(rejeitados),
+            "qtd_nao_encontrados": len(nao_encontrados),
+        },
+        "baixados": baixados,
+        "agendados": agendados,
+        "rejeitados": rejeitados,
+        "nao_encontrados": nao_encontrados,
+    }
+
+
 @router.post("/remessa/itau-planilha-salarios")
 def compat_gerar_planilha_itau_salarios(
     req: RemessaMultibancoRequest,

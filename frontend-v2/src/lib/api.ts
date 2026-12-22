@@ -1106,3 +1106,65 @@ export async function sincronizarSefazDfe(): Promise<{ novos?: number; mensagem?
   if (!resp.ok) throw new Error(await parseError(resp));
   return resp.json();
 }
+
+// ---------- Períodos Contábeis (Trava Mensal) ----------
+export interface PeriodoContabilItem {
+  id: string;
+  ano: number;
+  mes: number;
+  competencia: string;
+  status: "ABERTO" | "FECHADO";
+  fechado_por_email?: string | null;
+  fechado_em?: string | null;
+}
+
+export async function fetchPeriodosContabeis(ano?: number): Promise<PeriodoContabilItem[]> {
+  const qs = ano ? `?ano=${ano}` : "";
+  const resp = await apiFetch(`/api/v2/periodos-contabeis${qs}`);
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const data = await resp.json();
+  return Array.isArray(data?.periodos) ? data.periodos : [];
+}
+
+export async function fecharPeriodoContabil(ano: number, mes: number): Promise<void> {
+  const resp = await apiFetch("/api/v2/periodos-contabeis/fechar", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ano, mes }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function reabrirPeriodoContabil(ano: number, mes: number): Promise<void> {
+  const resp = await apiFetch("/api/v2/periodos-contabeis/reabrir", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ano, mes }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function importarRetornoCnab240(
+  file: File,
+  aplicarBaixas = true
+): Promise<{
+  banco_codigo: string;
+  resumo: {
+    total_registros: number;
+    qtd_baixados: number;
+    total_baixado: number;
+    qtd_agendados: number;
+    qtd_rejeitados: number;
+    qtd_nao_encontrados: number;
+  };
+  rejeitados: Array<{ numero_doc: string; favorecido: string; valor: number; motivo: string }>;
+}> {
+  const fd = new FormData();
+  fd.append("arquivo", file);
+  const resp = await apiFetch(`/api/v2/erp/remessa/importar-retorno-cnab?aplicar_baixas=${aplicarBaixas ? "true" : "false"}`, {
+    method: "POST",
+    body: fd,
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
