@@ -2,6 +2,9 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   CalendarClock,
   CheckCircle2,
   Clock,
@@ -38,7 +41,20 @@ import { EditarTituloModal } from "./EditarTituloModal";
 import { MicrovixExportModal } from "./MicrovixExportModal";
 
 type TabStatus = "ABERTOS" | "PAGOS" | "TODOS";
-type SortMode = "VENC_ASC" | "VENC_DESC" | "VALOR_DESC";
+type SortMode =
+  | "VENC_ASC"
+  | "VENC_DESC"
+  | "VALOR_DESC"
+  | "VALOR_ASC"
+  | "FAV_ASC"
+  | "FAV_DESC"
+  | "DOC_ASC"
+  | "DOC_DESC"
+  | "PGTO_ASC"
+  | "PGTO_DESC"
+  | "STATUS_ASC"
+  | "STATUS_DESC";
+type SortCol = "DOC" | "FAV" | "PGTO" | "VENC" | "VALOR" | "STATUS";
 
 export function ContasAPagarView({
   tenantId,
@@ -182,6 +198,15 @@ export function ContasAPagarView({
       .sort((a, b) => {
         if (ordem === "VENC_DESC") return (b.vencimento || "").localeCompare(a.vencimento || "");
         if (ordem === "VALOR_DESC") return Number(b.valor || 0) - Number(a.valor || 0);
+        if (ordem === "VALOR_ASC") return Number(a.valor || 0) - Number(b.valor || 0);
+        if (ordem === "FAV_ASC") return (a.favorecido || "").localeCompare(b.favorecido || "", "pt-BR");
+        if (ordem === "FAV_DESC") return (b.favorecido || "").localeCompare(a.favorecido || "", "pt-BR");
+        if (ordem === "DOC_ASC") return (a.doc || "").localeCompare(b.doc || "", "pt-BR", { numeric: true });
+        if (ordem === "DOC_DESC") return (b.doc || "").localeCompare(a.doc || "", "pt-BR", { numeric: true });
+        if (ordem === "PGTO_ASC") return (a.meio_pgto || a.descricao || "").localeCompare(b.meio_pgto || b.descricao || "", "pt-BR");
+        if (ordem === "PGTO_DESC") return (b.meio_pgto || b.descricao || "").localeCompare(a.meio_pgto || a.descricao || "", "pt-BR");
+        if (ordem === "STATUS_ASC") return (a.status || "").localeCompare(b.status || "", "pt-BR");
+        if (ordem === "STATUS_DESC") return (b.status || "").localeCompare(a.status || "", "pt-BR");
         return (a.vencimento || "").localeCompare(b.vencimento || "");
       });
   }, [titulos, tab, kpiFiltro, hoje, em7Dias, fimMes, busca, meioFiltro, soNaoExportadosMicrovix, dataIni, dataFim, ordem]);
@@ -193,6 +218,40 @@ export function ContasAPagarView({
 
   const visiveis = filtrados.slice(0, 200);
   const todosVisiveisMarcados = visiveis.length > 0 && visiveis.every((t) => selecionados.has(t.id));
+
+  function toggleOrdemColuna(col: SortCol) {
+    setOrdem((atual) => {
+      if (col === "VALOR") return atual === "VALOR_DESC" ? "VALOR_ASC" : "VALOR_DESC";
+      const asc = `${col}_ASC` as SortMode;
+      const desc = `${col}_DESC` as SortMode;
+      return atual === asc ? desc : asc;
+    });
+  }
+
+  function renderSortHeader(col: SortCol, label: string, alignRight = false) {
+    const isAsc = ordem === `${col}_ASC`;
+    const isDesc = ordem === `${col}_DESC`;
+    const ativo = isAsc || isDesc;
+    return (
+      <button
+        type="button"
+        onClick={() => toggleOrdemColuna(col)}
+        className={`inline-flex items-center gap-1 uppercase tracking-wider cursor-pointer select-none transition-colors hover:text-emerald-700 ${
+          ativo ? "text-emerald-700 font-bold" : "text-slate-500 font-semibold"
+        } ${alignRight ? "justify-end w-full" : ""}`}
+        title={`Clique para ordenar por ${label}`}
+      >
+        <span>{label}</span>
+        {isAsc ? (
+          <ArrowUp className="w-3 h-3 shrink-0" />
+        ) : isDesc ? (
+          <ArrowDown className="w-3 h-3 shrink-0" />
+        ) : (
+          <ArrowUpDown className="w-3 h-3 shrink-0 opacity-40" />
+        )}
+      </button>
+    );
+  }
 
   function toggleUm(id: string) {
     setSelecionados((prev) => {
@@ -606,12 +665,12 @@ export function ContasAPagarView({
                       className="rounded border-slate-300"
                     />
                   </th>
-                  <th className="px-3 py-3">Doc / Tipo</th>
-                  <th className="px-3 py-3">Favorecido / CNPJ</th>
-                  <th className="px-3 py-3">Descrição & Pgto</th>
-                  <th className="px-3 py-3">Vencimento</th>
-                  <th className="px-3 py-3 text-right">Valor (R$)</th>
-                  <th className="px-3 py-3">Situação</th>
+                  <th className="px-3 py-3">{renderSortHeader("DOC", "Doc / Tipo")}</th>
+                  <th className="px-3 py-3">{renderSortHeader("FAV", "Favorecido / CNPJ")}</th>
+                  <th className="px-3 py-3">{renderSortHeader("PGTO", "Descrição & Pgto")}</th>
+                  <th className="px-3 py-3">{renderSortHeader("VENC", "Vencimento")}</th>
+                  <th className="px-3 py-3 text-right">{renderSortHeader("VALOR", "Valor (R$)", true)}</th>
+                  <th className="px-3 py-3">{renderSortHeader("STATUS", "Situação")}</th>
                   <th className="px-3 py-3 text-right">Ações</th>
                 </tr>
               </thead>
