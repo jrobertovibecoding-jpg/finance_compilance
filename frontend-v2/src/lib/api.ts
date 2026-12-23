@@ -1978,8 +1978,17 @@ export async function conciliarOfxReceber(payload: {
   success?: boolean;
   qtd_matches?: number;
   qtd_lotes?: number;
+  qtd_teds_pagarme?: number;
   qtd_baixados?: number;
   total_conciliado?: number;
+  pagarme?: {
+    ativo: boolean;
+    transfers_lidas: number;
+    teds_conciliadas: number;
+    payables_baixados: number;
+    total_conciliado: number;
+    erro?: string | null;
+  };
   matches?: Array<{
     titulo_id: string;
     cliente_nome?: string;

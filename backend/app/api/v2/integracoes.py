@@ -574,30 +574,45 @@ class ConciliarRepassesPagarmeIn(BaseModel):
     tolerancia_dias: int = Field(default=3, ge=0, le=15)
 
 
-@router.post("/pagarme/conciliar-repasses")
-def conciliar_repasses_pagarme_com_ofx(
-    body: ConciliarRepassesPagarmeIn,
-    request: Request,
-    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
-    db: Session = Depends(get_db),
-):
-    """Puxa as Transferências efetivas (GET /1/transfers ou /core/v5/transfers) da Pagar.me e cruza
-    no centavo com os créditos 'TED 197.BOAH' / Stone do extrato OFX, dando baixa em lote nos payables."""
+def executar_conciliacao_repasses_pagarme(
+    db: Session,
+    tenant_id: str,
+    usuario: str,
+    ip: str,
+    *,
+    dias_atras: int = 45,
+    tolerancia_valor: float = 1.0,
+    tolerancia_dias: int = 3,
+    aplicar: bool = True,
+    silencioso: bool = False,
+) -> dict[str, Any]:
+    """Motor compartilhado: cruza Transfers da Pagar.me (/1/transfers ou /core/v5/transfers)
+    com os créditos 'TED 197.BOAH' / Stone do extrato OFX e dá baixa em lote nos payables."""
     cfg = (
         db.query(IntegracaoExternaConfig)
         .filter(
-            IntegracaoExternaConfig.tenant_id == ctx.tenant_id,
+            IntegracaoExternaConfig.tenant_id == tenant_id,
             IntegracaoExternaConfig.provedor == "PAGARME",
         )
         .first()
     )
-    if not cfg or not cfg.api_key_enc:
+    if not cfg or not cfg.api_key_enc or (silencioso and not cfg.ativo):
+        if silencioso:
+            return {
+                "ativo": False,
+                "transfers_lidas": 0,
+                "teds_conciliadas": 0,
+                "payables_baixados": 0,
+                "total_conciliado": 0.0,
+                "detalhes": [],
+                "erro": None,
+            }
         raise HTTPException(status_code=400, detail="Configure a chave da Pagar.me antes de conciliar repasses.")
 
     secret = descriptografar_texto(cfg.api_key_enc).strip()
     is_v4 = _eh_pagarme_v4(secret)
     hoje = date.today()
-    dt_ini_date = hoje - timedelta(days=body.dias_atras)
+    dt_ini_date = hoje - timedelta(days=dias_atras)
 
     transfers: list[dict[str, Any]] = []
     try:
@@ -638,16 +653,36 @@ def conciliar_repasses_pagarme_com_ofx(
                 raise HTTPException(status_code=502, detail=f"Pagar.me v5 transfers HTTP {resp.status_code}: {resp.text[:200]}")
             data = resp.json() or {}
             transfers = data.get("data") or []
-    except HTTPException:
+    except HTTPException as exc:
+        if silencioso:
+            return {
+                "ativo": True,
+                "transfers_lidas": 0,
+                "teds_conciliadas": 0,
+                "payables_baixados": 0,
+                "total_conciliado": 0.0,
+                "detalhes": [],
+                "erro": str(exc.detail)[:200],
+            }
         raise
     except requests.RequestException as exc:
+        if silencioso:
+            return {
+                "ativo": True,
+                "transfers_lidas": 0,
+                "teds_conciliadas": 0,
+                "payables_baixados": 0,
+                "total_conciliado": 0.0,
+                "detalhes": [],
+                "erro": f"Falha ao consultar Pagar.me: {exc}"[:200],
+            }
         raise HTTPException(status_code=502, detail=f"Falha ao consultar transferências da Pagar.me: {exc}")
 
     # Créditos OFX não conciliados que parecem repasse Pagar.me / Banco 197 (Stone)
     creditos_ofx = (
         db.query(ExtratoTransacao)
         .filter(
-            ExtratoTransacao.tenant_id == ctx.tenant_id,
+            ExtratoTransacao.tenant_id == tenant_id,
             ExtratoTransacao.conciliado.is_(False),
             ExtratoTransacao.tipo.in_(("CREDIT", "CREDITO")),
         )
@@ -656,7 +691,7 @@ def conciliar_repasses_pagarme_com_ofx(
     payables_abertos = (
         db.query(Titulo)
         .filter(
-            Titulo.tenant_id == ctx.tenant_id,
+            Titulo.tenant_id == tenant_id,
             Titulo.tipo_movimento == "RECEBER",
             Titulo.cod_operacao == "PAGARME",
             Titulo.conciliado.is_(False),
@@ -666,8 +701,8 @@ def conciliar_repasses_pagarme_com_ofx(
         .all()
     )
 
-    tol_v = to_dec(body.tolerancia_valor)
-    tol_d = int(body.tolerancia_dias)
+    tol_v = to_dec(tolerancia_valor)
+    tol_d = int(tolerancia_dias)
     usados_tx: set[str] = set()
     usados_tit: set[str] = set()
     conciliados: list[dict[str, Any]] = []
@@ -691,7 +726,6 @@ def conciliar_repasses_pagarme_com_ofx(
         except ValueError:
             dt_tr = hoje
 
-        # Busca crédito OFX correspondente (prioriza TED 197 / PAGARME / STONE)
         melhor_tx = None
         melhor_score = None
         for tx in creditos_ofx:
@@ -715,11 +749,11 @@ def conciliar_repasses_pagarme_com_ofx(
             continue
 
         usados_tx.add(melhor_tx.id)
-        melhor_tx.conciliado = True
+        if aplicar:
+            melhor_tx.conciliado = True
         v_efetivo = abs(to_dec(melhor_tx.valor))
         total_conciliado += v_efetivo
 
-        # Dá baixa em lote nos payables PAGARME em aberto até a data do repasse
         baixados_aqui = 0
         acum_pay = Decimal("0.00")
         for tit in payables_abertos:
@@ -728,10 +762,11 @@ def conciliar_repasses_pagarme_com_ofx(
             if tit.dt_vencimento <= dt_tr + timedelta(days=1):
                 v_t = to_dec(tit.valor_liquido)
                 if acum_pay + v_t <= v_efetivo + tol_v + Decimal("5.00"):
-                    tit.status = "CONCILIADO"
-                    tit.conciliado = True
-                    tit.dt_pagamento = melhor_tx.data_movimento
-                    tit.valor_pago = v_t
+                    if aplicar:
+                        tit.status = "CONCILIADO"
+                        tit.conciliado = True
+                        tit.dt_pagamento = melhor_tx.data_movimento
+                        tit.valor_pago = v_t
                     usados_tit.add(tit.id)
                     acum_pay += v_t
                     baixados_aqui += 1
@@ -748,11 +783,11 @@ def conciliar_repasses_pagarme_com_ofx(
             "payables_baixados": baixados_aqui,
         })
 
-    if conciliados:
+    if aplicar and conciliados:
         registrar_audit_v2(
             db,
-            ctx.tenant_id,
-            ctx.usuario,
+            tenant_id,
+            usuario,
             "CONCILIAR_REPASSES_PAGARME",
             "extrato_transacoes",
             conciliados[0]["extrato_id"],
@@ -761,21 +796,56 @@ def conciliar_repasses_pagarme_com_ofx(
                 "payables_baixados": total_payables_baixados,
                 "total_conciliado": float(total_conciliado),
             },
-            ip=extrair_ip(request),
+            ip=ip,
         )
         db.commit()
 
     return {
-        "success": True,
+        "ativo": True,
         "transfers_lidas": len(transfers),
         "teds_conciliadas": len(conciliados),
         "payables_baixados": total_payables_baixados,
         "total_conciliado": float(total_conciliado),
         "detalhes": conciliados,
+        "erro": None,
+    }
+
+
+@router.post("/pagarme/conciliar-repasses")
+def conciliar_repasses_pagarme_com_ofx(
+    body: ConciliarRepassesPagarmeIn,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    """Puxa as Transferências efetivas (GET /1/transfers ou /core/v5/transfers) da Pagar.me e cruza
+    no centavo com os créditos 'TED 197.BOAH' / Stone do extrato OFX, dando baixa em lote nos payables."""
+    res = executar_conciliacao_repasses_pagarme(
+        db=db,
+        tenant_id=ctx.tenant_id,
+        usuario=ctx.usuario,
+        ip=extrair_ip(request),
+        dias_atras=body.dias_atras,
+        tolerancia_valor=body.tolerancia_valor,
+        tolerancia_dias=body.tolerancia_dias,
+        aplicar=True,
+        silencioso=False,
+    )
+    teds = res["teds_conciliadas"]
+    payables_b = res["payables_baixados"]
+    tot = res["total_conciliado"]
+    lidas = res["transfers_lidas"]
+    return {
+        "success": True,
+        "transfers_lidas": lidas,
+        "teds_conciliadas": teds,
+        "payables_baixados": payables_b,
+        "total_conciliado": tot,
+        "detalhes": res["detalhes"],
         "mensagem": (
-            f"Conciliação Pagar.me concluída: {len(conciliados)} TED(s) 197 conciliada(s) "
-            f"({total_payables_baixados} recebível(is) baixado(s), total R$ {float(total_conciliado):,.2f})."
-            if conciliados
-            else f"{len(transfers)} transferência(s) lida(s) na Pagar.me, mas nenhuma TED pendente no extrato OFX bateu nesta janela."
+            f"Conciliação Pagar.me concluída: {teds} TED(s) 197 conciliada(s) "
+            f"({payables_b} recebível(is) baixado(s), total R$ {tot:,.2f})."
+            if teds
+            else f"{lidas} transferência(s) lida(s) na Pagar.me, mas nenhuma TED pendente no extrato OFX bateu nesta janela."
         ),
     }

@@ -1417,16 +1417,37 @@ def conciliar_recebiveis_com_ofx(
         )
         db.commit()
 
+    # RODADA 3 (UNIFICADA): Se Pagar.me estiver conectada, concilia Transfers <-> TED 197.BOAH automaticamente
+    from .integracoes import executar_conciliacao_repasses_pagarme
+
+    pagarme_res = executar_conciliacao_repasses_pagarme(
+        db=db,
+        tenant_id=ctx.tenant_id,
+        usuario=ctx.usuario,
+        ip=extrair_ip(request),
+        dias_atras=45,
+        tolerancia_valor=body.tolerancia_valor,
+        tolerancia_dias=body.tolerancia_dias,
+        aplicar=body.aplicar,
+        silencioso=True,
+    )
+
+    qtd_teds_pagarme = int(pagarme_res.get("teds_conciliadas") or 0)
+    total_pagarme = float(pagarme_res.get("total_conciliado") or 0.0)
+    payables_pagarme = int(pagarme_res.get("payables_baixados") or 0)
+
     return {
         "success": True,
         "aplicado": body.aplicar,
         "qtd_matches": len(matches),
         "qtd_lotes": len(lotes_conciliados),
-        "qtd_baixados": total_baixados,
-        "total_conciliado": total_val,
+        "qtd_teds_pagarme": qtd_teds_pagarme,
+        "qtd_baixados": total_baixados + payables_pagarme,
+        "total_conciliado": round(total_val + total_pagarme, 2),
         "matches": matches,
         "lotes_conciliados": lotes_conciliados,
         "divergencias_lote": divergencias_lote[:20],
+        "pagarme": pagarme_res,
     }
 
 

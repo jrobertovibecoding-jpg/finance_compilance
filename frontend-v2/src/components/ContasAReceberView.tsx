@@ -308,17 +308,39 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
       const res = await conciliarOfxReceber({ aplicar: true, tolerancia_valor: 1.0, tolerancia_dias: 3 });
       const qtd = res.qtd_baixados ?? res.qtd_matches ?? 0;
       const lotes = res.qtd_lotes ?? 0;
+      const tedsPg = res.qtd_teds_pagarme ?? res.pagarme?.teds_conciliadas ?? 0;
       const divs = res.divergencias_lote?.length ?? 0;
-      setBanner({
-        tipo: "ok",
-        texto:
-          qtd > 0
-            ? `Conciliação OFX concluída: ${qtd} recebível(is) baixado(s) (${lotes} lote(s) Getnet/Rede N→1, total ${formatBRL(Number(res.total_conciliado || 0))})${divs > 0 ? ` • ${divs} lote(s) com diferença para revisar.` : "."}`
-            : divs > 0
-              ? `${divs} lote(s) Getnet/Rede no extrato OFX apresentaram diferença frente às vendas lançadas (verifique MDR/aluguel de maquininha).`
-              : "Nenhum crédito pendente no extrato OFX correspondeu aos recebíveis em aberto (tolerância ±3 dias / R$ 1,00).",
-      });
-      if (qtd > 0) {
+      const houveConciliacao = qtd > 0 || tedsPg > 0;
+
+      const partes: string[] = [];
+      if (tedsPg > 0) {
+        partes.push(
+          `${tedsPg} TED(s) 197 Pagar.me (${formatBRL(Number(res.pagarme?.total_conciliado || 0))})`
+        );
+      }
+      if (lotes > 0) {
+        partes.push(`${lotes} lote(s) Getnet/Rede N→1`);
+      }
+      if ((res.qtd_matches ?? 0) > 0) {
+        partes.push(`${res.qtd_matches} recebível(is) 1→1`);
+      }
+
+      let texto = "";
+      if (houveConciliacao) {
+        texto = `Conciliação OFX concluída: ${partes.join(" + ")} • Total conciliado: ${formatBRL(Number(res.total_conciliado || 0))}${divs > 0 ? ` • ${divs} lote(s) com diferença para revisar.` : "."}`;
+      } else if (divs > 0) {
+        texto = `${divs} lote(s) Getnet/Rede no extrato OFX apresentaram diferença frente às vendas lançadas (verifique MDR/aluguel de maquininha).`;
+      } else if (res.pagarme?.ativo) {
+        texto = res.pagarme.erro
+          ? `Nenhum crédito pendente no OFX bateu (Pagar.me: ${res.pagarme.erro}).`
+          : `Nenhum crédito pendente no OFX correspondeu aos recebíveis em aberto nem às ${res.pagarme.transfers_lidas} transferência(s) Pagar.me dos últimos 45 dias. (Se ainda não reimportou o OFX hoje em Bancos & Extrato, importe novamente para gravar os créditos.)`;
+      } else {
+        texto =
+          "Nenhum crédito pendente no extrato OFX correspondeu aos recebíveis em aberto (tolerância ±3 dias / R$ 1,00).";
+      }
+
+      setBanner({ tipo: "ok", texto });
+      if (houveConciliacao) {
         queryClient.invalidateQueries({ queryKey: ["receber", tenantId] });
         queryClient.invalidateQueries({ queryKey: ["cockpit-cfo", tenantId] });
       }
