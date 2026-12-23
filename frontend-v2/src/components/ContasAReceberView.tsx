@@ -16,6 +16,7 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
   const queryClient = useQueryClient();
   const [busca, setBusca] = useState("");
   const [statusTab, setStatusTab] = useState<"TODOS" | "ABERTOS" | "RECEBIDOS">("ABERTOS");
+  const [kpiFiltro, setKpiFiltro] = useState<null | "ATRASADOS" | "HOJE" | "PROX7" | "MES">(null);
   const [baixandoId, setBaixandoId] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ tipo: "ok" | "erro"; texto: string } | null>(null);
 
@@ -67,12 +68,28 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
   const kpis = data?.kpis || { atrasados: 0, qtd_atrasados: 0, hoje: 0, qtd_hoje: 0, prox_7d: 0, mes: 0 };
   const titulos = data?.titulos || [];
 
+  const hojeIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const em7Iso = useMemo(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 7);
+    return d.toISOString().slice(0, 10);
+  }, []);
+  const mesAtualPrefix = hojeIso.slice(0, 7);
+
   const filtrados = useMemo(() => {
     const q = busca.trim().toLowerCase();
     return titulos.filter((t) => {
       const isRec = t.status === "RECEBIDO";
       if (statusTab === "ABERTOS" && isRec) return false;
       if (statusTab === "RECEBIDOS" && !isRec) return false;
+      if (kpiFiltro) {
+        if (isRec) return false;
+        const venc = (t.dt_vencimento || "").slice(0, 10);
+        if (kpiFiltro === "ATRASADOS" && !(venc && venc < hojeIso)) return false;
+        if (kpiFiltro === "HOJE" && venc !== hojeIso) return false;
+        if (kpiFiltro === "PROX7" && !(venc >= hojeIso && venc <= em7Iso)) return false;
+        if (kpiFiltro === "MES" && !(venc && venc.startsWith(mesAtualPrefix))) return false;
+      }
       if (!q) return true;
       return (
         t.cliente_nome.toLowerCase().includes(q) ||
@@ -81,46 +98,102 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
         t.descricao.toLowerCase().includes(q)
       );
     });
-  }, [titulos, busca, statusTab]);
+  }, [titulos, busca, statusTab, kpiFiltro, hojeIso, em7Iso, mesAtualPrefix]);
 
   return (
     <div className="space-y-5">
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs border-l-4 border-l-red-500">
+        <button
+          type="button"
+          onClick={() => {
+            if (kpiFiltro === "ATRASADOS") setKpiFiltro(null);
+            else {
+              setStatusTab("ABERTOS");
+              setKpiFiltro("ATRASADOS");
+            }
+          }}
+          className={`text-left rounded-xl border p-4 shadow-xs border-l-4 border-l-red-500 transition-all cursor-pointer hover:shadow-sm ${
+            kpiFiltro === "ATRASADOS" ? "bg-red-50/60 border-red-300 ring-2 ring-red-400/50" : "bg-white border-slate-200"
+          }`}
+        >
           <div className="flex items-center justify-between text-xs font-semibold text-red-600 uppercase">
             <span>Em Atraso</span>
             <AlertCircle className="w-4 h-4" />
           </div>
           <div className="mt-2 text-2xl font-bold text-red-700 tabular-nums">{formatBRL(kpis.atrasados)}</div>
-          <div className="mt-1 text-xs text-slate-500">{kpis.qtd_atrasados} recebível(is)</div>
-        </div>
+          <div className="mt-1 text-xs text-slate-500">
+            {kpis.qtd_atrasados} recebível(is){kpiFiltro === "ATRASADOS" ? " • Filtro ativo" : ""}
+          </div>
+        </button>
 
-        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs border-l-4 border-l-amber-500">
+        <button
+          type="button"
+          onClick={() => {
+            if (kpiFiltro === "HOJE") setKpiFiltro(null);
+            else {
+              setStatusTab("ABERTOS");
+              setKpiFiltro("HOJE");
+            }
+          }}
+          className={`text-left rounded-xl border p-4 shadow-xs border-l-4 border-l-amber-500 transition-all cursor-pointer hover:shadow-sm ${
+            kpiFiltro === "HOJE" ? "bg-amber-50/60 border-amber-300 ring-2 ring-amber-400/50" : "bg-white border-slate-200"
+          }`}
+        >
           <div className="flex items-center justify-between text-xs font-semibold text-amber-700 uppercase">
             <span>Entra Hoje</span>
             <Clock className="w-4 h-4" />
           </div>
           <div className="mt-2 text-2xl font-bold text-amber-700 tabular-nums">{formatBRL(kpis.hoje)}</div>
-          <div className="mt-1 text-xs text-slate-500">{kpis.qtd_hoje} recebível(is)</div>
-        </div>
+          <div className="mt-1 text-xs text-slate-500">
+            {kpis.qtd_hoje} recebível(is){kpiFiltro === "HOJE" ? " • Filtro ativo" : ""}
+          </div>
+        </button>
 
-        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs border-l-4 border-l-blue-600">
+        <button
+          type="button"
+          onClick={() => {
+            if (kpiFiltro === "PROX7") setKpiFiltro(null);
+            else {
+              setStatusTab("ABERTOS");
+              setKpiFiltro("PROX7");
+            }
+          }}
+          className={`text-left rounded-xl border p-4 shadow-xs border-l-4 border-l-blue-600 transition-all cursor-pointer hover:shadow-sm ${
+            kpiFiltro === "PROX7" ? "bg-blue-50/60 border-blue-300 ring-2 ring-blue-400/50" : "bg-white border-slate-200"
+          }`}
+        >
           <div className="flex items-center justify-between text-xs font-semibold text-blue-700 uppercase">
             <span>Próximos 7 Dias</span>
             <CalendarClock className="w-4 h-4" />
           </div>
           <div className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">{formatBRL(kpis.prox_7d)}</div>
-          <div className="mt-1 text-xs text-slate-500">Previsão de caixa</div>
-        </div>
+          <div className="mt-1 text-xs text-slate-500">
+            Previsão de caixa{kpiFiltro === "PROX7" ? " • Filtro ativo" : ""}
+          </div>
+        </button>
 
-        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs border-l-4 border-l-emerald-600">
+        <button
+          type="button"
+          onClick={() => {
+            if (kpiFiltro === "MES") setKpiFiltro(null);
+            else {
+              setStatusTab("ABERTOS");
+              setKpiFiltro("MES");
+            }
+          }}
+          className={`text-left rounded-xl border p-4 shadow-xs border-l-4 border-l-emerald-600 transition-all cursor-pointer hover:shadow-sm ${
+            kpiFiltro === "MES" ? "bg-emerald-50/60 border-emerald-300 ring-2 ring-emerald-400/50" : "bg-white border-slate-200"
+          }`}
+        >
           <div className="flex items-center justify-between text-xs font-semibold text-emerald-700 uppercase">
             <span>Total do Mês</span>
             <TrendingUp className="w-4 h-4" />
           </div>
           <div className="mt-2 text-2xl font-bold text-emerald-700 tabular-nums">{formatBRL(kpis.mes)}</div>
-          <div className="mt-1 text-xs text-slate-500">Receita líquida prevista</div>
-        </div>
+          <div className="mt-1 text-xs text-slate-500">
+            Receita líquida prevista{kpiFiltro === "MES" ? " • Filtro ativo" : ""}
+          </div>
+        </button>
       </div>
 
       {banner && (
@@ -166,9 +239,14 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
             <button
               key={t}
               type="button"
-              onClick={() => setStatusTab(t)}
+              onClick={() => {
+                setStatusTab(t);
+                setKpiFiltro(null);
+              }}
               className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer ${
-                statusTab === t ? "bg-emerald-600 text-white" : "text-slate-600 hover:text-slate-900"
+                statusTab === t && !(t === "ABERTOS" && kpiFiltro)
+                  ? "bg-emerald-600 text-white"
+                  : "text-slate-600 hover:text-slate-900"
               }`}
             >
               {t === "ABERTOS" ? "A Receber" : t === "RECEBIDOS" ? "Recebidos" : "Todos"}

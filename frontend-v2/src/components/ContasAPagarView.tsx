@@ -51,6 +51,7 @@ export function ContasAPagarView({
 }) {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<TabStatus>("ABERTOS");
+  const [kpiFiltro, setKpiFiltro] = useState<null | "VENCIDOS" | "HOJE" | "PROX7" | "MES">(null);
   const [busca, setBusca] = useState("");
   const [meioFiltro, setMeioFiltro] = useState("TODOS");
   const [soNaoExportadosMicrovix, setSoNaoExportadosMicrovix] = useState(false);
@@ -160,6 +161,14 @@ export function ContasAPagarView({
         if (tab === "PAGOS" && isTituloAberto(t.status)) return false;
         if (meioFiltro !== "TODOS" && (t.meio_pgto || "") !== meioFiltro) return false;
         if (soNaoExportadosMicrovix && t.exportado_microvix_em) return false;
+        if (kpiFiltro) {
+          if (!isTituloAberto(t.status)) return false;
+          const venc = t.vencimento || "";
+          if (kpiFiltro === "VENCIDOS" && !(venc && venc < hoje)) return false;
+          if (kpiFiltro === "HOJE" && venc !== hoje) return false;
+          if (kpiFiltro === "PROX7" && !(venc > hoje && venc <= em7Dias)) return false;
+          if (kpiFiltro === "MES" && !(venc && venc <= fimMes)) return false;
+        }
         if (dataIni && (!t.vencimento || t.vencimento < dataIni)) return false;
         if (dataFim && (!t.vencimento || t.vencimento > dataFim)) return false;
         if (!q) return true;
@@ -175,7 +184,7 @@ export function ContasAPagarView({
         if (ordem === "VALOR_DESC") return Number(b.valor || 0) - Number(a.valor || 0);
         return (a.vencimento || "").localeCompare(b.vencimento || "");
       });
-  }, [titulos, tab, busca, meioFiltro, soNaoExportadosMicrovix, dataIni, dataFim, ordem]);
+  }, [titulos, tab, kpiFiltro, hoje, em7Dias, fimMes, busca, meioFiltro, soNaoExportadosMicrovix, dataIni, dataFim, ordem]);
 
   const subtotalFiltrado = useMemo(
     () => filtrados.reduce((acc, t) => acc + Number(t.valor || 0), 0),
@@ -242,43 +251,111 @@ export function ContasAPagarView({
 
   return (
     <div className="space-y-4">
-      {/* KPI Cards */}
+      {/* KPI Cards (clicáveis como filtro rápido) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs border-l-4 border-l-red-500">
+        <button
+          type="button"
+          onClick={() => {
+            if (kpiFiltro === "VENCIDOS") {
+              setKpiFiltro(null);
+            } else {
+              setTab("ABERTOS");
+              setDataIni("");
+              setDataFim("");
+              setKpiFiltro("VENCIDOS");
+            }
+          }}
+          className={`text-left rounded-xl border p-4 shadow-xs border-l-4 border-l-red-500 transition-all cursor-pointer hover:shadow-sm ${
+            kpiFiltro === "VENCIDOS" ? "bg-red-50/60 border-red-300 ring-2 ring-red-400/50" : "bg-white border-slate-200"
+          }`}
+        >
           <div className="flex items-center justify-between text-xs font-semibold text-red-600 uppercase tracking-wide">
             <span>Vencidos (Atraso)</span>
             <AlertCircle className="w-4 h-4" />
           </div>
           <div className="mt-2 text-2xl font-bold text-red-700 tabular-nums">{formatBRL(kpis.vencidosVal)}</div>
-          <div className="mt-1 text-xs text-slate-500">{kpis.vencidosQtd} conta(s)</div>
-        </div>
+          <div className="mt-1 text-xs text-slate-500">
+            {kpis.vencidosQtd} conta(s){kpiFiltro === "VENCIDOS" ? " • Filtro ativo" : ""}
+          </div>
+        </button>
 
-        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs border-l-4 border-l-amber-500">
+        <button
+          type="button"
+          onClick={() => {
+            if (kpiFiltro === "HOJE") {
+              setKpiFiltro(null);
+            } else {
+              setTab("ABERTOS");
+              setDataIni("");
+              setDataFim("");
+              setKpiFiltro("HOJE");
+            }
+          }}
+          className={`text-left rounded-xl border p-4 shadow-xs border-l-4 border-l-amber-500 transition-all cursor-pointer hover:shadow-sm ${
+            kpiFiltro === "HOJE" ? "bg-amber-50/60 border-amber-300 ring-2 ring-amber-400/50" : "bg-white border-slate-200"
+          }`}
+        >
           <div className="flex items-center justify-between text-xs font-semibold text-amber-700 uppercase tracking-wide">
             <span>Vence Hoje</span>
             <Clock className="w-4 h-4" />
           </div>
           <div className="mt-2 text-2xl font-bold text-amber-700 tabular-nums">{formatBRL(kpis.hojeVal)}</div>
-          <div className="mt-1 text-xs text-slate-500">{kpis.hojeQtd} conta(s)</div>
-        </div>
+          <div className="mt-1 text-xs text-slate-500">
+            {kpis.hojeQtd} conta(s){kpiFiltro === "HOJE" ? " • Filtro ativo" : ""}
+          </div>
+        </button>
 
-        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs border-l-4 border-l-blue-600">
+        <button
+          type="button"
+          onClick={() => {
+            if (kpiFiltro === "PROX7") {
+              setKpiFiltro(null);
+            } else {
+              setTab("ABERTOS");
+              setDataIni("");
+              setDataFim("");
+              setKpiFiltro("PROX7");
+            }
+          }}
+          className={`text-left rounded-xl border p-4 shadow-xs border-l-4 border-l-blue-600 transition-all cursor-pointer hover:shadow-sm ${
+            kpiFiltro === "PROX7" ? "bg-blue-50/60 border-blue-300 ring-2 ring-blue-400/50" : "bg-white border-slate-200"
+          }`}
+        >
           <div className="flex items-center justify-between text-xs font-semibold text-blue-700 uppercase tracking-wide">
             <span>Próximos 7 Dias</span>
             <CalendarClock className="w-4 h-4" />
           </div>
           <div className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">{formatBRL(kpis.prox7Val)}</div>
-          <div className="mt-1 text-xs text-slate-500">{kpis.prox7Qtd} conta(s)</div>
-        </div>
+          <div className="mt-1 text-xs text-slate-500">
+            {kpis.prox7Qtd} conta(s){kpiFiltro === "PROX7" ? " • Filtro ativo" : ""}
+          </div>
+        </button>
 
-        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs border-l-4 border-l-emerald-600">
+        <button
+          type="button"
+          onClick={() => {
+            if (kpiFiltro === "MES") {
+              setKpiFiltro(null);
+            } else {
+              setTab("ABERTOS");
+              setDataIni("");
+              setDataFim("");
+              setKpiFiltro("MES");
+            }
+          }}
+          className={`text-left rounded-xl border p-4 shadow-xs border-l-4 border-l-emerald-600 transition-all cursor-pointer hover:shadow-sm ${
+            kpiFiltro === "MES" ? "bg-emerald-50/60 border-emerald-300 ring-2 ring-emerald-400/50" : "bg-white border-slate-200"
+          }`}
+        >
           <div className="flex items-center justify-between text-xs font-semibold text-emerald-700 uppercase tracking-wide">
             <span>Restante do Mês</span>
             <Wallet className="w-4 h-4" />
           </div>
           <div className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">{formatBRL(kpis.mesVal)}</div>
-          <div className="mt-1 text-xs text-slate-500">{kpis.mesQtd} conta(s)</div>
-        </div>
+          <div className="mt-1 text-xs text-slate-500">
+            {kpis.mesQtd} conta(s){kpiFiltro === "MES" ? " • Filtro ativo" : ""}
+          </div>
+        </button>
       </div>
 
       {/* Filter Bar */}
@@ -287,16 +364,22 @@ export function ContasAPagarView({
           <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-lg">
             <button
               type="button"
-              onClick={() => setTab("ABERTOS")}
+              onClick={() => {
+                setTab("ABERTOS");
+                setKpiFiltro(null);
+              }}
               className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer ${
-                tab === "ABERTOS" ? "bg-emerald-600 text-white shadow-xs" : "text-slate-600 hover:text-slate-900"
+                tab === "ABERTOS" && !kpiFiltro ? "bg-emerald-600 text-white shadow-xs" : "text-slate-600 hover:text-slate-900"
               }`}
             >
               Em Aberto ({kpis.abertosQtd})
             </button>
             <button
               type="button"
-              onClick={() => setTab("PAGOS")}
+              onClick={() => {
+                setTab("PAGOS");
+                setKpiFiltro(null);
+              }}
               className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer ${
                 tab === "PAGOS" ? "bg-emerald-600 text-white shadow-xs" : "text-slate-600 hover:text-slate-900"
               }`}
@@ -305,7 +388,10 @@ export function ContasAPagarView({
             </button>
             <button
               type="button"
-              onClick={() => setTab("TODOS")}
+              onClick={() => {
+                setTab("TODOS");
+                setKpiFiltro(null);
+              }}
               className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer ${
                 tab === "TODOS" ? "bg-emerald-600 text-white shadow-xs" : "text-slate-600 hover:text-slate-900"
               }`}
