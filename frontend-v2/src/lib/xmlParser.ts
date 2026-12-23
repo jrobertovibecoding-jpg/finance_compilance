@@ -190,31 +190,52 @@ export function parseXmlFiscal(xmlText: string, fallbackDateIso: string): XmlFis
   }
 
   // NFS-e (ABRASF ou Padrão Nacional DPS/InfNFSe)
-  const prest = firstEl(doc, "PrestadorServico", "Prestador", "prest");
+  const isPadraoNacional = Boolean(firstEl(doc, "infNFSe", "infDPS"));
+  const prest = firstEl(doc, "PrestadorServico", "Prestador", "emit", "prest");
   const numeroDoc = textOf(doc, "nNFSe", "Numero", "nDPS") || "0";
   const emissaoRaw = textOf(doc, "dhEmi", "DataEmissao", "dhProc");
   const dataEmissao = emissaoRaw ? emissaoRaw.slice(0, 10) : fallbackDateIso;
-  const favorecido = textOf(prest || doc, "RazaoSocial", "xNome", "NomeFantasia");
-  const cnpj = textOf(prest || doc, "Cnpj", "CNPJ", "Cpf", "CPF");
+  const favorecido =
+    textOf(prest, "RazaoSocial", "xNome", "NomeFantasia") ||
+    textOf(doc, "RazaoSocial", "xNome", "NomeFantasia");
+  const cnpj =
+    textOf(prest, "Cnpj", "CNPJ", "Cpf", "CPF") ||
+    textOf(firstEl(doc, "prest"), "CNPJ", "CPF") ||
+    textOf(doc, "Cnpj", "CNPJ", "Cpf", "CPF");
 
-  const valores = firstEl(doc, "Valores", "ValoresNfse", "valores", "vServPrest") || doc;
-  const valorBruto = numOf(textOf(valores, "ValorServicos", "vServ", "vLiq", "ValorLiquidoNfse"));
+  const valores = firstEl(doc, "Valores", "ValoresNfse", "vServPrest", "valores") || doc;
+  const valorBruto = numOf(textOf(valores, "ValorServicos", "vServ", "vBC", "vLiq", "ValorLiquidoNfse"));
+  const valorLiqXml = numOf(textOf(doc, "ValorLiquidoNfse", "vLiq"));
   const discriminacao = textOf(doc, "Discriminacao", "xDescServ", "xServ");
 
   const impostos: XmlImpostoParsed[] = [];
-  const candidatos: Array<[string, string[]]> = [
-    ["IRRF", ["ValorIr", "vRetIRRF", "vIRRF"]],
-    ["ISS", ["ValorIssRetido", "vISSQNRet", "ValorIss"]],
-    ["PIS", ["ValorPis", "vRetPIS", "vPis"]],
-    ["COFINS", ["ValorCofins", "vRetCOFINS", "vCofins"]],
-    ["CSLL", ["ValorCsll", "vRetCSLL", "vCsll"]],
-    ["INSS", ["ValorInss", "vRetINSS", "vInss"]],
-  ];
-  const issRetidoFlag = textOf(doc, "IssRetido", "tpRetISSQN");
-  for (const [tipo, tags] of candidatos) {
-    if (tipo === "ISS" && issRetidoFlag === "2") continue; // 2 = não retido no ABRASF
-    const v = numOf(textOf(doc, ...tags));
-    if (v > 0) impostos.push({ tipo, aliquota: 0, valor: v });
+  const tpRetIssqn = textOf(doc, "tpRetISSQN"); // Padrão Nacional: 1=Não Retido, 2=Retido Tomador, 3=Retido Interm.
+  const issRetidoAbrasf = textOf(doc, "IssRetido"); // ABRASF: 1=Retido, 2=Não Retido
+  const tpRetPisCofins = textOf(doc, "tpRetPisCofins"); // Padrão Nacional: 0/2=Não Retido, 1=Retido
+
+  const semRetencaoPeloLiquido = valorBruto > 0 && valorLiqXml > 0 && Math.abs(valorBruto - valorLiqXml) <= 0.02;
+
+  if (!semRetencaoPeloLiquido) {
+    const issRetidoEfetivo = isPadraoNacional
+      ? tpRetIssqn === "2" || tpRetIssqn === "3"
+      : issRetidoAbrasf !== "2";
+
+    const pisCofinsRetido = isPadraoNacional ? tpRetPisCofins === "1" : true;
+
+    const candidatos: Array<[string, string[], boolean]> = [
+      ["IRRF", ["vRetIRRF", "ValorIr", "vIRRF"], true],
+      ["ISS", ["vISSQNRet", "ValorIssRetido", "ValorIss", "vISSQN"], issRetidoEfetivo],
+      ["PIS", ["vRetPIS", "ValorPis", "vPis"], pisCofinsRetido],
+      ["COFINS", ["vRetCOFINS", "ValorCofins", "vCofins"], pisCofinsRetido],
+      ["CSLL", ["vRetCSLL", "ValorCsll", "vCsll"], isPadraoNacional ? Boolean(textOf(doc, "vRetCSLL")) : true],
+      ["INSS", ["vRetINSS", "ValorInss", "vInss"], isPadraoNacional ? Boolean(textOf(doc, "vRetINSS")) : true],
+    ];
+
+    for (const [tipo, tags, permitido] of candidatos) {
+      if (!permitido) continue;
+      const v = numOf(textOf(doc, ...tags));
+      if (v > 0) impostos.push({ tipo, aliquota: 0, valor: v });
+    }
   }
 
   return {
