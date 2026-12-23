@@ -2,13 +2,25 @@ import { useState } from "react";
 import {
   AlertTriangle,
   ArrowLeftRight,
+  Ban,
   CheckCircle2,
   Landmark,
+  Plus,
   RefreshCw,
   X,
 } from "lucide-react";
-import type { ConciliarOfxReceberResponse } from "../lib/api";
+import {
+  ignorarCreditoOfxReceber,
+  lancarCreditoOfxReceber,
+  type ConciliarOfxReceberResponse,
+} from "../lib/api";
 import { formatBRL, formatDateBR } from "../lib/format";
+
+interface CentroCustoOpt {
+  id: string;
+  codigo: string;
+  nome: string;
+}
 
 interface Props {
   open: boolean;
@@ -16,9 +28,11 @@ interface Props {
   confirmando: boolean;
   dados: ConciliarOfxReceberResponse | null;
   erro: string | null;
+  centrosCusto: CentroCustoOpt[];
   onClose: () => void;
   onAtualizar: () => void;
   onConfirmar: () => void;
+  onResolvidoCredito: (msg: string) => void;
 }
 
 type AbaModal = "BATIMENTOS" | "OFX_PENDENTES" | "REPASSES_PAGARME";
@@ -29,11 +43,19 @@ export function ConciliacaoReceberModal({
   confirmando,
   dados,
   erro,
+  centrosCusto,
   onClose,
   onAtualizar,
   onConfirmar,
+  onResolvidoCredito,
 }: Props) {
   const [aba, setAba] = useState<AbaModal>("BATIMENTOS");
+  const [mostrarIntercompany, setMostrarIntercompany] = useState(false);
+  const [lancandoId, setLancandoId] = useState<string | null>(null);
+  const [formaLanc, setFormaLanc] = useState("DINHEIRO");
+  const [ccLanc, setCcLanc] = useState("");
+  const [salvandoCredId, setSalvandoCredId] = useState<string | null>(null);
+  const [erroAcao, setErroAcao] = useState<string | null>(null);
 
   if (!open) return null;
 
@@ -41,12 +63,48 @@ export function ConciliacaoReceberModal({
   const lotes = dados?.lotes_conciliados || [];
   const matches1x1 = dados?.matches || [];
   const divergencias = dados?.divergencias_lote || [];
-  const creditosPendentes = dados?.creditos_ofx_pendentes || [];
+  const todosCreditosPendentes = dados?.creditos_ofx_pendentes || [];
+  const creditosReais = todosCreditosPendentes.filter((c) => !c.intercompany);
+  const qtdIntercompany = todosCreditosPendentes.length - creditosReais.length;
+  const creditosVisiveis = mostrarIntercompany ? todosCreditosPendentes : creditosReais;
   const transfersLista = dados?.pagarme?.transfers_lista || [];
 
   const totalItensMatch = tedsPagarme.length + lotes.length + matches1x1.length;
   const totalValorMatch = Number(dados?.total_conciliado || 0);
   const jaAplicado = Boolean(dados?.aplicado);
+
+  async function handleConfirmarLancamento(txId: string, memo: string, valor: number) {
+    setSalvandoCredId(txId);
+    setErroAcao(null);
+    try {
+      await lancarCreditoOfxReceber(txId, {
+        forma_pgto: formaLanc,
+        canal_origem: formaLanc === "DINHEIRO" ? "DEPOSITO_ESPECIE" : "LOJA",
+        centro_custo_id: ccLanc || undefined,
+        descricao: memo || `Crédito OFX (${formaLanc})`,
+      });
+      setLancandoId(null);
+      onResolvidoCredito(`Crédito OFX de ${formatBRL(valor)} lançado e conciliado como ${formaLanc}.`);
+    } catch (e) {
+      setErroAcao(e instanceof Error ? e.message : "Erro ao lançar crédito OFX.");
+    } finally {
+      setSalvandoCredId(null);
+    }
+  }
+
+  async function handleIgnorarCredito(txId: string, memo: string, valor: number) {
+    if (!window.confirm(`Ignorar "${memo || "Crédito OFX"}" (${formatBRL(valor)}) sem gerar receita na DRE?`)) return;
+    setSalvandoCredId(txId);
+    setErroAcao(null);
+    try {
+      await ignorarCreditoOfxReceber(txId);
+      onResolvidoCredito(`Lançamento OFX de ${formatBRL(valor)} marcado como ignorado (não-venda).`);
+    } catch (e) {
+      setErroAcao(e instanceof Error ? e.message : "Erro ao ignorar lançamento OFX.");
+    } finally {
+      setSalvandoCredId(null);
+    }
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[1px] p-4">
@@ -92,10 +150,11 @@ export function ConciliacaoReceberModal({
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
             <div className="text-[10px] font-bold uppercase text-slate-500">Créditos Pendentes no OFX</div>
             <div className="text-base font-extrabold text-slate-900 tabular-nums mt-0.5">
-              {creditosPendentes.length} lançamento(s)
+              {creditosReais.length} lançamento(s)
             </div>
             <div className="text-[10px] text-slate-500">
-              {formatBRL(creditosPendentes.reduce((acc, c) => acc + Number(c.valor || 0), 0))} aguardando vínculo
+              {formatBRL(creditosReais.reduce((acc, c) => acc + Number(c.valor || 0), 0))} aguardando ação
+              {qtdIntercompany > 0 ? ` (+${qtdIntercompany} intercompany ocultos)` : ""}
             </div>
           </div>
 
@@ -136,7 +195,7 @@ export function ConciliacaoReceberModal({
                 : "border-transparent text-slate-500 hover:text-slate-800"
             }`}
           >
-            Créditos no OFX Pendentes ({creditosPendentes.length})
+            Créditos no OFX Pendentes ({creditosReais.length})
           </button>
           <button
             type="button"
@@ -153,9 +212,9 @@ export function ConciliacaoReceberModal({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4 bg-slate-50/40">
-          {erro && (
+          {(erro || erroAcao) && (
             <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700 font-medium">
-              {erro}
+              {erro || erroAcao}
             </div>
           )}
 
@@ -182,9 +241,9 @@ export function ConciliacaoReceberModal({
                     Nenhum batimento encontrado nesta janela (±3 dias / R$ 1,00)
                   </p>
                   <p className="text-xs text-slate-500 max-w-lg mx-auto">
-                    {creditosPendentes.length === 0
+                    {creditosReais.length === 0
                       ? "Não há créditos pendentes no extrato OFX. Vá em Bancos & Extrato e importe o arquivo .OFX do Itaú para carregar os depósitos (TED 197.BOAH, GETNET, REDE, PIX)."
-                      : `Existem ${creditosPendentes.length} crédito(s) no OFX e ${transfersLista.length} repasse(s) Pagar.me — clique nas outras abas acima para comparar datas e valores lado a lado.`}
+                      : `Existem ${creditosReais.length} crédito(s) no OFX e ${transfersLista.length} repasse(s) Pagar.me — clique nas outras abas acima para comparar datas e valores lado a lado.`}
                   </p>
                 </div>
               ) : (
@@ -224,9 +283,9 @@ export function ConciliacaoReceberModal({
                             </div>
                           </td>
                           <td className="px-3.5 py-2.5 text-right font-semibold text-slate-800 tabular-nums whitespace-nowrap">
-                            {formatBRL(t.valor_liquido ?? t.valor_transfer)}
+                            {formatBRL(t.valor_transfer)}
                           </td>
-                          <td className="px-3.5 py-2.5 text-right tabular-nums whitespace-nowrap text-slate-600">
+                          <td className="px-3.5 py-2.5 text-right tabular-nums whitespace-nowrap text-emerald-700 font-semibold">
                             {formatBRL(t.diferenca ?? 0)}
                           </td>
                         </tr>
@@ -313,51 +372,147 @@ export function ConciliacaoReceberModal({
               )}
             </>
           ) : aba === "OFX_PENDENTES" ? (
-            creditosPendentes.length === 0 ? (
-              <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
-                Nenhum crédito pendente encontrado no extrato OFX. Importe o arquivo <strong>.OFX</strong> da conta Itaú em{" "}
-                <strong>Bancos & Extrato</strong>.
-              </div>
-            ) : (
-              <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-slate-100 border-b border-slate-200 text-[10px] uppercase text-slate-600">
-                      <th className="px-3.5 py-2.5">Data</th>
-                      <th className="px-3.5 py-2.5">Histórico do Banco (OFX)</th>
-                      <th className="px-3.5 py-2.5">Classificação</th>
-                      <th className="px-3.5 py-2.5 text-right">Valor Crédito (R$)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {creditosPendentes.map((c) => (
-                      <tr key={c.id} className="hover:bg-slate-50">
-                        <td className="px-3.5 py-2 tabular-nums whitespace-nowrap text-slate-700">
-                          {formatDateBR(c.data_movimento)}
-                        </td>
-                        <td className="px-3.5 py-2 font-medium text-slate-900">{c.memo || "—"}</td>
-                        <td className="px-3.5 py-2">
-                          {c.intercompany ? (
-                            <span className="rounded-full bg-slate-100 text-slate-600 border border-slate-200 px-2 py-0.5 text-[10px] font-semibold">
-                              Intercompany (ignorado)
-                            </span>
-                          ) : c.adquirente_detectado ? (
-                            <span className="rounded-full bg-blue-50 text-blue-700 border border-blue-200 px-2 py-0.5 text-[10px] font-semibold">
-                              {c.adquirente_detectado}
-                            </span>
-                          ) : (
-                            <span className="text-[11px] text-slate-400">Crédito geral</span>
-                          )}
-                        </td>
-                        <td className="px-3.5 py-2 text-right font-bold text-emerald-700 tabular-nums whitespace-nowrap">
-                          {formatBRL(c.valor)}
-                        </td>
+            <div className="space-y-3">
+              {qtdIntercompany > 0 && (
+                <div className="flex items-center justify-between text-[11px] text-slate-500 px-1">
+                  <span>
+                    Transferências intercompany entre filiais e Matriz (<strong>{qtdIntercompany}</strong>) ficam ocultas por padrão.
+                  </span>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer select-none font-semibold text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={mostrarIntercompany}
+                      onChange={(e) => setMostrarIntercompany(e.target.checked)}
+                      className="rounded border-slate-300 text-emerald-600"
+                    />
+                    <span>Mostrar Intercompany ({qtdIntercompany})</span>
+                  </label>
+                </div>
+              )}
+
+              {creditosVisiveis.length === 0 ? (
+                <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
+                  Nenhum crédito pendente encontrado no extrato OFX. Importe o arquivo <strong>.OFX</strong> da conta Itaú em{" "}
+                  <strong>Bancos & Extrato</strong>.
+                </div>
+              ) : (
+                <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-100 border-b border-slate-200 text-[10px] uppercase text-slate-600">
+                        <th className="px-3.5 py-2.5">Data</th>
+                        <th className="px-3.5 py-2.5">Histórico do Banco (OFX)</th>
+                        <th className="px-3.5 py-2.5">Classificação</th>
+                        <th className="px-3.5 py-2.5 text-right">Valor (R$)</th>
+                        <th className="px-3.5 py-2.5 text-right">Ações</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {creditosVisiveis.map((c) => {
+                        const editando = lancandoId === c.id;
+                        const ocup = salvandoCredId === c.id;
+                        return (
+                          <tr key={c.id} className="hover:bg-slate-50">
+                            <td className="px-3.5 py-2 tabular-nums whitespace-nowrap text-slate-700 align-top">
+                              {formatDateBR(c.data_movimento)}
+                            </td>
+                            <td className="px-3.5 py-2 font-medium text-slate-900 align-top">
+                              <div>{c.memo || "—"}</div>
+                              {editando && (
+                                <div className="mt-2 p-2.5 rounded-lg bg-emerald-50/70 border border-emerald-200 flex flex-wrap items-center gap-2">
+                                  <select
+                                    value={formaLanc}
+                                    onChange={(e) => setFormaLanc(e.target.value)}
+                                    className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px]"
+                                  >
+                                    <option value="DINHEIRO">Dinheiro (Espécie)</option>
+                                    <option value="PIX">PIX Recebido</option>
+                                    <option value="CARTAO_CREDITO">Cartão Crédito</option>
+                                    <option value="CARTAO_DEBITO">Cartão Débito</option>
+                                  </select>
+                                  <select
+                                    value={ccLanc}
+                                    onChange={(e) => setCcLanc(e.target.value)}
+                                    className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] max-w-[200px]"
+                                  >
+                                    <option value="">Loja / Centro de Custo (Geral)</option>
+                                    {centrosCusto.map((cc) => (
+                                      <option key={cc.id} value={cc.id}>
+                                        {cc.codigo ? `${cc.codigo} - ` : ""}
+                                        {cc.nome}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <button
+                                    type="button"
+                                    disabled={ocup}
+                                    onClick={() => handleConfirmarLancamento(c.id, c.memo, c.valor)}
+                                    className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                                  >
+                                    {ocup ? "Salvando..." : "Confirmar"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setLancandoId(null)}
+                                    className="px-2 py-1 rounded border border-slate-200 bg-white text-slate-600 text-[11px] cursor-pointer"
+                                  >
+                                    Cancelar
+                                  </button>
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-3.5 py-2 align-top">
+                              {c.intercompany ? (
+                                <span className="rounded-full bg-slate-100 text-slate-600 border border-slate-200 px-2 py-0.5 text-[10px] font-semibold">
+                                  Intercompany
+                                </span>
+                              ) : c.adquirente_detectado ? (
+                                <span className="rounded-full bg-blue-50 text-blue-700 border border-blue-200 px-2 py-0.5 text-[10px] font-semibold">
+                                  {c.adquirente_detectado}
+                                </span>
+                              ) : (
+                                <span className="text-[11px] text-slate-400">Depósito / Crédito</span>
+                              )}
+                            </td>
+                            <td className="px-3.5 py-2 text-right font-bold text-emerald-700 tabular-nums whitespace-nowrap align-top">
+                              {formatBRL(c.valor)}
+                            </td>
+                            <td className="px-3.5 py-2 text-right whitespace-nowrap align-top">
+                              {!c.intercompany && !editando && (
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={ocup}
+                                    onClick={() => {
+                                      setLancandoId(c.id);
+                                      setFormaLanc(c.memo.toUpperCase().includes("PIX") ? "PIX" : "DINHEIRO");
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-semibold cursor-pointer"
+                                  >
+                                    <Plus className="w-3 h-3" />
+                                    <span>Lançar</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={ocup}
+                                    onClick={() => handleIgnorarCredito(c.id, c.memo, c.valor)}
+                                    title="Ignorar (transferência ou aporte que não é venda)"
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 text-[11px] font-semibold cursor-pointer"
+                                  >
+                                    <Ban className="w-3 h-3" />
+                                    <span>Ignorar</span>
+                                  </button>
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
           ) : transfersLista.length === 0 ? (
             <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
               Nenhuma transferência Pagar.me encontrada nos últimos 45 dias.

@@ -831,16 +831,17 @@ def executar_conciliacao_repasses_pagarme(
                     tit_p.observacao = f"{tit_p.observacao or ''} {tag_ofx}".strip()[:500]
 
         total_payables_baixados += baixados_aqui
+        val_esperado_ted = val_bruto_tr if abs(v_efetivo - val_bruto_tr) <= abs(v_efetivo - val_liq_tr) else val_liq_tr
         item_conc = {
             "transfer_id": tr_id_str,
             "data_transfer": dt_tr.isoformat(),
-            "valor_transfer": float(val_bruto_tr),
+            "valor_transfer": float(val_esperado_ted),
             "valor_liquido": float(val_liq_tr),
             "extrato_id": melhor_tx.id,
             "data_extrato": melhor_tx.data_movimento.isoformat(),
             "memo_extrato": melhor_tx.memo or "",
             "valor_extrato": float(v_efetivo),
-            "diferenca": round(float(v_efetivo - val_liq_tr), 2),
+            "diferenca": round(float(v_efetivo - val_esperado_ted), 2),
             "payables_baixados": baixados_aqui,
         }
         conciliados.append(item_conc)

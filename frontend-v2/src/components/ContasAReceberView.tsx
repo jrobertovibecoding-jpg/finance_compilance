@@ -132,7 +132,7 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
   const { data: centrosCusto = [] } = useQuery({
     queryKey: ["centros-custo", tenantId],
     queryFn: fetchCentrosCusto,
-    enabled: modalNovoOpen || modalAdqOpen,
+    enabled: modalNovoOpen || modalAdqOpen || modalOfxOpen,
     staleTime: 120_000,
   });
 
@@ -1286,9 +1286,16 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
         confirmando={confirmandoOfx}
         dados={ofxEspelho}
         erro={ofxErro}
+        centrosCusto={centrosCusto}
         onClose={() => setModalOfxOpen(false)}
         onAtualizar={handleConciliarOfx}
         onConfirmar={handleConfirmarConciliacaoOfx}
+        onResolvidoCredito={(msg) => {
+          setBanner({ tipo: "ok", texto: msg });
+          queryClient.invalidateQueries({ queryKey: ["receber", tenantId] });
+          queryClient.invalidateQueries({ queryKey: ["cockpit-cfo", tenantId] });
+          handleConciliarOfx();
+        }}
       />
     </div>
   );

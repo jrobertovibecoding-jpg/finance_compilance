@@ -2067,6 +2067,31 @@ export async function conciliarOfxReceber(payload: {
   return resp.json();
 }
 
+export async function lancarCreditoOfxReceber(
+  extratoTxId: string,
+  payload: {
+    forma_pgto: string;
+    canal_origem: string;
+    centro_custo_id?: string;
+    descricao?: string;
+  }
+): Promise<{ success: boolean; titulo_id: string; valor: number }> {
+  const resp = await apiFetch(`/api/v2/receber/ofx-credito/${encodeURIComponent(extratoTxId)}/lancar`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function ignorarCreditoOfxReceber(extratoTxId: string): Promise<void> {
+  const resp = await apiFetch(`/api/v2/receber/ofx-credito/${encodeURIComponent(extratoTxId)}/ignorar`, {
+    method: "POST",
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
 export interface IntegracaoItem {
   provedor: "PAGARME" | "GETNET" | "SEFAZ_A1" | "VNDA" | string;
   nome: string;

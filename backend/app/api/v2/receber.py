@@ -1331,12 +1331,13 @@ def conciliar_recebiveis_com_ofx(
                     tit.observacao = f"{tit.observacao or ''} {tag_ofx}".strip()[:500]
                 melhor_tx.conciliado = True
 
-    # RODADA 2: Match em Lote N -> 1 (Getnet / Rede / Pagar.me: N vendas líquidas == 1 depósito cheio por bandeira/modalidade/data)
+    # RODADA 2: Match em Lote N -> 1 (Getnet / Rede / Cielo / PagSeguro: N vendas líquidas == 1 depósito cheio por bandeira/modalidade/data)
+    # Pagar.me é tratado na Rodada 3 pelo motor exato de Transfers <-> TED 197.BOAH.
     for tx in creditos_validos:
         if tx.id in usados_tx:
             continue
         meta = _parse_memo_adquirente(tx.memo or "")
-        if not meta["adquirente"]:
+        if not meta["adquirente"] or meta["adquirente"] == "PAGARME":
             continue
         v_tx = abs(to_dec(tx.valor))
         candidatos = []
@@ -1473,6 +1474,131 @@ def conciliar_recebiveis_com_ofx(
         "pagarme": pagarme_res,
         "creditos_ofx_pendentes": creditos_pendentes_out,
     }
+
+
+class LancarCreditoOfxIn(BaseModel):
+    forma_pgto: str = Field(default="DINHEIRO", max_length=30)
+    canal_origem: str = Field(default="LOJA", max_length=40)
+    centro_custo_id: Optional[str] = None
+    descricao: Optional[str] = Field(default=None, max_length=280)
+
+
+@router.post("/ofx-credito/{extrato_tx_id}/lancar")
+def lancar_credito_ofx_como_recebivel(
+    extrato_tx_id: str,
+    body: LancarCreditoOfxIn,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    """Cria e já concilia um recebível a partir de um crédito pendente do extrato OFX (ex: depósito em espécie ou PIX)."""
+    from ...db.models import ExtratoTransacao
+
+    tx = (
+        db.query(ExtratoTransacao)
+        .filter(
+            ExtratoTransacao.id == extrato_tx_id,
+            ExtratoTransacao.tenant_id == ctx.tenant_id,
+        )
+        .with_for_update()
+        .first()
+    )
+    if not tx:
+        raise HTTPException(status_code=404, detail="Lançamento OFX não encontrado.")
+    if tx.conciliado:
+        raise HTTPException(status_code=409, detail="Este lançamento OFX já está conciliado.")
+
+    emp = db.query(Empresa).filter(Empresa.tenant_id == ctx.tenant_id, Empresa.ativo.is_(True)).first()
+    if not emp:
+        raise HTTPException(status_code=400, detail="Nenhuma empresa ativa encontrada.")
+    pc_id = _obter_ou_criar_pc_receita(db, ctx.tenant_id)
+
+    v_ext = abs(to_dec(tx.valor))
+    dt_mov = tx.data_movimento or date.today()
+    validar_periodo_aberto(db, ctx.tenant_id, dt_mov)
+
+    memo_limpo = (tx.memo or "Crédito OFX").replace("|", " ").strip()[:60]
+    tag_ofx = f"[OFX|dt={dt_mov.isoformat()}|val={float(v_ext):.2f}|memo={memo_limpo}]"
+    forma_u = (body.forma_pgto or "DINHEIRO").strip().upper()[:30]
+    canal_u = (body.canal_origem or "LOJA").strip().upper()[:40]
+    desc = (body.descricao or f"{memo_limpo} ({forma_u})").strip()[:280]
+
+    tit = Titulo(
+        tenant_id=ctx.tenant_id,
+        empresa_id=emp.id,
+        plano_conta_id=pc_id,
+        centro_custo_id=body.centro_custo_id or None,
+        tipo_movimento="RECEBER",
+        tipo_documento="RECEBIVEL",
+        numero_documento=f"OFX-{dt_mov.strftime('%Y%m%d')}-{tx.id[:6].upper()}"[:60],
+        favorecido_nome=desc[:200],
+        dt_emissao=dt_mov,
+        dt_competencia=dt_mov,
+        dt_vencimento=dt_mov,
+        dt_pagamento=dt_mov,
+        valor_bruto=v_ext,
+        desconto=Decimal("0.00"),
+        valor_liquido=v_ext,
+        valor_pago=v_ext,
+        forma_pgto=forma_u,
+        cod_operacao=canal_u,
+        descricao=desc,
+        observacao=f"Lançado via Espelho OFX {tag_ofx}"[:500],
+        status="CONCILIADO",
+        conciliado=True,
+    )
+    db.add(tit)
+    tx.conciliado = True
+    db.flush()
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "LANCAR_CREDITO_OFX_RECEBER",
+        "titulos",
+        tit.id,
+        dados_depois={"extrato_tx_id": tx.id, "valor": float(v_ext), "forma_pgto": forma_u},
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    return {"success": True, "titulo_id": tit.id, "valor": float(v_ext)}
+
+
+@router.post("/ofx-credito/{extrato_tx_id}/ignorar")
+def ignorar_credito_ofx_nao_venda(
+    extrato_tx_id: str,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    """Marca um crédito do OFX (transferência entre contas, aporte, estorno) como conciliado sem gerar receita na DRE."""
+    from ...db.models import ExtratoTransacao
+
+    tx = (
+        db.query(ExtratoTransacao)
+        .filter(
+            ExtratoTransacao.id == extrato_tx_id,
+            ExtratoTransacao.tenant_id == ctx.tenant_id,
+        )
+        .with_for_update()
+        .first()
+    )
+    if not tx:
+        raise HTTPException(status_code=404, detail="Lançamento OFX não encontrado.")
+    tx.conciliado = True
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "IGNORAR_CREDITO_OFX_NAO_VENDA",
+        "extrato_transacoes",
+        tx.id,
+        dados_depois={"memo": tx.memo, "valor": float(abs(to_dec(tx.valor)))},
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    return {"success": True, "extrato_tx_id": tx.id}
 
 
 @router.post("/auditar-cartoes")
