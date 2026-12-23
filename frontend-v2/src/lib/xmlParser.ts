@@ -19,6 +19,10 @@ export interface XmlFiscalParsed {
   cnpj: string;
   valor_bruto: number;
   descricao: string;
+  cfop_principal?: string;
+  eh_faccao?: boolean;
+  qtd_pecas?: number;
+  nf_remessa_ref?: string;
   impostos: XmlImpostoParsed[];
   parcelas: XmlParcelaParsed[];
 }
@@ -140,12 +144,23 @@ export function parseXmlFiscal(xmlText: string, fallbackDateIso: string): XmlFis
 
     const prods: string[] = [];
     const dets = infNFe.getElementsByTagName("det");
-    for (let i = 0; i < Math.min(dets.length, 3); i++) {
+    let cfopPrincipal = "";
+    let qtdPecas = 0;
+    for (let i = 0; i < dets.length; i++) {
       const xp = textOf(dets[i], "xProd");
-      if (xp) prods.push(xp);
+      const cf = textOf(dets[i], "CFOP");
+      if (!cfopPrincipal && cf) cfopPrincipal = cf;
+      if (i < 3 && xp) prods.push(xp);
+      if (/^(1124|2124|5124|6124)$/.test(cf)) {
+        qtdPecas += numOf(textOf(dets[i], "qCom"));
+      }
     }
     const extra = dets.length > 3 ? ` (+${dets.length - 3} itens)` : "";
     const descricao = prods.length ? `Ref. NF-e ${numeroDoc}: ${prods.join("; ")}${extra}` : `NF-e ${numeroDoc}`;
+    const ehFaccao = /^(1124|2124|5124|6124)$/.test(cfopPrincipal);
+    const infCpl = textOf(infNFe, "infCpl");
+    const mRef = infCpl.match(/(?:REMESSA|5901|NF[\s\-]*E?)\s*(?:N[º°.]?\s*)?(\d{4,9})/i);
+    const nfRemessaRef = mRef ? mRef[1] : "";
 
     const parcelas: XmlParcelaParsed[] = [];
     const dups = infNFe.getElementsByTagName("dup");
@@ -165,6 +180,10 @@ export function parseXmlFiscal(xmlText: string, fallbackDateIso: string): XmlFis
       cnpj,
       valor_bruto: valorBruto,
       descricao,
+      cfop_principal: cfopPrincipal,
+      eh_faccao: ehFaccao,
+      qtd_pecas: qtdPecas > 0 ? qtdPecas : undefined,
+      nf_remessa_ref: nfRemessaRef || undefined,
       impostos: [],
       parcelas,
     };

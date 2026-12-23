@@ -76,11 +76,23 @@ export interface DocumentoEntradaPayload {
   historico?: string;
   ccusto?: string;
   categoria_dre?: string;
+  cod_operacao?: string;
   forma_pgto?: string;
   linha_dig?: string;
   pix_chave?: string;
   modo_retencao_parcelas?: "PRIMEIRA" | "PROPORCIONAL";
   impostos?: Array<{ tipo: string; aliquota?: number; valor: number }>;
+  itens?: Array<{
+    numero_item?: number;
+    codigo_produto?: string;
+    descricao: string;
+    ncm?: string;
+    cfop?: string;
+    unidade?: string;
+    quantidade: number;
+    valor_unitario: number;
+    valor_total: number;
+  }>;
   parcelas?: Array<{ numero?: string; vencimento: string; valor: number }>;
 }
 

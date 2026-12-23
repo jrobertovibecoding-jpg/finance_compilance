@@ -104,11 +104,11 @@ export function FaccaoView({ tenantId }: { tenantId: string }) {
       setBanner({ tipo: "erro", texto: "Informe a oficina/faccionista, quantidade de peças e valor por peça." });
       return;
     }
-    const tagBi = `[FACCAO modelo="${modelo.trim() || "Geral"}" pecas=${pecasNum} mo=${vlrPecaNum.toFixed(2)} mp=${vlrMpNum.toFixed(2)} nf5901="${numeroNf.trim()}"]`;
+    const tagBi = `[FACCAO|modelo=${modelo.trim() || "Geral"}|pecas=${pecasNum}|mo=${vlrPecaNum.toFixed(2)}|mp=${vlrMpNum.toFixed(2)}|nf5901=${numeroNf.trim()}]`;
     const desc = `Facção ${modelo.trim() || "Produção"} — ${pecasNum} pçs × ${formatBRL(vlrPecaNum)}${numeroNf ? ` (Remessa ${numeroNf})` : ""}${obs ? ` • ${obs}` : ""}`;
     lancarMut.mutate({
       tipo_doc: "FACCAO_ROMANEIO",
-      numero_doc: numeroNf.trim() || `FAC-${Date.now().toString().slice(-6)}`,
+      numero_doc: numeroNf.trim() ? `ROM-${numeroNf.trim()}` : `ROM-${Date.now().toString().slice(-6)}`,
       favorecido: oficina.trim(),
       cnpj: cnpjOficina.replace(/\D/g, "") || "00000000000000",
       data_emissao: hoje,
@@ -117,8 +117,24 @@ export function FaccaoView({ tenantId }: { tenantId: string }) {
       descricao: desc.slice(0, 260),
       historico: `${desc} ${tagBi}`.slice(0, 480),
       ccusto: "12111 - Faccionista - Mão de Obra",
+      categoria_dre: "CMV_PRODUCAO",
+      cod_operacao: "1.124 - Industrialização efetuada por outra empresa",
       forma_pgto: formaPgto,
       pix_chave: formaPgto === "PIX" ? pixChave.trim() : "",
+      itens:
+        pecasNum > 0
+          ? [
+              {
+                numero_item: 1,
+                descricao: modelo.trim() || "Mão de Obra Facção",
+                cfop: "1124",
+                unidade: "PC",
+                quantidade: pecasNum,
+                valor_unitario: vlrPecaNum,
+                valor_total: totalMaoObra,
+              },
+            ]
+          : undefined,
     });
   }
 
