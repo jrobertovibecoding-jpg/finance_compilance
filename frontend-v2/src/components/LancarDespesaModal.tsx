@@ -25,6 +25,7 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
   const [valorBruto, setValorBruto] = useState("");
   const [formaPgto, setFormaPgto] = useState("PIX");
   const [ccusto, setCcusto] = useState("Geral");
+  const [categoriaDre, setCategoriaDre] = useState("AUTO");
   const [descricao, setDescricao] = useState("");
   const [pixOuBarras, setPixOuBarras] = useState("");
   const [modoRetencao, setModoRetencao] = useState<"PROPORCIONAL" | "PRIMEIRA">("PROPORCIONAL");
@@ -48,6 +49,7 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
       setFavorecido("");
       setCnpj("");
       setValorBruto("");
+      setCategoriaDre("AUTO");
       setDescricao("");
       setPixOuBarras("");
       setImpostos([]);
@@ -72,6 +74,7 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
       if (cancelado || !mem.encontrado) return;
       if (mem.favorecido && !favorecido.trim()) setFavorecido(mem.favorecido);
       if (mem.ccusto && (ccusto === "Geral" || !ccusto.trim())) setCcusto(mem.ccusto);
+      if (mem.categoria_dre && categoriaDre === "AUTO") setCategoriaDre(mem.categoria_dre);
       if (mem.forma_pgto) setFormaPgto(mem.forma_pgto);
       if (mem.pix_chave && !pixOuBarras.trim()) setPixOuBarras(mem.pix_chave);
       setMemoriaInfo(
@@ -146,6 +149,7 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
       descricao: descricao.trim(),
       historico: descricao.trim(),
       ccusto: ccusto.trim() || "Geral",
+      categoria_dre: categoriaDre !== "AUTO" ? categoriaDre : undefined,
       forma_pgto: formaPgto,
       linha_dig: isBoleto ? pixOuBarras.trim() : "",
       pix_chave: !isBoleto ? pixOuBarras.trim() : "",
@@ -279,7 +283,7 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
             <div>
               <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">Valor Bruto (R$)</label>
               <input
@@ -329,6 +333,24 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
                 />
               )}
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">Linha DRE (Margem)</label>
+              <select
+                value={categoriaDre}
+                onChange={(e) => setCategoriaDre(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+              >
+                <option value="AUTO">Automático (pelo CC)</option>
+                <option value="CMV_PRODUCAO">CMV / Produção / Facção</option>
+                <option value="DEDUCOES_IMPOSTOS">Impostos s/ Vendas</option>
+                <option value="VARIAVEIS_VENDAS">Despesa Variável / Vendas</option>
+                <option value="PESSOAL_FIXO">Pessoal & Folha</option>
+                <option value="FIXAS_OPERACIONAIS">Despesa Fixa / Adm.</option>
+                <option value="FINANCEIRAS">Financeira / Bancária</option>
+                <option value="INVESTIMENTOS">Investimento / CAPEX</option>
+                <option value="RETIRADA_SOCIOS">Retirada de Sócios</option>
+              </select>
             </div>
           </div>
 

@@ -20,13 +20,30 @@ export interface AuthSession {
   workspaces: TenantInfo[];
 }
 
+export interface TituloItemCompat {
+  id: string;
+  numero_item?: number;
+  codigo?: string;
+  descricao: string;
+  ncm?: string;
+  cfop?: string;
+  unidade?: string;
+  quantidade?: number;
+  valor_unitario?: number;
+  valor_total?: number;
+  comprovante_id?: string;
+  comprovante_nome?: string;
+}
+
 export interface TituloCompat {
   id: string;
   doc: string;
   tipo: string;
+  tipo_doc?: string;
   favorecido: string;
   cnpj: string;
   descricao: string;
+  historico?: string;
   plano?: string;
   ccusto?: string;
   meio_pgto?: string;
@@ -41,6 +58,10 @@ export interface TituloCompat {
   loteId?: string;
   cod_operacao?: string;
   solicitante?: string;
+  anexos_count?: number;
+  primeiro_anexo_id?: string;
+  primeiro_anexo_nome?: string;
+  itens?: TituloItemCompat[];
 }
 
 export interface DocumentoEntradaPayload {
@@ -54,6 +75,7 @@ export interface DocumentoEntradaPayload {
   descricao: string;
   historico?: string;
   ccusto?: string;
+  categoria_dre?: string;
   forma_pgto?: string;
   linha_dig?: string;
   pix_chave?: string;

@@ -962,6 +962,64 @@ def cockpit_cfo_v2(
         .all()
     )
 
+    # Termômetro de Resultado (Lucro/Prejuízo + Margem + Ponto de Equilíbrio) unificado com DRE (DreReceitaMensal + CR)
+    resultado_mes: dict[str, Any] = {
+        "competencia": f"{hoje.year}-{hoje.month:02d}",
+        "receita_bruta": 0.0,
+        "receita_liquida": 0.0,
+        "margem_contribuicao": 0.0,
+        "margem_contribuicao_pct": 0.0,
+        "despesas_fixas": 0.0,
+        "ebitda": 0.0,
+        "lucro_liquido": 0.0,
+        "margem_liquida_pct": 0.0,
+        "ponto_equilibrio": 0.0,
+        "status_resultado": "SEM_RECEITA",
+    }
+    try:
+        dre_mes = _carregar_dre_gerencial_db(
+            db=db,
+            tenant_id=ctx.tenant_id,
+            ano=hoje.year,
+            mes=hoje.month,
+            regime="COMPETENCIA",
+            empresa_id=None,
+        )
+        dk = dre_mes.get("kpis") or {}
+        rec_bruta = float(dk.get("receita_bruta") or 0.0)
+        rec_liq = float(dk.get("receita_liquida") or 0.0)
+        mc = float(dk.get("margem_contribuicao") or 0.0)
+        ebitda_v = float(dk.get("ebitda") or 0.0)
+        lucro_liq = float(dk.get("lucro_liquido_operacional") or 0.0)
+        desp_fixas = max(0.0, round(mc - ebitda_v, 2))
+        mc_pct = round((mc / rec_bruta) * 100.0, 1) if rec_bruta > 0 else 0.0
+        marg_liq_pct = round((lucro_liq / rec_bruta) * 100.0, 1) if rec_bruta > 0 else 0.0
+        indice_mc = (mc / rec_bruta) if rec_bruta > 0 else 0.0
+        ponto_eq = round(desp_fixas / indice_mc, 2) if indice_mc > 0.01 else 0.0
+        if rec_bruta <= 0:
+            st_res = "SEM_RECEITA"
+        elif lucro_liq > 0:
+            st_res = "LUCRO"
+        elif lucro_liq < 0:
+            st_res = "PREJUIZO"
+        else:
+            st_res = "EQUILIBRIO"
+        resultado_mes = {
+            "competencia": f"{hoje.year}-{hoje.month:02d}",
+            "receita_bruta": round(rec_bruta, 2),
+            "receita_liquida": round(rec_liq, 2),
+            "margem_contribuicao": round(mc, 2),
+            "margem_contribuicao_pct": mc_pct,
+            "despesas_fixas": desp_fixas,
+            "ebitda": round(ebitda_v, 2),
+            "lucro_liquido": round(lucro_liq, 2),
+            "margem_liquida_pct": marg_liq_pct,
+            "ponto_equilibrio": ponto_eq,
+            "status_resultado": st_res,
+        }
+    except Exception:
+        pass
+
     return {
         "success": True,
         "referencia": hoje.isoformat(),
@@ -976,6 +1034,7 @@ def cockpit_cfo_v2(
             "caixa_projetado_7d": caixa_proj_7d,
             "alerta_caixa_negativo": caixa_proj_7d < 0,
         },
+        "resultado_mes": resultado_mes,
         "alertas": {
             "nfe_canceladas_abertas": int(qtd_nfe_canceladas),
             "aguardando_aprovacao": qtd_aguardando,
@@ -1223,16 +1282,26 @@ def obter_consolidado_holding_e_kpis_cfo(
                 pmp_num += v * Decimal(prazo)
                 pmp_den += v
 
+        # Unifica receitas lançadas no DRE (Lojas/E-commerce/Adquirentes) quando não estão no Contas a Receber
+        comp_str = f"{ano_ref}-{mes_ref:02d}"
+        rec_dre_rows = (
+            db.query(DreReceitaMensal)
+            .filter(DreReceitaMensal.tenant_id == t.id, DreReceitaMensal.competencia == comp_str)
+            .all()
+        )
+        rec_dre_t = sum((to_dec(r.receita_bruta) for r in rec_dre_rows), Decimal("0.00"))
+        rec_efetiva_t = rec_dre_t if rec_dre_t > rec_t else rec_t
+
         tot_caixa += saldo_t
-        tot_rec_mes += rec_t
+        tot_rec_mes += rec_efetiva_t
         tot_desp_mes += desp_t
         empresas_out.append({
             "tenant_id": t.id,
             "nome": t.nome_fantasia,
             "saldo_caixa": float(saldo_t),
-            "receita_mes": float(rec_t),
+            "receita_mes": float(rec_efetiva_t),
             "despesa_mes": float(desp_t),
-            "resultado_mes": float(rec_t - desp_t),
+            "resultado_mes": float(rec_efetiva_t - desp_t),
         })
 
     resultado_tot = tot_rec_mes - tot_desp_mes

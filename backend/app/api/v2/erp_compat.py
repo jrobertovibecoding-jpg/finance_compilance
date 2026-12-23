@@ -151,6 +151,7 @@ class DocumentoCompatEntrada(BaseModel):
     historico: Optional[str] = ""
     descricao: Optional[str] = ""
     ccusto: Optional[str] = "Geral"
+    categoria_dre: Optional[str] = None
     solicitante: Optional[str] = ""
     contrato: Optional[str] = ""
     forma_pgto: Optional[str] = "PIX"
@@ -371,16 +372,25 @@ def compat_memoria_fornecedor(
         if cc:
             cc_nome = cc.nome
     pc_nome = ""
+    categoria_dre_mem = ""
     if ultimo and ultimo.plano_conta_id:
         pc = db.query(PlanoConta).filter(PlanoConta.id == ultimo.plano_conta_id).first()
         if pc:
             pc_nome = f"{pc.codigo} - {pc.nome}" if pc.codigo and not pc.nome.startswith(str(pc.codigo)) else pc.nome
+            from ...core import dre_engine
+            cls_mem = dre_engine.classificar_conta_dre(
+                codigo=pc.codigo,
+                nome_conta=pc.nome,
+                dre_grupo_db=pc.dre_grupo,
+            )
+            categoria_dre_mem = cls_mem.get("secao") or ""
 
     return {
         "encontrado": True,
         "favorecido": (forn.razao_social if forn else None) or (ultimo.favorecido_nome if ultimo else ""),
         "ccusto": cc_nome,
         "plano_conta": pc_nome,
+        "categoria_dre": categoria_dre_mem,
         "forma_pgto": (ultimo.forma_pgto if ultimo else "") or "PIX",
         "pix_chave": (forn.pix_chave if forn and forn.pix_chave else None) or (ultimo.pix_chave if ultimo else "") or "",
         "qtd_historico": q.count(),
@@ -669,6 +679,37 @@ def compat_gravar_documento(
 
     emp = _resolver_empresa_padrao(db, ctx.tenant_id)
     ccusto_obj, plano_obj = _resolver_plano_e_ccusto(db, ctx.tenant_id, emp.id, doc.ccusto)
+
+    cat_dre_in = (doc.categoria_dre or "").strip().upper()
+    if cat_dre_in and cat_dre_in != "AUTO":
+        _DRE_MAP = {
+            "CMV_PRODUCAO": ("12199", "CMV / Produção / Facção", "121 - Custo Variável - Produção"),
+            "DEDUCOES_IMPOSTOS": ("22399", "Impostos sobre Vendas / Tributos", "223 - Despesa Variável - Impostos"),
+            "VARIAVEIS_VENDAS": ("22299", "Despesas Variáveis com Vendas", "222 - Despesa Variável - Com Vendas"),
+            "PESSOAL_FIXO": ("21499", "Pessoal, Folha & Benefícios", "214 - Despesa Fixa - Pessoal"),
+            "FIXAS_OPERACIONAIS": ("21199", "Despesas Fixas Operacionais", "211 - Despesa Fixa - Administrativa"),
+            "FINANCEIRAS": ("21699", "Despesas Financeiras & Bancárias", "216 - Despesa Fixa - Financeiras"),
+            "INVESTIMENTOS": ("22499", "Investimentos / CAPEX", "224 - Despesa Variável - Investimentos"),
+            "RETIRADA_SOCIOS": ("22599", "Retirada de Sócios / Dividendos", "225 - Despesa Variável - Retirada de Sócios"),
+        }
+        if cat_dre_in in _DRE_MAP:
+            cod_dre, nome_dre, grp_dre = _DRE_MAP[cat_dre_in]
+            pc_dre = (
+                db.query(PlanoConta)
+                .filter(PlanoConta.tenant_id == ctx.tenant_id, PlanoConta.codigo == cod_dre)
+                .first()
+            )
+            if not pc_dre:
+                pc_dre = PlanoConta(
+                    tenant_id=ctx.tenant_id,
+                    codigo=cod_dre,
+                    nome=nome_dre,
+                    tipo="DESPESA",
+                    dre_grupo=grp_dre,
+                )
+                db.add(pc_dre)
+                db.flush()
+            plano_obj = pc_dre
 
     dados_banco_raw = (doc.dados_banco or "").strip()
     linha_dig_raw = (doc.linha_dig or "").strip()

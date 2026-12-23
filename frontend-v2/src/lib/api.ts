@@ -223,9 +223,11 @@ export async function fetchTitulos(): Promise<TituloCompat[]> {
     id: String(t.id ?? t.id_ref ?? ""),
     doc: String(t.numero_doc ?? t.doc ?? t.numero_documento ?? ""),
     tipo: String(t.tipo ?? t.tipo_documento ?? ""),
+    tipo_doc: t.tipo_doc ? String(t.tipo_doc) : t.tipo_documento ? String(t.tipo_documento) : undefined,
     favorecido: String(t.favorecido ?? t.fornecedor ?? ""),
     cnpj: String(t.cnpj ?? t.cpf_cnpj ?? ""),
     descricao: String(t.descricao ?? t.historico ?? ""),
+    historico: t.historico ? String(t.historico) : undefined,
     plano: t.plano ? String(t.plano) : undefined,
     ccusto: t.ccusto ? String(t.ccusto) : undefined,
     meio_pgto: (t.forma_pgto ?? t.meio_pgto) ? String(t.forma_pgto ?? t.meio_pgto) : undefined,
@@ -240,6 +242,10 @@ export async function fetchTitulos(): Promise<TituloCompat[]> {
     loteId: t.loteId ? String(t.loteId) : undefined,
     cod_operacao: t.cod_operacao ? String(t.cod_operacao) : undefined,
     solicitante: t.solicitante ? String(t.solicitante) : undefined,
+    anexos_count: Number(t.anexos_count ?? 0),
+    primeiro_anexo_id: t.primeiro_anexo_id ? String(t.primeiro_anexo_id) : "",
+    primeiro_anexo_nome: t.primeiro_anexo_nome ? String(t.primeiro_anexo_nome) : "",
+    itens: Array.isArray(t.itens) ? (t.itens as TituloCompat["itens"]) : [],
   }));
 }
 
@@ -354,7 +360,29 @@ export async function fetchAnexosTitulo(tituloId: string): Promise<AnexoTituloIt
   const resp = await apiFetch(`/api/v2/erp/titulos/${encodeURIComponent(tituloId)}/anexos`);
   if (!resp.ok) throw new Error(await parseError(resp));
   const data = await resp.json();
-  return Array.isArray(data?.anexos) ? data.anexos : Array.isArray(data) ? data : [];
+  const rows = Array.isArray(data?.anexos) ? data.anexos : Array.isArray(data) ? data : [];
+  return rows.map((a: Record<string, unknown>) => ({
+    id: String(a.id ?? ""),
+    nome_arquivo: String(a.nome_original ?? a.nome_arquivo ?? "comprovante.pdf"),
+    content_type: a.mime_type ? String(a.mime_type) : a.content_type ? String(a.content_type) : undefined,
+    tamanho_bytes: a.tamanho_bytes !== undefined ? Number(a.tamanho_bytes) : undefined,
+    criado_em: a.criado_em ? String(a.criado_em) : undefined,
+  }));
+}
+
+export async function baixarAnexoTitulo(anexoId: string, nomeArquivo = "comprovante.pdf"): Promise<void> {
+  const resp = await apiFetch(`/api/v2/erp/anexos/${encodeURIComponent(anexoId)}/download`);
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = nomeArquivo || "comprovante.pdf";
+  a.target = "_blank";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
 export async function uploadAnexoTitulo(tituloId: string, file: File): Promise<void> {
@@ -1300,6 +1328,19 @@ export interface CockpitCfoData {
     caixa_projetado_7d: number;
     alerta_caixa_negativo: boolean;
   };
+  resultado_mes?: {
+    competencia: string;
+    receita_bruta: number;
+    receita_liquida: number;
+    margem_contribuicao: number;
+    margem_contribuicao_pct: number;
+    despesas_fixas: number;
+    ebitda: number;
+    lucro_liquido: number;
+    margem_liquida_pct: number;
+    ponto_equilibrio: number;
+    status_resultado: "LUCRO" | "PREJUIZO" | "EQUILIBRIO" | "SEM_RECEITA" | string;
+  };
   alertas: {
     nfe_canceladas_abertas: number;
     aguardando_aprovacao: number;
@@ -1329,6 +1370,7 @@ export async function fetchMemoriaFornecedor(cnpj?: string, nome?: string): Prom
   favorecido?: string;
   ccusto?: string;
   plano_conta?: string;
+  categoria_dre?: string;
   forma_pgto?: string;
   pix_chave?: string;
   qtd_historico?: number;

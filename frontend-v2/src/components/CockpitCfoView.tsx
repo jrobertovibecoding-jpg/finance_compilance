@@ -40,7 +40,7 @@ export function CockpitCfoView({ tenantId, onNavigate }: CockpitCfoViewProps) {
     );
   }
 
-  const { kpis, alertas, proximos_vencimentos } = data;
+  const { kpis, alertas, proximos_vencimentos, resultado_mes } = data;
   const totalAlertas =
     alertas.nfe_canceladas_abertas +
     alertas.aguardando_aprovacao +
@@ -130,6 +130,92 @@ export function CockpitCfoView({ tenantId, onNavigate }: CockpitCfoViewProps) {
               </button>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Termômetro de Lucro / Prejuízo & Margem Real do Mês (DRE Unificado) */}
+      {resultado_mes && (
+        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-bold uppercase text-slate-500">
+                Termômetro de Resultado ({resultado_mes.competencia})
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                  resultado_mes.status_resultado === "LUCRO"
+                    ? "bg-emerald-100 text-emerald-800"
+                    : resultado_mes.status_resultado === "PREJUIZO"
+                      ? "bg-red-100 text-red-800"
+                      : "bg-slate-100 text-slate-600"
+                }`}
+              >
+                {resultado_mes.status_resultado === "LUCRO"
+                  ? "NO AZUL (LUCRO)"
+                  : resultado_mes.status_resultado === "PREJUIZO"
+                    ? "NO VERMELHO (PREJUÍZO)"
+                    : "LANÇAR RECEITA NO DRE"}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate("dre")}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline cursor-pointer"
+            >
+              Abrir DRE Completo <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+            <div className="rounded-lg bg-slate-50 p-3 border border-slate-100">
+              <div className="text-[10px] font-semibold uppercase text-slate-500">Receita Bruta Mês</div>
+              <div className="text-base font-extrabold text-slate-900 tabular-nums mt-0.5">
+                {formatBRL(resultado_mes.receita_bruta)}
+              </div>
+            </div>
+            <div className="rounded-lg bg-slate-50 p-3 border border-slate-100">
+              <div className="text-[10px] font-semibold uppercase text-slate-500">Margem de Contribuição</div>
+              <div className="text-base font-extrabold text-slate-900 tabular-nums mt-0.5">
+                {formatBRL(resultado_mes.margem_contribuicao)}{" "}
+                <span className="text-xs font-bold text-emerald-700">({resultado_mes.margem_contribuicao_pct}%)</span>
+              </div>
+            </div>
+            <div className="rounded-lg bg-slate-50 p-3 border border-slate-100">
+              <div className="text-[10px] font-semibold uppercase text-slate-500">EBITDA</div>
+              <div
+                className={`text-base font-extrabold tabular-nums mt-0.5 ${
+                  resultado_mes.ebitda < 0 ? "text-red-600" : "text-slate-900"
+                }`}
+              >
+                {formatBRL(resultado_mes.ebitda)}
+              </div>
+            </div>
+            <div
+              className={`rounded-lg p-3 border ${
+                resultado_mes.lucro_liquido < 0
+                  ? "bg-red-50/70 border-red-200"
+                  : resultado_mes.lucro_liquido > 0
+                    ? "bg-emerald-50/70 border-emerald-200"
+                    : "bg-slate-50 border-slate-100"
+              }`}
+            >
+              <div className="text-[10px] font-semibold uppercase text-slate-600">Lucro / Prejuízo Líquido</div>
+              <div
+                className={`text-base font-extrabold tabular-nums mt-0.5 ${
+                  resultado_mes.lucro_liquido < 0 ? "text-red-700" : "text-emerald-700"
+                }`}
+              >
+                {formatBRL(resultado_mes.lucro_liquido)}{" "}
+                <span className="text-xs font-bold">({resultado_mes.margem_liquida_pct}%)</span>
+              </div>
+            </div>
+            <div className="rounded-lg bg-slate-50 p-3 border border-slate-100">
+              <div className="text-[10px] font-semibold uppercase text-slate-500">Ponto de Equilíbrio</div>
+              <div className="text-base font-extrabold text-slate-900 tabular-nums mt-0.5">
+                {resultado_mes.ponto_equilibrio > 0 ? formatBRL(resultado_mes.ponto_equilibrio) : "—"}
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
