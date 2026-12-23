@@ -1903,3 +1903,10 @@ export async function importarFavorecidosItau(file: File): Promise<{
   if (!resp.ok) throw new Error(await parseError(resp));
   return resp.json();
 }
+
+export async function fetchPlanoContas(): Promise<Array<{ id: string; codigo: string; nome: string; macro_grupo?: string; dre_grupo?: string }>> {
+  const resp = await apiFetch("/api/v2/plano-contas");
+  if (!resp.ok) return [];
+  const data = await resp.json();
+  return Array.isArray(data) ? data : data?.plano_contas || data?.contas || [];
+}
