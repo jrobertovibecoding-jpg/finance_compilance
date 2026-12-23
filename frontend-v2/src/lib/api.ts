@@ -1697,3 +1697,150 @@ export async function fetchConsolidadoHolding(ano?: number, mes?: number): Promi
   if (!resp.ok) throw new Error(await parseError(resp));
   return resp.json();
 }
+
+// ---------- Módulos Legados Portados p/ V2: Facção, Relatórios CC & SEFAZ Inbox ----------
+export interface DreCentroCustoResponse {
+  competencia: string;
+  total_geral: string;
+  centros_custo: Array<{
+    centro_custo_id: string | null;
+    centro_custo_nome: string;
+    total: string;
+    rubricas: Record<string, string>;
+  }>;
+}
+
+export async function fetchDrePorCentroCusto(ano: number, mes: number): Promise<DreCentroCustoResponse> {
+  const resp = await apiFetch(`/api/v2/relatorios/dre-por-centro-custo?ano=${ano}&mes=${mes}`);
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export interface FaccaoBiResponse {
+  periodo: { data_ini: string; data_fim: string };
+  macro: {
+    compras_tecidos: number;
+    compras_aviamentos: number;
+    total_compras_insumos: number;
+    total_mp_remessas_5901: number;
+    saldo_capital_insumos: number;
+    total_mao_obra_faccao: number;
+    pct_mp_cmv: number;
+    pct_mo_cmv: number;
+    qtd_remessas_auditadas: number;
+    qtd_conformes: number;
+    qtd_atencao: number;
+    qtd_divergentes: number;
+    taxa_divergencia_pct: number;
+  };
+  oficinas: Array<{
+    oficina: string;
+    remessas: number;
+    divergentes: number;
+    pecas: number;
+    total_mp: number;
+    total_mo: number;
+    mp_peca: number;
+    mo_peca: number;
+    cmv_peca: number;
+    taxa_divergencia_pct: number;
+  }>;
+  modelos: Array<{
+    modelo: string;
+    pecas: number;
+    cmv_real_peca?: number;
+    preco_venda?: number;
+    margem_bruta_pct?: number;
+  }>;
+}
+
+export async function fetchFaccaoBiProducao(dataIni?: string, dataFim?: string): Promise<FaccaoBiResponse> {
+  const params = new URLSearchParams();
+  if (dataIni) params.set("data_ini", dataIni);
+  if (dataFim) params.set("data_fim", dataFim);
+  const qs = params.toString() ? `?${params.toString()}` : "";
+  const resp = await apiFetch(`/api/v2/faccao/bi-producao${qs}`);
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function importarArquivoFaccao(file: File): Promise<{
+  ok: boolean;
+  origem: string;
+  nfe: {
+    numero_nf?: string;
+    data_emissao?: string;
+    destinatario_nome?: string;
+    destinatario_cnpj?: string;
+    valor_total?: number;
+    itens?: Array<{ codigo?: string; descricao?: string; qtd?: number; valor_total?: number }>;
+  };
+}> {
+  const fd = new FormData();
+  fd.append("file", file);
+  const resp = await apiFetch("/api/v2/faccao/importar-arquivo", { method: "POST", body: fd });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function fetchFaccaoModelos(): Promise<
+  Array<{ id: string; nome_modelo: string; custo_esperado_peca?: number; preco_venda?: number; oficina_padrao?: string }>
+> {
+  const resp = await apiFetch("/api/v2/faccao/modelos");
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const data = await resp.json();
+  return Array.isArray(data?.modelos) ? data.modelos : [];
+}
+
+export interface SefazDocumentoItem {
+  id: string;
+  tipo_doc: string;
+  nsu: string;
+  chave_acesso: string;
+  numero_doc: string;
+  cnpj_emitente: string;
+  nome_emitente: string;
+  data_emissao: string;
+  valor_total: number;
+  importado_erp: boolean;
+  manifestado: boolean;
+  status: string;
+  xml_completo_disponivel: boolean;
+}
+
+export async function fetchSefazDocumentos(params: {
+  tipo_doc?: string;
+  apenas_nao_importados?: boolean;
+  busca?: string;
+}): Promise<SefazDocumentoItem[]> {
+  const sp = new URLSearchParams();
+  if (params.tipo_doc && params.tipo_doc !== "TODOS") sp.set("tipo_doc", params.tipo_doc);
+  sp.set("apenas_nao_importados", String(params.apenas_nao_importados ?? true));
+  if (params.busca) sp.set("busca", params.busca);
+  const resp = await apiFetch(`/api/v2/sefaz/documentos?${sp.toString()}`);
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const data = await resp.json();
+  return Array.isArray(data?.documentos) ? data.documentos : [];
+}
+
+export async function exportarSefazLote(
+  ids: string[]
+): Promise<Array<{ id: string; tipo_doc: string; chave_acesso: string; filename: string; xml: string }>> {
+  const resp = await apiFetch("/api/v2/sefaz/documentos/exportar-lote", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ids }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const data = await resp.json();
+  return Array.isArray(data?.arquivos) ? data.arquivos : [];
+}
+
+export async function marcarSefazImportados(ids: string[]): Promise<void> {
+  const resp = await apiFetch("/api/v2/sefaz/documentos/marcar-importados", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ids }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}

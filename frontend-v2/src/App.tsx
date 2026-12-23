@@ -7,6 +7,7 @@ import {
   ClipboardCheck,
   CreditCard,
   DollarSign,
+  FileCheck2,
   FileSpreadsheet,
   Landmark,
   LayoutDashboard,
@@ -14,7 +15,9 @@ import {
   Menu,
   PieChart,
   Plus,
+  Printer,
   Repeat,
+  Scissors,
   Send,
   Settings,
   ShieldCheck,
@@ -38,14 +41,17 @@ const ComprasPoView = lazy(() => import("./components/ComprasPoView").then((m) =
 const BancosOfxView = lazy(() => import("./components/BancosOfxView").then((m) => ({ default: m.BancosOfxView })));
 const ContasAReceberView = lazy(() => import("./components/ContasAReceberView").then((m) => ({ default: m.ContasAReceberView })));
 const DreGerencialView = lazy(() => import("./components/DreGerencialView").then((m) => ({ default: m.DreGerencialView })));
+const FaccaoView = lazy(() => import("./components/FaccaoView").then((m) => ({ default: m.FaccaoView })));
 const FixasRecorrenciasView = lazy(() => import("./components/FixasRecorrenciasView").then((m) => ({ default: m.FixasRecorrenciasView })));
 const FluxoCaixaView = lazy(() => import("./components/FluxoCaixaView").then((m) => ({ default: m.FluxoCaixaView })));
 const GnreView = lazy(() => import("./components/GnreView").then((m) => ({ default: m.GnreView })));
 const JobsMonitorView = lazy(() => import("./components/JobsMonitorView").then((m) => ({ default: m.JobsMonitorView })));
 const OrcamentoGestorView = lazy(() => import("./components/OrcamentoGestorView").then((m) => ({ default: m.OrcamentoGestorView })));
 const PessoalDpView = lazy(() => import("./components/PessoalDpView").then((m) => ({ default: m.PessoalDpView })));
+const RelatoriosView = lazy(() => import("./components/RelatoriosView").then((m) => ({ default: m.RelatoriosView })));
 const RemessaCnabView = lazy(() => import("./components/RemessaCnabView").then((m) => ({ default: m.RemessaCnabView })));
 const RetencoesView = lazy(() => import("./components/RetencoesView").then((m) => ({ default: m.RetencoesView })));
+const SefazInboxView = lazy(() => import("./components/SefazInboxView").then((m) => ({ default: m.SefazInboxView })));
 const VndaAuditoriaView = lazy(() => import("./components/VndaAuditoriaView").then((m) => ({ default: m.VndaAuditoriaView })));
 
 type ActiveTab =
@@ -59,6 +65,9 @@ type ActiveTab =
   | "fixas"
   | "orcamento"
   | "dre"
+  | "relatorios"
+  | "sefaz"
+  | "faccao"
   | "gnre"
   | "retencoes"
   | "pessoal"
@@ -77,6 +86,9 @@ const VALID_TABS: ReadonlySet<ActiveTab> = new Set<ActiveTab>([
   "fixas",
   "orcamento",
   "dre",
+  "relatorios",
+  "sefaz",
+  "faccao",
   "gnre",
   "retencoes",
   "pessoal",
@@ -130,6 +142,18 @@ const PAGE_META: Record<ActiveTab, { title: string; subtitle: string }> = {
   dre: {
     title: "DRE & Lucro do Mês",
     subtitle: "Resultado gerencial por competência ou caixa e lote contábil pronto",
+  },
+  relatorios: {
+    title: "Relatórios & Fechamento Contábil",
+    subtitle: "Relatório gerencial imprimível, DRE por Centro de Custo e Pacote Contábil .ZIP",
+  },
+  sefaz: {
+    title: "Caixa de Entrada SEFAZ (A1)",
+    subtitle: "NF-e, CT-e e NFS-e emitidas contra seu CNPJ com Manifestação e lançamento em 1 clique",
+  },
+  faccao: {
+    title: "Produção & Facção (Faccionistas)",
+    subtitle: "Lançamento de faccionistas, remessas 5901, BI de oficinas e CMV por peça",
   },
   gnre: {
     title: "Guias Interestaduais (GNRE / DIFAL)",
@@ -317,6 +341,7 @@ export function App() {
           {!isSolicitante && navBtn("bancos-ofx", "Bancos & Extrato", Landmark)}
           {!isSolicitante && navBtn("dre", "DRE & Lucro", BarChart3)}
           {navBtn("orcamento", "Orçamento", PieChart)}
+          {!isSolicitante && navBtn("relatorios", "Relatórios & .ZIP", Printer)}
 
           {modoAvancado && (
             <>
@@ -330,8 +355,10 @@ export function App() {
               {!isSolicitante && (
                 <>
                   <div className="px-2.5 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                    Fiscal, DP & Integrações
+                    Fiscal, Produção & DP
                   </div>
+                  {navBtn("sefaz", "Notas SEFAZ (A1)", FileCheck2)}
+                  {navBtn("faccao", "Produção & Facção", Scissors)}
                   {navBtn("gnre", "Guias GNRE / DIFAL", FileSpreadsheet)}
                   {navBtn("retencoes", "Retenções Tributárias", ShieldCheck)}
                   {navBtn("pessoal", "Pessoal & Folha DP", Users)}
@@ -453,6 +480,9 @@ export function App() {
               {activeTab === "fixas" && <FixasRecorrenciasView tenantId={tenantId} />}
               {activeTab === "orcamento" && <OrcamentoGestorView tenantId={tenantId} />}
               {activeTab === "dre" && <DreGerencialView tenantId={tenantId} />}
+              {activeTab === "relatorios" && <RelatoriosView tenantId={tenantId} />}
+              {activeTab === "sefaz" && <SefazInboxView tenantId={tenantId} />}
+              {activeTab === "faccao" && <FaccaoView tenantId={tenantId} />}
               {activeTab === "gnre" && <GnreView tenantId={tenantId} />}
               {activeTab === "retencoes" && <RetencoesView tenantId={tenantId} />}
               {activeTab === "pessoal" && <PessoalDpView tenantId={tenantId} />}
