@@ -114,7 +114,7 @@ export function CentroCustoSelect({
       </button>
 
       {aberto && (
-        <div className="absolute left-0 right-0 mt-1 z-50 bg-white rounded-xl border border-slate-200 shadow-xl overflow-hidden">
+        <div className="absolute left-0 mt-1 z-50 min-w-80 w-full max-w-[90vw] bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden">
           <div className="p-2 border-b border-slate-100 bg-slate-50 flex items-center gap-1.5">
             <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             <input
@@ -178,14 +178,14 @@ export function CentroCustoSelect({
                       onChange(op.value);
                       setAberto(false);
                     }}
-                    className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                    className={`w-full px-3 py-2 text-left text-xs flex flex-col gap-0.5 cursor-pointer transition-colors ${
                       selecionado
                         ? "bg-emerald-50 text-emerald-900 font-bold"
                         : "hover:bg-slate-50 text-slate-800"
                     }`}
                   >
-                    <span className="truncate">{op.label}</span>
-                    <span className="text-[10px] text-slate-400 shrink-0 max-w-28 truncate">{op.grupo}</span>
+                    <span className="font-semibold leading-snug">{op.label}</span>
+                    <span className="text-[10px] text-slate-400 leading-tight">{op.grupo}</span>
                   </button>
                 );
               })
