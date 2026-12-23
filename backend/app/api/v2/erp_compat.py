@@ -693,23 +693,37 @@ def compat_gravar_documento(
             "RETIRADA_SOCIOS": ("22599", "Retirada de Sócios / Dividendos", "225 - Despesa Variável - Retirada de Sócios"),
         }
         if cat_dre_in in _DRE_MAP:
-            cod_dre, nome_dre, grp_dre = _DRE_MAP[cat_dre_in]
-            pc_dre = (
-                db.query(PlanoConta)
-                .filter(PlanoConta.tenant_id == ctx.tenant_id, PlanoConta.codigo == cod_dre)
-                .first()
-            )
-            if not pc_dre:
-                pc_dre = PlanoConta(
-                    tenant_id=ctx.tenant_id,
-                    codigo=cod_dre,
-                    nome=nome_dre,
-                    tipo="DESPESA",
-                    dre_grupo=grp_dre,
+            # Mantém o plano_obj específico (ex: 12111 - Faccionista) se já pertence à mesma seção DRE
+            manter_plano_atual = False
+            if plano_obj is not None:
+                from ...core import dre_engine
+                sec_atual = dre_engine.classificar_conta_dre(
+                    codigo=plano_obj.codigo,
+                    nome_conta=plano_obj.nome,
+                    dre_grupo_db=plano_obj.dre_grupo,
+                ).get("secao")
+                alvo_sec = "FIXAS_OPERACIONAIS" if cat_dre_in == "PESSOAL_FIXO" else cat_dre_in
+                if sec_atual == alvo_sec:
+                    manter_plano_atual = True
+            if not manter_plano_atual:
+                cod_dre, nome_dre, grp_dre = _DRE_MAP[cat_dre_in]
+                pc_dre = (
+                    db.query(PlanoConta)
+                    .filter(PlanoConta.tenant_id == ctx.tenant_id, PlanoConta.codigo == cod_dre)
+                    .first()
                 )
-                db.add(pc_dre)
-                db.flush()
-            plano_obj = pc_dre
+                if not pc_dre:
+                    pc_dre = PlanoConta(
+                        tenant_id=ctx.tenant_id,
+                        codigo=cod_dre,
+                        nome=nome_dre,
+                        macro_grupo=grp_dre[:100],
+                        tipo="DESPESA",
+                        dre_grupo=grp_dre[:60],
+                    )
+                    db.add(pc_dre)
+                    db.flush()
+                plano_obj = pc_dre
 
     dados_banco_raw = (doc.dados_banco or "").strip()
     linha_dig_raw = (doc.linha_dig or "").strip()
