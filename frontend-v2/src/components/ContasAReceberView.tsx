@@ -921,19 +921,31 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
                       {t.descricao && <div className="text-[11px] text-slate-400 truncate max-w-xs">{t.descricao}</div>}
                     </td>
                     <td className="px-4 py-3 text-slate-600">
-                      <span className="inline-block rounded bg-blue-50 text-blue-700 px-1.5 py-0.5 text-[10px] font-semibold mr-1.5">
+                      <span
+                        className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold mr-1.5 ${
+                          t.valor_liquido < 0 || t.forma_pgto === "ESTORNO" || t.forma_pgto === "CHARGEBACK"
+                            ? "bg-rose-100 text-rose-700"
+                            : "bg-blue-50 text-blue-700"
+                        }`}
+                      >
                         {t.forma_pgto}
                       </span>
                       <span>{t.centro_custo}</span>
                     </td>
                     <td className="px-4 py-3 tabular-nums whitespace-nowrap">{formatDateBR(t.dt_vencimento)}</td>
                     <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap">
-                      <div className="text-slate-700">{formatBRL(t.valor_bruto)}</div>
+                      <div className={t.valor_bruto < 0 ? "text-rose-700 font-semibold" : "text-slate-700"}>
+                        {formatBRL(t.valor_bruto)}
+                      </div>
                       {Number(t.desconto_taxa || 0) > 0 && (
                         <div className="text-[10px] text-rose-600">-{formatBRL(t.desconto_taxa)} MDR</div>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-right font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                    <td
+                      className={`px-4 py-3 text-right font-bold tabular-nums whitespace-nowrap ${
+                        t.valor_liquido < 0 ? "text-rose-700" : "text-slate-900"
+                      }`}
+                    >
                       {formatBRL(t.valor_liquido)}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap">

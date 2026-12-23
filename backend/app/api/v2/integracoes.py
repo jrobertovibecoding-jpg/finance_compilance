@@ -476,6 +476,7 @@ def sincronizar_pagarme_payables(
 
     criados = 0
     atualizados = 0
+    estornos_lidos = 0
     total_liq = Decimal("0.00")
 
     for py in payables:
@@ -483,17 +484,26 @@ def sincronizar_pagarme_payables(
         if not py_id:
             continue
         tipo_py = str(py.get("type") or "credit").lower()
-        if tipo_py not in ("credit", "chargeback_refund"):
+        if tipo_py not in ("credit", "refund", "chargeback", "chargeback_refund"):
             continue
 
         amount_cents = int(py.get("amount") or 0)
-        fee_cents = abs(int(py.get("fee") or 0))
-        if amount_cents <= 0:
+        fee_raw_cents = int(py.get("fee") or 0)
+        if amount_cents == 0:
             continue
 
-        bruto = (Decimal(amount_cents) / Decimal("100")).quantize(Decimal("0.01"))
-        taxa = (Decimal(fee_cents) / Decimal("100")).quantize(Decimal("0.01"))
-        liquido = max(Decimal("0.00"), bruto - taxa)
+        eh_estorno = tipo_py in ("refund", "chargeback") or amount_cents < 0
+        if eh_estorno:
+            estornos_lidos += 1
+            amt_signed = -abs(amount_cents)
+            bruto = (Decimal(amt_signed) / Decimal("100")).quantize(Decimal("0.01"))
+            taxa = (Decimal(fee_raw_cents) / Decimal("100")).quantize(Decimal("0.01"))
+            liquido = ((Decimal(amt_signed) - Decimal(fee_raw_cents)) / Decimal("100")).quantize(Decimal("0.01"))
+        else:
+            fee_cents = abs(fee_raw_cents)
+            bruto = (Decimal(amount_cents) / Decimal("100")).quantize(Decimal("0.01"))
+            taxa = (Decimal(fee_cents) / Decimal("100")).quantize(Decimal("0.01"))
+            liquido = max(Decimal("0.00"), bruto - taxa)
 
         pay_date_raw = str(py.get("payment_date") or py.get("date_created") or py.get("created_at") or hoje.isoformat())[:10]
         try:
@@ -512,7 +522,8 @@ def sincronizar_pagarme_payables(
         is_paid = st_py == "paid"
         parcela = py.get("installment") or 1
         pm_raw = str(py.get("payment_method") or "credit_card").lower()
-        forma = "PIX" if "pix" in pm_raw else ("CARTAO_DEBITO" if "debit" in pm_raw else "CARTAO_CREDITO")
+        forma_base = "PIX" if "pix" in pm_raw else ("CARTAO_DEBITO" if "debit" in pm_raw else "CARTAO_CREDITO")
+        forma = ("CHARGEBACK" if tipo_py == "chargeback" else "ESTORNO") if eh_estorno else forma_base
         charge_id = str(py.get("charge_id") or py.get("transaction_id") or "")
         tx_key = f"PAGARME-{py_id}"[:60]
 
@@ -527,14 +538,15 @@ def sincronizar_pagarme_payables(
             total_liq += liquido
             continue
 
+        rotulo_tipo = "CHARGEBACK" if tipo_py == "chargeback" else ("ESTORNO" if eh_estorno else f"Parcela {parcela}")
         tit = Titulo(
             tenant_id=ctx.tenant_id,
             empresa_id=emp.id,
             numero_tx=tx_key,
             tipo_movimento="RECEBER",
-            tipo_documento="ADQUIRENTE",
+            tipo_documento="ESTORNO_ADQUIRENTE" if eh_estorno else "ADQUIRENTE",
             numero_documento=f"PGM-{py_id[-8:]}"[:48],
-            favorecido_nome=f"Pagar.me • Parcela {parcela}",
+            favorecido_nome=f"Pagar.me • {rotulo_tipo}",
             favorecido_doc="",
             cod_operacao="PAGARME",
             forma_pgto=forma,
@@ -550,8 +562,12 @@ def sincronizar_pagarme_payables(
             valor_pago=liquido if is_paid else Decimal("0.00"),
             status="PAGO" if is_paid else "ABERTO",
             conciliado=is_paid,
-            descricao=f"Pagar.me {forma} (Parc. {parcela}) • Charge {charge_id}"[:280],
-            observacao=f"Sincronizado via API {'v4' if is_v4 else 'v5'} Pagar.me (payable {py_id}, settlement {py.get('settlement_id') or '-'})",
+            descricao=(
+                f"Pagar.me {rotulo_tipo} {forma_base} (Parc. {parcela}) • Charge {charge_id}"
+                if eh_estorno
+                else f"Pagar.me {forma_base} (Parc. {parcela}) • Charge {charge_id}"
+            )[:280],
+            observacao=f"Sincronizado via API {'v4' if is_v4 else 'v5'} Pagar.me ({tipo_py}, payable {py_id}, settlement {py.get('settlement_id') or '-'})",
         )
         db.add(tit)
         existentes_map[tx_key] = tit
@@ -581,8 +597,12 @@ def sincronizar_pagarme_payables(
         "lidos": len(payables),
         "criados": criados,
         "atualizados": atualizados,
+        "estornos_lidos": estornos_lidos,
         "total_liquido": float(total_liq),
-        "mensagem": f"Sincronização Pagar.me concluída: {criados} novo(s), {atualizados} liquidado(s) ({len(payables)} lidos na API).",
+        "mensagem": (
+            f"Sincronização Pagar.me concluída: {criados} novo(s), {atualizados} liquidado(s)"
+            f"{f', {estornos_lidos} estorno(s)/chargeback(s)' if estornos_lidos else ''} ({len(payables)} lidos na API)."
+        ),
     }
 
 
