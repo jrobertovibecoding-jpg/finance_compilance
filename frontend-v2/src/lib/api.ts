@@ -1886,3 +1886,20 @@ export async function marcarSefazImportados(ids: string[]): Promise<void> {
   });
   if (!resp.ok) throw new Error(await parseError(resp));
 }
+
+export async function importarFavorecidosItau(file: File): Promise<{
+  success?: boolean;
+  importados?: number;
+  atualizados?: number;
+  total_lidos?: number;
+  mensagem?: string;
+}> {
+  const fd = new FormData();
+  fd.append("file", file);
+  const resp = await apiFetch("/api/v2/erp/fornecedores/importar-favorecidos-itau", {
+    method: "POST",
+    body: fd,
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}

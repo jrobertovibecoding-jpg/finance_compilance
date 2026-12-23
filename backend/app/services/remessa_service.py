@@ -1252,7 +1252,31 @@ async def compat_importar_favorecidos_itau(
                 hdrs_norm = low_cells
                 break
         if idx_hdr is None:
-            return []
+            # Suporta CSV/TXT sem cabeçalho no formato: Agencia,Conta,DAC,Nome,CPF (ex.: 334.0,81270.0,8.0,Nome,922.082.905-34)
+            regs_sem_hdr: list[dict[str, str]] = []
+            for r in rows_tab:
+                if len(r) < 4:
+                    continue
+                ag_raw = re.sub(r"\.0+$", "", r[0].strip())
+                cc_raw = re.sub(r"\.0+$", "", r[1].strip())
+                if not ag_raw.isdigit() or not cc_raw.isdigit():
+                    continue
+                if len(r) >= 5:
+                    dac_raw = re.sub(r"\.0+$", "", r[2].strip())
+                    nome_raw = r[3].strip()
+                    cpf_raw = r[4].strip()
+                    cc_fmt = f"{cc_raw}-{dac_raw}" if dac_raw else cc_raw
+                else:
+                    nome_raw = r[2].strip()
+                    cpf_raw = r[3].strip()
+                    cc_fmt = cc_raw
+                if len(nome_raw) >= 3:
+                    regs_sem_hdr.append({
+                        "nome do funcionário": nome_raw[:120],
+                        "cpf": cpf_raw,
+                        "dados da conta": f"ag: {ag_raw.zfill(4)} c/c: {cc_fmt}",
+                    })
+            return regs_sem_hdr
         out_regs: list[dict[str, str]] = []
         for r in rows_tab[idx_hdr + 1:]:
             norm_row = {hdrs_norm[j]: (r[j].strip() if j < len(r) else "") for j in range(len(hdrs_norm))}

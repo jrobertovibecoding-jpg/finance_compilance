@@ -342,6 +342,8 @@ export function App() {
           {!isSolicitante && navBtn("dre", "DRE & Lucro", BarChart3)}
           {navBtn("orcamento", "Orçamento", PieChart)}
           {!isSolicitante && navBtn("relatorios", "Relatórios & .ZIP", Printer)}
+          {!isSolicitante && !isContador && navBtn("remessa-cnab", "Remessa CNAB 240", Send)}
+          {!isSolicitante && navBtn("pessoal", "Pessoal & Folha DP", Users)}
 
           {modoAvancado && (
             <>
@@ -349,19 +351,17 @@ export function App() {
                 Operação & Tesouraria
               </div>
               {navBtn("compras-po", "Compras & Alçadas (PO)", ClipboardCheck)}
-              {!isSolicitante && !isContador && navBtn("remessa-cnab", "Remessa CNAB 240", Send)}
               {!isSolicitante && navBtn("fixas", "Fixas & Recorrentes", Repeat)}
 
               {!isSolicitante && (
                 <>
                   <div className="px-2.5 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                    Fiscal, Produção & DP
+                    Fiscal, Produção & Integrações
                   </div>
                   {navBtn("sefaz", "Notas SEFAZ (A1)", FileCheck2)}
                   {navBtn("faccao", "Produção & Facção", Scissors)}
                   {navBtn("gnre", "Guias GNRE / DIFAL", FileSpreadsheet)}
                   {navBtn("retencoes", "Retenções Tributárias", ShieldCheck)}
-                  {navBtn("pessoal", "Pessoal & Folha DP", Users)}
                   {navBtn("vnda", "Auditoria Vnda", ShoppingCart)}
                   {!isContador && navBtn("jobs", "Processamentos", Activity)}
                 </>
@@ -475,7 +475,7 @@ export function App() {
               )}
               {activeTab === "contas-a-receber" && <ContasAReceberView tenantId={tenantId} />}
               {activeTab === "fluxo-caixa" && <FluxoCaixaView tenantId={tenantId} />}
-              {activeTab === "remessa-cnab" && <RemessaCnabView tenantId={tenantId} />}
+              {activeTab === "remessa-cnab" && <RemessaCnabView tenantId={tenantId} onNavigate={(t) => setActiveTab(t as ActiveTab)} />}
               {activeTab === "bancos-ofx" && <BancosOfxView tenantId={tenantId} />}
               {activeTab === "fixas" && <FixasRecorrenciasView tenantId={tenantId} />}
               {activeTab === "orcamento" && <OrcamentoGestorView tenantId={tenantId} />}
