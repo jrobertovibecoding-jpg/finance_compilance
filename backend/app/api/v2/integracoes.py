@@ -376,63 +376,81 @@ def sincronizar_pagarme_payables(
     dt_fim = dt_fim_date.isoformat()
 
     payables: list[dict[str, Any]] = []
+    vistos_py: set[str] = set()
+    status_buscas = (
+        [body.status_filtro]
+        if body.status_filtro in ("waiting_funds", "paid")
+        else ["paid", "waiting_funds"]
+    )
     try:
         if is_v4:
             # Pagar.me API v4 (GET /1/payables com api_key + page/count)
+            # Busca separada para 'paid' (período) e 'waiting_funds' (futuros) para que
+            # parcelas futuras de cartão (até 180d) não expulsem cartões já liquidados no período.
             ts_ini_ms = int(datetime(dt_ini_date.year, dt_ini_date.month, dt_ini_date.day, tzinfo=timezone.utc).timestamp() * 1000)
-            for page in range(1, 21):
-                p_v4: dict[str, Any] = {
-                    "api_key": secret,
-                    "count": 100,
-                    "page": page,
-                    "payment_date": f">={ts_ini_ms}",
-                }
-                if body.status_filtro in ("waiting_funds", "paid"):
-                    p_v4["status"] = body.status_filtro
-                resp = requests.get(
-                    f"{PAGARME_V4_URL}/payables",
-                    params=p_v4,
-                    headers={"Accept": "application/json", "User-Agent": "JRFinCloud/2.0"},
-                    timeout=25,
-                )
-                if resp.status_code == 401:
-                    raise HTTPException(status_code=400, detail="Chave Pagar.me v4 inválida (HTTP 401).")
-                if resp.status_code >= 400:
-                    raise HTTPException(status_code=502, detail=f"Pagar.me v4 HTTP {resp.status_code}: {resp.text[:240]}")
-                lote = resp.json()
-                if not isinstance(lote, list) or not lote:
-                    break
-                payables.extend(lote)
-                if len(lote) < 100:
-                    break
+            ts_hoje_ms = int(datetime(hoje.year, hoje.month, hoje.day, tzinfo=timezone.utc).timestamp() * 1000)
+            for st_busca in status_buscas:
+                ts_ref = ts_ini_ms if st_busca == "paid" else ts_hoje_ms
+                for page in range(1, 31):
+                    p_v4: dict[str, Any] = {
+                        "api_key": secret,
+                        "count": 100,
+                        "page": page,
+                        "status": st_busca,
+                        "payment_date": f">={ts_ref}",
+                    }
+                    resp = requests.get(
+                        f"{PAGARME_V4_URL}/payables",
+                        params=p_v4,
+                        headers={"Accept": "application/json", "User-Agent": "JRFinCloud/2.0"},
+                        timeout=25,
+                    )
+                    if resp.status_code == 401:
+                        raise HTTPException(status_code=400, detail="Chave Pagar.me v4 inválida (HTTP 401).")
+                    if resp.status_code >= 400:
+                        raise HTTPException(status_code=502, detail=f"Pagar.me v4 HTTP {resp.status_code}: {resp.text[:240]}")
+                    lote = resp.json()
+                    if not isinstance(lote, list) or not lote:
+                        break
+                    for item in lote:
+                        iid = str(item.get("id") or "")
+                        if iid and iid not in vistos_py:
+                            vistos_py.add(iid)
+                            payables.append(item)
+                    if len(lote) < 100:
+                        break
         else:
-            params_base: dict[str, Any] = {
-                "payment_date_since": f"{dt_ini}T00:00:00Z",
-                "payment_date_until": f"{dt_fim}T23:59:59Z",
-                "size": 100,
-            }
-            if body.status_filtro in ("waiting_funds", "paid"):
-                params_base["status"] = body.status_filtro
-            cursor: Optional[str] = None
-            for _ in range(20):  # Até 2.000 recebíveis por sincronização
-                p = dict(params_base)
-                if cursor:
-                    p["forward_cursor"] = cursor
-                resp = requests.get(f"{PAGARME_V5_URL}/payables", params=p, headers=headers, timeout=25)
-                if resp.status_code == 401:
-                    raise HTTPException(status_code=400, detail="Secret Key Pagar.me v5 inválida (HTTP 401).")
-                if resp.status_code >= 400:
-                    raise HTTPException(status_code=502, detail=f"Pagar.me v5 HTTP {resp.status_code}: {resp.text[:240]}")
-                data = resp.json() or {}
-                lote = data.get("data") or []
-                if not isinstance(lote, list) or not lote:
-                    break
-                payables.extend(lote)
-                paging = data.get("paging") or {}
-                next_cursor = paging.get("next_cursor") or paging.get("forward_cursor")
-                if not next_cursor or len(lote) < 100:
-                    break
-                cursor = str(next_cursor)
+            for st_busca in status_buscas:
+                params_base: dict[str, Any] = {
+                    "payment_date_since": f"{dt_ini if st_busca == 'paid' else hoje.isoformat()}T00:00:00Z",
+                    "payment_date_until": f"{hoje.isoformat() if st_busca == 'paid' else dt_fim}T23:59:59Z",
+                    "status": st_busca,
+                    "size": 100,
+                }
+                cursor: Optional[str] = None
+                for _ in range(30):  # Até 3.000 recebíveis por status
+                    p = dict(params_base)
+                    if cursor:
+                        p["forward_cursor"] = cursor
+                    resp = requests.get(f"{PAGARME_V5_URL}/payables", params=p, headers=headers, timeout=25)
+                    if resp.status_code == 401:
+                        raise HTTPException(status_code=400, detail="Secret Key Pagar.me v5 inválida (HTTP 401).")
+                    if resp.status_code >= 400:
+                        raise HTTPException(status_code=502, detail=f"Pagar.me v5 HTTP {resp.status_code}: {resp.text[:240]}")
+                    data = resp.json() or {}
+                    lote = data.get("data") or []
+                    if not isinstance(lote, list) or not lote:
+                        break
+                    for item in lote:
+                        iid = str(item.get("id") or "")
+                        if iid and iid not in vistos_py:
+                            vistos_py.add(iid)
+                            payables.append(item)
+                    paging = data.get("paging") or {}
+                    next_cursor = paging.get("next_cursor") or paging.get("forward_cursor")
+                    if not next_cursor or len(lote) < 100:
+                        break
+                    cursor = str(next_cursor)
     except HTTPException as he:
         cfg.ultimo_status = "ERRO"
         cfg.ultimo_erro = str(he.detail)[:490]
@@ -533,7 +551,7 @@ def sincronizar_pagarme_payables(
             status="PAGO" if is_paid else "ABERTO",
             conciliado=is_paid,
             descricao=f"Pagar.me {forma} (Parc. {parcela}) • Charge {charge_id}"[:280],
-            observacao=f"Sincronizado via API v5 Pagar.me (payable {py_id}, settlement {py.get('settlement_id') or '-'})",
+            observacao=f"Sincronizado via API {'v4' if is_v4 else 'v5'} Pagar.me (payable {py_id}, settlement {py.get('settlement_id') or '-'})",
         )
         db.add(tit)
         existentes_map[tx_key] = tit
