@@ -274,6 +274,57 @@ def _parse_debitos_ofx(conteudo: bytes) -> list[dict]:
     return debitos
 
 
+def _parse_creditos_ofx(conteudo: bytes) -> list[dict]:
+    creditos = []
+    try:
+        ofx = ofxparse.OfxParser.parse(io.BytesIO(conteudo))
+        for account in ofx.accounts:
+            for tx in account.statement.transactions:
+                if tx.amount > 0:
+                    creditos.append({
+                        "data": tx.date.date() if isinstance(tx.date, datetime) else tx.date,
+                        "valor": to_dec(abs(tx.amount)),
+                        "descricao": (tx.memo or tx.payee or "Crédito em Extrato")[:255],
+                        "fitid": str(tx.id or "").strip()[:120],
+                    })
+        return creditos
+    except Exception:
+        pass
+
+    texto = conteudo.decode("latin-1", errors="ignore")
+    blocos = re.split(r"<STMTTRN>", texto, flags=re.IGNORECASE)[1:]
+    for b in blocos:
+        corpo = re.split(r"</STMTTRN>", b, maxsplit=1, flags=re.IGNORECASE)[0]
+        m_amt = re.search(r"<TRNAMT>([^<\r\n]+)", corpo, re.IGNORECASE)
+        if not m_amt:
+            continue
+        try:
+            amt_val = Decimal(m_amt.group(1).strip().replace(",", "."))
+        except Exception:
+            continue
+        m_tp = re.search(r"<TRNTYPE>([^<\r\n]+)", corpo, re.IGNORECASE)
+        eh_credito = amt_val > 0 or (m_tp and m_tp.group(1).strip().upper() == "CREDIT")
+        if not eh_credito or amt_val <= 0:
+            continue
+        m_dt = re.search(r"<DTPOSTED>(\d{4})(\d{2})(\d{2})", corpo, re.IGNORECASE)
+        if m_dt:
+            try:
+                dt_mov = date(int(m_dt.group(1)), int(m_dt.group(2)), int(m_dt.group(3)))
+            except ValueError:
+                dt_mov = date.today()
+        else:
+            dt_mov = date.today()
+        m_fit = re.search(r"<FITID>([^<\r\n]+)", corpo, re.IGNORECASE)
+        m_memo = re.search(r"<MEMO>([^<\r\n]+)", corpo, re.IGNORECASE) or re.search(r"<NAME>([^<\r\n]+)", corpo, re.IGNORECASE)
+        creditos.append({
+            "data": dt_mov,
+            "valor": to_dec(abs(amt_val)),
+            "descricao": (m_memo.group(1).strip() if m_memo else "Crédito em Extrato")[:255],
+            "fitid": (m_fit.group(1).strip()[:120] if m_fit else ""),
+        })
+    return creditos
+
+
 @router.post("/conciliar-ofx")
 async def compat_conciliar_ofx(
     request: Request,
@@ -286,9 +337,10 @@ async def compat_conciliar_ofx(
         raise HTTPException(status_code=413, detail="Arquivo OFX excede o limite máximo de 10 MB.")
 
     debitos = await run_in_threadpool(_parse_debitos_ofx, conteudo)
+    creditos = await run_in_threadpool(_parse_creditos_ofx, conteudo)
     conta = _obter_ou_criar_conta_ofx(db, ctx.tenant_id)
 
-    datas_ofx = [d["data"] for d in debitos if d.get("data")]
+    datas_ofx = [d["data"] for d in (debitos + creditos) if d.get("data")]
     extrato = ExtratoBancario(
         tenant_id=ctx.tenant_id,
         conta_bancaria_id=conta.id,
@@ -469,6 +521,34 @@ async def compat_conciliar_ofx(
         if not matched_juros:
             nao_localizados.append({"data": dt_deb.isoformat(), "valor": float(val_dec), "fitid": fitid})
 
+    # Também grava todos os CRÉDITOS (entradas: TED 197 Pagar.me, GETNET, REDE, PIX) para conciliação de recebíveis
+    novos_creditos = 0
+    for cred in creditos:
+        val_dec = cred["valor"]
+        dt_cred = cred["data"] or date.today()
+        sig_c = _assinatura_tx_ofx(dt_cred, val_dec, f"CREDIT|{cred['descricao']}")
+        occ_c = contagem_sig_ofx.get(sig_c, 0) + 1
+        contagem_sig_ofx[sig_c] = occ_c
+        fitid_c = cred["fitid"] or _gerar_fitid_deterministico(dt_cred, val_dec, f"CREDIT|{cred['descricao']}", occ_c)
+        if fitid_c in fitids_existentes:
+            continue
+        fitids_existentes.add(fitid_c)
+        novas_transacoes += 1
+        novos_creditos += 1
+        db.add(
+            ExtratoTransacao(
+                tenant_id=ctx.tenant_id,
+                extrato_id=extrato.id,
+                conta_bancaria_id=conta.id,
+                fitid=fitid_c,
+                data_movimento=dt_cred,
+                tipo="CREDIT",
+                valor=val_dec,
+                memo=cred["descricao"],
+                conciliado=False,
+            )
+        )
+
     if novas_transacoes == 0:
         db.delete(extrato)
     else:
@@ -481,6 +561,7 @@ async def compat_conciliar_ofx(
             extrato.id,
             dados_depois={
                 "novas_transacoes": novas_transacoes,
+                "novos_creditos": novos_creditos,
                 "duplicadas_ignoradas": len(ja_conciliados),
                 "conciliados": len(baixados) + len(baixados_soma) + len(baixados_juros),
             },
@@ -490,6 +571,8 @@ async def compat_conciliar_ofx(
     return {
         "success": True,
         "total_debitos_ofx": len(debitos),
+        "total_creditos_ofx": len(creditos),
+        "novos_creditos": novos_creditos,
         "novas_transacoes": novas_transacoes,
         "duplicadas_ignoradas": len(ja_conciliados),
         "total_conciliados": len(baixados) + len(baixados_soma) + len(baixados_juros),
