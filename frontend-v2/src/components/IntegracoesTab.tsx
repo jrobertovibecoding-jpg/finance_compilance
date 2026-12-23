@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CheckCircle2,
+  Landmark,
   Plug,
   RefreshCw,
   Settings2,
@@ -11,6 +12,7 @@ import {
   XCircle,
 } from "lucide-react";
 import {
+  conciliarRepassesPagarme,
   desconectarIntegracao,
   fetchCentrosCusto,
   fetchIntegracoes,
@@ -89,6 +91,18 @@ export function IntegracoesTab({ tenantId }: { tenantId: string }) {
     onError: (e) => {
       setBanner({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao sincronizar Pagar.me." });
       queryClient.invalidateQueries({ queryKey: ["integracoes", tenantId] });
+    },
+  });
+
+  const conciliarRepMut = useMutation({
+    mutationFn: () => conciliarRepassesPagarme(diasAtras),
+    onSuccess: (res) => {
+      setBanner({ tipo: "ok", texto: res.mensagem });
+      queryClient.invalidateQueries({ queryKey: ["receber", tenantId] });
+      queryClient.invalidateQueries({ queryKey: ["cockpit-cfo", tenantId] });
+    },
+    onError: (e) => {
+      setBanner({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao conciliar TEDs da Pagar.me." });
     },
   });
 
@@ -291,6 +305,16 @@ export function IntegracoesTab({ tenantId }: { tenantId: string }) {
                             >
                               <RefreshCw className={`w-3.5 h-3.5 ${syncMut.isPending ? "animate-spin" : ""}`} />
                               {syncMut.isPending ? "Sincronizando..." : "Sincronizar"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={conciliarRepMut.isPending}
+                              onClick={() => conciliarRepMut.mutate()}
+                              title="Cruza as transferências efetivas da Pagar.me com os créditos TED 197 no extrato OFX"
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                            >
+                              <Landmark className="w-3.5 h-3.5" />
+                              {conciliarRepMut.isPending ? "Conciliando..." : "Conciliar TEDs (OFX)"}
                             </button>
                           </>
                         )}

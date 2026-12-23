@@ -1234,15 +1234,67 @@ def conciliar_recebiveis_com_ofx(
     )
 
     usados_tx: set[str] = set()
+    usados_tit: set[str] = set()
     matches: list[dict[str, Any]] = []
+    lotes_conciliados: list[dict[str, Any]] = []
+    divergencias_lote: list[dict[str, Any]] = []
     tol_v = to_dec(body.tolerancia_valor)
     tol_d = int(body.tolerancia_dias)
 
+    # Ignora créditos de transferência intercompany Filial -> Matriz (ex: RECEBIMENTOS LALUA COMERCIO DE MODAS)
+    def _eh_transferencia_intercompany(memo: str) -> bool:
+        up = (memo or "").upper()
+        return "RECEBIMENTOS LALUA" in up or "PIX RECEBIDO LALUA" in up or "TRANSFERENCIA ENTRE CONTAS" in up
+
+    def _parse_memo_adquirente(memo: str) -> dict[str, str]:
+        """Extrai (adquirente, bandeira, modalidade, ec) do padrão Itaú:
+        ex: 'GETNET VISA CD0006788479', 'GETNET MAST DB0006788479', 'RECEBIMENTO REDE VISA DB0095321063',
+        'PIX RECEBIDO GETNET 21/12', 'TED 197.BOAH'."""
+        up = (memo or "").upper()
+        adq = ""
+        if "GETNET" in up:
+            adq = "GETNET"
+        elif "REDE" in up:
+            adq = "REDE"
+        elif "STONE" in up or "197.BOAH" in up or "TED 197" in up or "PAGAR" in up:
+            adq = "PAGARME"
+        elif "CIELO" in up:
+            adq = "CIELO"
+        elif "PAGSEGURO" in up:
+            adq = "PAGSEGURO"
+
+        band = ""
+        if "VISA" in up:
+            band = "VISA"
+        elif "MAST" in up:
+            band = "MASTER"
+        elif "ELO" in up:
+            band = "ELO"
+        elif "AMEX" in up:
+            band = "AMEX"
+        elif "HIPER" in up:
+            band = "HIPER"
+
+        mod = ""
+        if "PIX" in up:
+            mod = "PIX"
+        elif re.search(r"\bCD\d*", up) or "CRED" in up:
+            mod = "CARTAO_CREDITO"
+        elif re.search(r"\bDB\d*", up) or "DEB" in up:
+            mod = "CARTAO_DEBITO"
+
+        m_ec = re.search(r"(?:CD|DB)(\d{6,12})", up)
+        ec = m_ec.group(1) if m_ec else ""
+        return {"adquirente": adq, "bandeira": band, "modalidade": mod, "ec": ec}
+
+    creditos_validos = [tx for tx in creditos if not _eh_transferencia_intercompany(tx.memo or "")]
+
+    # RODADA 1: Match 1 -> 1 (título único x crédito exato)
     for tit in abertos:
         v_tit = to_dec(tit.valor_liquido)
         melhor_tx = None
         menor_diff = None
-        for tx in creditos:
+        for tx in creditos_validos:
             if tx.id in usados_tx:
                 continue
             v_tx = abs(to_dec(tx.valor))
@@ -1255,6 +1307,7 @@ def conciliar_recebiveis_com_ofx(
                     melhor_tx = tx
         if melhor_tx:
             usados_tx.add(melhor_tx.id)
+            usados_tit.add(tit.id)
             matches.append({
                 "titulo_id": tit.id,
                 "numero_documento": tit.numero_documento,
@@ -1264,6 +1317,7 @@ def conciliar_recebiveis_com_ofx(
                 "data_extrato": melhor_tx.data_movimento.isoformat(),
                 "valor_extrato": float(abs(to_dec(melhor_tx.valor))),
                 "memo_extrato": melhor_tx.memo or "",
+                "modo": "1_PARA_1",
             })
             if body.aplicar:
                 tit.status = "CONCILIADO"
@@ -1272,15 +1326,93 @@ def conciliar_recebiveis_com_ofx(
                 tit.valor_pago = abs(to_dec(melhor_tx.valor))
                 melhor_tx.conciliado = True
 
-    if body.aplicar and matches:
+    # RODADA 2: Match em Lote N -> 1 (Getnet / Rede / Pagar.me: N vendas líquidas == 1 depósito cheio por bandeira/modalidade/data)
+    for tx in creditos_validos:
+        if tx.id in usados_tx:
+            continue
+        meta = _parse_memo_adquirente(tx.memo or "")
+        if not meta["adquirente"]:
+            continue
+        v_tx = abs(to_dec(tx.valor))
+        candidatos = []
+        for tit in abertos:
+            if tit.id in usados_tit:
+                continue
+            diff_d = abs((tx.data_movimento - tit.dt_vencimento).days)
+            if diff_d > tol_d:
+                continue
+            canal_tit = (tit.cod_operacao or "").upper()
+            forma_tit = (tit.forma_pgto or "").upper()
+            blob_tit = f"{tit.favorecido_nome} {tit.descricao or ''} {tit.observacao or ''} {canal_tit} {forma_tit}".upper()
+            if meta["adquirente"] not in canal_tit and meta["adquirente"] not in blob_tit:
+                continue
+            if meta["modalidade"] and forma_tit and meta["modalidade"] != forma_tit:
+                # Permite match se modalidade genérica (ex: CARTAO)
+                if not (meta["modalidade"].startswith("CARTAO") and "CARTAO" in forma_tit):
+                    continue
+            if meta["bandeira"] and any(b in blob_tit for b in ("VISA", "MASTER", "ELO", "AMEX", "HIPER")):
+                if meta["bandeira"] not in blob_tit:
+                    continue
+            candidatos.append(tit)
+
+        if len(candidatos) < 2:
+            continue
+        soma_lote = sum((to_dec(t.valor_liquido) for t in candidatos), Decimal("0.00"))
+        diff_lote = abs(v_tx - soma_lote)
+        if diff_lote <= max(tol_v, Decimal("1.50")):
+            usados_tx.add(tx.id)
+            for t in candidatos:
+                usados_tit.add(t.id)
+                if body.aplicar:
+                    t.status = "CONCILIADO"
+                    t.conciliado = True
+                    t.dt_pagamento = tx.data_movimento
+                    t.valor_pago = to_dec(t.valor_liquido)
+            if body.aplicar:
+                tx.conciliado = True
+            lotes_conciliados.append({
+                "extrato_id": tx.id,
+                "data_extrato": tx.data_movimento.isoformat(),
+                "memo_extrato": tx.memo or "",
+                "adquirente": meta["adquirente"],
+                "bandeira": meta["bandeira"] or "TODAS",
+                "modalidade": meta["modalidade"] or "GERAL",
+                "ec": meta["ec"],
+                "qtd_vendas": len(candidatos),
+                "valor_extrato": float(v_tx),
+                "soma_vendas": float(soma_lote),
+                "diferenca": float(v_tx - soma_lote),
+            })
+        elif soma_lote > 0:
+            divergencias_lote.append({
+                "data_extrato": tx.data_movimento.isoformat(),
+                "memo_extrato": tx.memo or "",
+                "qtd_vendas": len(candidatos),
+                "valor_extrato": float(v_tx),
+                "soma_vendas": float(soma_lote),
+                "diferenca": float(v_tx - soma_lote),
+            })
+
+    total_baixados = len(matches) + sum(l["qtd_vendas"] for l in lotes_conciliados)
+    total_val = round(
+        sum(m["valor_extrato"] for m in matches) + sum(l["valor_extrato"] for l in lotes_conciliados),
+        2,
+    )
+
+    if body.aplicar and total_baixados > 0:
+        ref_id = matches[0]["titulo_id"] if matches else lotes_conciliados[0]["extrato_id"]
         registrar_audit_v2(
             db,
             ctx.tenant_id,
             ctx.usuario,
             "CONCILIAR_RECEBIVEIS_OFX",
             "titulos",
-            matches[0]["titulo_id"],
-            dados_depois={"qtd_conciliados": len(matches)},
+            ref_id,
+            dados_depois={
+                "qtd_1_para_1": len(matches),
+                "qtd_lotes_n_para_1": len(lotes_conciliados),
+                "qtd_baixados": total_baixados,
+            },
             ip=extrair_ip(request),
         )
         db.commit()
@@ -1289,8 +1421,12 @@ def conciliar_recebiveis_com_ofx(
         "success": True,
         "aplicado": body.aplicar,
         "qtd_matches": len(matches),
-        "total_conciliado": round(sum(m["valor_extrato"] for m in matches), 2),
+        "qtd_lotes": len(lotes_conciliados),
+        "qtd_baixados": total_baixados,
+        "total_conciliado": total_val,
         "matches": matches,
+        "lotes_conciliados": lotes_conciliados,
+        "divergencias_lote": divergencias_lote[:20],
     }
 
 

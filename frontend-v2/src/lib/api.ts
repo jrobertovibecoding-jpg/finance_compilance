@@ -1977,6 +1977,7 @@ export async function conciliarOfxReceber(payload: {
 }): Promise<{
   success?: boolean;
   qtd_matches?: number;
+  qtd_lotes?: number;
   qtd_baixados?: number;
   total_conciliado?: number;
   matches?: Array<{
@@ -1985,6 +1986,22 @@ export async function conciliarOfxReceber(payload: {
     valor_liquido: number;
     data_ofx?: string;
     memo_ofx?: string;
+  }>;
+  lotes_conciliados?: Array<{
+    data_extrato: string;
+    memo_extrato: string;
+    adquirente: string;
+    bandeira: string;
+    qtd_vendas: number;
+    valor_extrato: number;
+  }>;
+  divergencias_lote?: Array<{
+    data_extrato: string;
+    memo_extrato: string;
+    qtd_vendas: number;
+    valor_extrato: number;
+    soma_vendas: number;
+    diferenca: number;
   }>;
 }> {
   const resp = await apiFetch("/api/v2/receber/conciliar-ofx", {
@@ -2065,6 +2082,23 @@ export async function sincronizarIntegracaoPagarme(payload?: {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload || { dias_atras: 30, dias_frente: 180, status_filtro: "TODOS" }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function conciliarRepassesPagarme(diasAtras = 30): Promise<{
+  success: boolean;
+  transfers_lidas: number;
+  teds_conciliadas: number;
+  payables_baixados: number;
+  total_conciliado: number;
+  mensagem: string;
+}> {
+  const resp = await apiFetch("/api/v2/integracoes/pagarme/conciliar-repasses", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ dias_atras: diasAtras, tolerancia_valor: 1.0, tolerancia_dias: 3 }),
   });
   if (!resp.ok) throw new Error(await parseError(resp));
   return resp.json();

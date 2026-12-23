@@ -266,12 +266,16 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
     try {
       const res = await conciliarOfxReceber({ aplicar: true, tolerancia_valor: 1.0, tolerancia_dias: 3 });
       const qtd = res.qtd_baixados ?? res.qtd_matches ?? 0;
+      const lotes = res.qtd_lotes ?? 0;
+      const divs = res.divergencias_lote?.length ?? 0;
       setBanner({
         tipo: "ok",
         texto:
           qtd > 0
-            ? `Conciliação OFX concluída: ${qtd} recebível(is) baixado(s) automaticamente (${formatBRL(Number(res.total_conciliado || 0))}).`
-            : "Nenhum crédito pendente no extrato OFX correspondeu aos recebíveis em aberto (tolerância ±3 dias / R$ 1,00).",
+            ? `Conciliação OFX concluída: ${qtd} recebível(is) baixado(s) (${lotes} lote(s) Getnet/Rede N→1, total ${formatBRL(Number(res.total_conciliado || 0))})${divs > 0 ? ` • ${divs} lote(s) com diferença para revisar.` : "."}`
+            : divs > 0
+              ? `${divs} lote(s) Getnet/Rede no extrato OFX apresentaram diferença frente às vendas lançadas (verifique MDR/aluguel de maquininha).`
+              : "Nenhum crédito pendente no extrato OFX correspondeu aos recebíveis em aberto (tolerância ±3 dias / R$ 1,00).",
       });
       if (qtd > 0) {
         queryClient.invalidateQueries({ queryKey: ["receber", tenantId] });
