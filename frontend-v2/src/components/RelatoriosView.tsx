@@ -44,7 +44,27 @@ const NAT_LABELS: Record<Exclude<PessoalNatureza, "TODAS">, string> = {
   ENCARGOS: "Encargos / Outros",
 };
 
-export function RelatoriosView({ tenantId }: { tenantId: string }) {
+const TITULOS_RELATORIO: Record<RelatorioTipo, string> = {
+  GERENCIAL: "RELATÓRIO ANALÍTICO DE CONTAS A PAGAR",
+  PESSOAL: "DESPESAS COM PESSOAL — FILIAIS & COLABORADORES",
+  EXTRATO_FORNECEDOR: "EXTRATO CONSOLIDADO POR FORNECEDOR & FACCIONISTA",
+  FACCAO: "FACÇÃO & PRODUÇÃO — OFICINAS, ROMANEIOS & PEÇAS",
+  DOSSIE: "AUDITORIA DE DOSSIÊ — PAGOS SEM COMPROVANTE",
+  RAIOX: "RAIO-X DE GASTOS & MAIORES OFENSORES",
+  EVOLUCAO: "COMPARATIVO MENSAL & VARIAÇÃO (6 MESES)",
+  ITENS_NFE: "COMPRAS & ITENS DE NOTA FISCAL (NF-e)",
+  CCUSTO: "DRE POR CENTRO DE CUSTO",
+};
+
+export function RelatoriosView({
+  tenantId,
+  workspaceNome = "JR FinCloud",
+  workspaceCnpj,
+}: {
+  tenantId: string;
+  workspaceNome?: string;
+  workspaceCnpj?: string | null;
+}) {
   const hoje = todayISO();
   const [tipo, setTipo] = useState<RelatorioTipo>("GERENCIAL");
   const [dataIni, setDataIni] = useState(`${hoje.slice(0, 7)}-01`);
@@ -332,6 +352,30 @@ export function RelatoriosView({ tenantId }: { tenantId: string }) {
 
   return (
     <div className="space-y-4">
+      {/* CABEÇALHO OFICIAL PARA IMPRESSÃO A4 / PDF */}
+      <div className="hidden print:flex items-center justify-between border-b-2 border-slate-900 pb-3 mb-3">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-lg bg-emerald-600 text-white font-bold flex items-center justify-center text-xs">
+            JR
+          </div>
+          <div>
+            <div className="text-sm font-extrabold text-slate-900 uppercase tracking-tight">
+              {TITULOS_RELATORIO[tipo]}
+            </div>
+            <div className="text-[11px] font-semibold text-slate-600">
+              {workspaceNome}
+              {workspaceCnpj ? ` • CNPJ ${workspaceCnpj}` : ""}
+            </div>
+          </div>
+        </div>
+        <div className="text-right text-[10px] text-slate-600">
+          <div className="font-bold text-slate-900">
+            Período: {formatDateBR(dataIni)} até {formatDateBR(dataFim)}
+          </div>
+          <div>Emitido em {new Date().toLocaleString("pt-BR")}</div>
+        </div>
+      </div>
+
       {/* BARRA SUPERIOR — SELETOR DE RELATÓRIO + AÇÕES */}
       <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs flex flex-wrap items-center justify-between gap-3 print:hidden">
         <div className="flex flex-wrap items-center gap-2.5">
@@ -655,7 +699,9 @@ export function RelatoriosView({ tenantId }: { tenantId: string }) {
                 <table className="w-full text-left text-xs border-collapse">
                   <thead>
                     <tr className="bg-slate-900 text-white text-[10px] uppercase">
-                      <th className="px-3 py-2.5">Colaborador (clique p/ histórico)</th>
+                      <th className="px-3 py-2.5">
+                        Colaborador <span className="print:hidden">(clique p/ histórico)</span>
+                      </th>
                       <th className="px-3 py-2.5">Filial</th>
                       {pesModo === "COLABORADOR" && (
                         <>
@@ -835,7 +881,9 @@ export function RelatoriosView({ tenantId }: { tenantId: string }) {
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-900 text-white text-[10px] uppercase">
-                  <th className="px-3 py-2.5">Fornecedor / Faccionista (clique para expandir NFs)</th>
+                  <th className="px-3 py-2.5">
+                    Fornecedor / Faccionista <span className="print:hidden">(clique para expandir NFs)</span>
+                  </th>
                   <th className="px-3 py-2.5">CNPJ / CPF</th>
                   <th className="px-3 py-2.5 text-center">Qtd NFs</th>
                   <th className="px-3 py-2.5 text-center">Comprovantes</th>
@@ -972,7 +1020,9 @@ export function RelatoriosView({ tenantId }: { tenantId: string }) {
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
                   <tr className="bg-slate-900 text-white text-[10px] uppercase">
-                    <th className="px-3 py-2.5">Faccionista / Oficina (clique p/ ver NFs e comprovantes)</th>
+                    <th className="px-3 py-2.5">
+                      Faccionista / Oficina <span className="print:hidden">(clique p/ ver NFs e comprovantes)</span>
+                    </th>
                     <th className="px-3 py-2.5 text-center">Docs (NF / Rom.)</th>
                     <th className="px-3 py-2.5 text-center">Comprov.</th>
                     <th className="px-3 py-2.5 text-right">Peças</th>

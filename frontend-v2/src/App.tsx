@@ -290,7 +290,7 @@ export function App() {
 
       {/* Sidebar Responsiva (Drawer no mobile, fixa no desktop) */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-64 lg:w-60 shrink-0 bg-slate-900 text-slate-200 flex flex-col border-r border-slate-800 transform transition-transform duration-200 lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 w-64 lg:w-60 shrink-0 bg-slate-900 text-slate-200 flex flex-col border-r border-slate-800 transform transition-transform duration-200 lg:static lg:translate-x-0 print:hidden ${
           mobileMenuOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
@@ -408,7 +408,7 @@ export function App() {
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="bg-white border-b border-slate-200 px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <header className="bg-white border-b border-slate-200 px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3 print:hidden">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -480,7 +480,13 @@ export function App() {
               {activeTab === "fixas" && <FixasRecorrenciasView tenantId={tenantId} />}
               {activeTab === "orcamento" && <OrcamentoGestorView tenantId={tenantId} />}
               {activeTab === "dre" && <DreGerencialView tenantId={tenantId} />}
-              {activeTab === "relatorios" && <RelatoriosView tenantId={tenantId} />}
+              {activeTab === "relatorios" && (
+                <RelatoriosView
+                  tenantId={tenantId}
+                  workspaceNome={session.tenant?.nome}
+                  workspaceCnpj={session.tenant?.cnpj}
+                />
+              )}
               {activeTab === "sefaz" && <SefazInboxView tenantId={tenantId} />}
               {activeTab === "faccao" && <FaccaoView tenantId={tenantId} />}
               {activeTab === "gnre" && <GnreView tenantId={tenantId} />}
