@@ -33,7 +33,7 @@ export function IntegracoesTab({ tenantId }: { tenantId: string }) {
   const [diasAtras, setDiasAtras] = useState(30);
   const [banner, setBanner] = useState<{ tipo: "ok" | "erro"; texto: string } | null>(null);
 
-  const { data: integracoes = [], isLoading, refetch } = useQuery({
+  const { data: integracoes = [], isLoading, error, refetch } = useQuery({
     queryKey: ["integracoes", tenantId],
     queryFn: fetchIntegracoes,
     staleTime: 20_000,
@@ -180,6 +180,12 @@ export function IntegracoesTab({ tenantId }: { tenantId: string }) {
           }`}
         >
           {banner.texto}
+        </div>
+      )}
+
+      {error && (
+        <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs font-semibold text-red-700">
+          Erro ao carregar integrações: {error instanceof Error ? error.message : "Falha na API"}
         </div>
       )}
 

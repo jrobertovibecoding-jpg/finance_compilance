@@ -162,10 +162,14 @@ def listar_integracoes(
                 "disponivel": True,
                 "configurado": bool(cert),
                 "ativo": bool(cert),
-                "ambiente": "PRODUCAO",
-                "chave_mascarada": cert.cnpj if cert else "",
+                "ambiente": getattr(cert, "ambiente", "PRODUCAO") if cert else "PRODUCAO",
+                "chave_mascarada": getattr(cert, "cnpj", "") if cert else "",
                 "ultimo_status": "CONECTADO" if cert else "DESCONECTADO",
-                "ultimo_sync_em": cert.ultima_consulta_em.isoformat() if (cert and cert.ultima_consulta_em) else None,
+                "ultimo_sync_em": (
+                    (getattr(cert, "ultima_consulta_em", None) or getattr(cert, "atualizado_em", None)).isoformat()
+                    if (cert and (getattr(cert, "ultima_consulta_em", None) or getattr(cert, "atualizado_em", None)))
+                    else None
+                ),
                 "ultimo_erro": None,
                 "qtd_ultimo_sync": 0,
                 "total_ultimo_sync": 0.0,
@@ -176,12 +180,16 @@ def listar_integracoes(
                 "categoria": "E-commerce / Auditoria",
                 "descricao": "Auditoria de faturas, comissão de plataforma e importação de receitas para o DRE.",
                 "disponivel": True,
-                "configurado": bool(vnda and vnda.token_criptografado),
-                "ativo": bool(vnda and vnda.ativo),
+                "configurado": bool(vnda and getattr(vnda, "api_token_enc", None)),
+                "ativo": bool(vnda and getattr(vnda, "ativo", False)),
                 "ambiente": "PRODUCAO",
-                "chave_mascarada": vnda.api_host if vnda else "",
-                "ultimo_status": "CONECTADO" if (vnda and vnda.token_criptografado) else "DESCONECTADO",
-                "ultimo_sync_em": vnda.atualizado_em.isoformat() if (vnda and vnda.atualizado_em) else None,
+                "chave_mascarada": getattr(vnda, "shop_host", "") or getattr(vnda, "api_url", "") if vnda else "",
+                "ultimo_status": "CONECTADO" if (vnda and getattr(vnda, "api_token_enc", None)) else "DESCONECTADO",
+                "ultimo_sync_em": (
+                    (getattr(vnda, "ultima_sync", None) or getattr(vnda, "atualizado_em", None)).isoformat()
+                    if (vnda and (getattr(vnda, "ultima_sync", None) or getattr(vnda, "atualizado_em", None)))
+                    else None
+                ),
                 "ultimo_erro": None,
                 "qtd_ultimo_sync": 0,
                 "total_ultimo_sync": 0.0,
