@@ -1,0 +1,511 @@
+"""Central de Integrações Externas (Pagar.me API v5, Getnet, SEFAZ A1, Vnda)."""
+
+from __future__ import annotations
+
+import base64
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+from typing import Any, Optional
+
+import requests
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from ...core.auth_v2 import TenantContext, require_v2_roles
+from ...core.sefaz_dfe import criptografar_texto, descriptografar_texto
+from ...db.models import (
+    CertificadoDigital,
+    Empresa,
+    IntegracaoExternaConfig,
+    PlanoConta,
+    Titulo,
+    VndaConfig,
+)
+from ...db.session import get_db
+from .deps import extrair_ip, registrar_audit_v2, to_dec
+
+router = APIRouter(prefix="/integracoes", tags=["JR FinCloud v2 - Central de Integrações"])
+
+PAGARME_BASE_URL = "https://api.pagar.me/core/v5"
+
+
+class SalvarIntegracaoIn(BaseModel):
+    ativo: bool = True
+    ambiente: str = Field(default="PRODUCAO", max_length=20)
+    api_key: Optional[str] = Field(default=None, max_length=300)
+    client_id: Optional[str] = Field(default=None, max_length=160)
+    client_secret: Optional[str] = Field(default=None, max_length=300)
+    seller_id: Optional[str] = Field(default=None, max_length=120)
+    centro_custo_id: Optional[str] = Field(default=None, max_length=36)
+
+
+class SincronizarPagarmeIn(BaseModel):
+    dias_atras: int = Field(default=30, ge=1, le=365)
+    dias_frente: int = Field(default=180, ge=0, le=365)
+    status_filtro: str = Field(default="TODOS")  # TODOS | waiting_funds | paid
+
+
+def _mascarar_chave(raw: Optional[str]) -> str:
+    if not raw:
+        return ""
+    s = raw.strip()
+    if len(s) <= 8:
+        return "••••"
+    return f"{s[:7]}••••{s[-4:]}"
+
+
+def _pagarme_headers(secret_key: str) -> dict[str, str]:
+    token = base64.b64encode(f"{secret_key.strip()}:".encode("utf-8")).decode("ascii")
+    return {
+        "Authorization": f"Basic {token}",
+        "Accept": "application/json",
+        "User-Agent": "JRFinCloud/2.0",
+    }
+
+
+def _obter_ou_criar_pc_receita(db: Session, tenant_id: str) -> str:
+    pc = (
+        db.query(PlanoConta)
+        .filter(PlanoConta.tenant_id == tenant_id, PlanoConta.codigo == "31101")
+        .first()
+    )
+    if not pc:
+        pc = PlanoConta(
+            tenant_id=tenant_id,
+            codigo="31101",
+            nome="31101 - Receita de Vendas / Recebíveis",
+            macro_grupo="RECEITA OPERACIONAL",
+            tipo="RECEITA",
+            dre_grupo="RECEITA_BRUTA",
+            ativo=True,
+        )
+        db.add(pc)
+        db.flush()
+    return pc.id
+
+
+@router.get("")
+def listar_integracoes(
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO", "CONTADOR_LEITURA")),
+    db: Session = Depends(get_db),
+):
+    """Retorna o catálogo de integrações do workspace com status em tempo real (sem expor segredos)."""
+    configs = {
+        c.provedor.upper(): c
+        for c in db.query(IntegracaoExternaConfig)
+        .filter(IntegracaoExternaConfig.tenant_id == ctx.tenant_id)
+        .all()
+    }
+    cert = (
+        db.query(CertificadoDigital)
+        .filter(CertificadoDigital.tenant_id == ctx.tenant_id, CertificadoDigital.ativo.is_(True))
+        .first()
+    )
+    vnda = db.query(VndaConfig).filter(VndaConfig.tenant_id == ctx.tenant_id).first()
+
+    def _serialize_ext(prov: str, nome: str, categoria: str, descricao: str, disponivel: bool = True) -> dict[str, Any]:
+        cfg = configs.get(prov)
+        chave_mask = ""
+        if cfg and cfg.api_key_enc:
+            try:
+                chave_mask = _mascarar_chave(descriptografar_texto(cfg.api_key_enc))
+            except Exception:
+                chave_mask = "••••••••"
+        return {
+            "provedor": prov,
+            "nome": nome,
+            "categoria": categoria,
+            "descricao": descricao,
+            "disponivel": disponivel,
+            "configurado": bool(cfg and (cfg.api_key_enc or cfg.client_secret_enc)),
+            "ativo": bool(cfg.ativo) if cfg else False,
+            "ambiente": cfg.ambiente if cfg else "PRODUCAO",
+            "chave_mascarada": chave_mask,
+            "client_id": cfg.client_id if cfg else "",
+            "seller_id": cfg.seller_id if cfg else "",
+            "centro_custo_id": cfg.centro_custo_id if cfg else "",
+            "ultimo_status": cfg.ultimo_status if cfg else "DESCONECTADO",
+            "ultimo_sync_em": cfg.ultimo_sync_em.isoformat() if (cfg and cfg.ultimo_sync_em) else None,
+            "ultimo_erro": cfg.ultimo_erro if cfg else None,
+            "qtd_ultimo_sync": int(cfg.qtd_ultimo_sync or 0) if cfg else 0,
+            "total_ultimo_sync": float(to_dec(cfg.total_ultimo_sync)) if cfg else 0.0,
+        }
+
+    return {
+        "success": True,
+        "integracoes": [
+            _serialize_ext(
+                "PAGARME",
+                "Pagar.me (API v5)",
+                "Adquirente / E-commerce",
+                "Sincroniza automaticamente a agenda de recebíveis (/core/v5/payables), taxas MDR e liquidações.",
+                disponivel=True,
+            ),
+            _serialize_ext(
+                "GETNET",
+                "Getnet (Santander)",
+                "Adquirente / Maquininhas",
+                "Extrato Eletrônico V10.0 ou API OAuth 2.0 (requer habilitação de Conciliação na Getnet).",
+                disponivel=True,
+            ),
+            {
+                "provedor": "SEFAZ_A1",
+                "nome": "SEFAZ DF-e (Certificado A1)",
+                "categoria": "Fiscal / NF-e",
+                "descricao": "Captura automática de NF-e emitidas contra o CNPJ e manifestação do destinatário.",
+                "disponivel": True,
+                "configurado": bool(cert),
+                "ativo": bool(cert),
+                "ambiente": "PRODUCAO",
+                "chave_mascarada": cert.cnpj if cert else "",
+                "ultimo_status": "CONECTADO" if cert else "DESCONECTADO",
+                "ultimo_sync_em": cert.ultima_consulta_em.isoformat() if (cert and cert.ultima_consulta_em) else None,
+                "ultimo_erro": None,
+                "qtd_ultimo_sync": 0,
+                "total_ultimo_sync": 0.0,
+            },
+            {
+                "provedor": "VNDA",
+                "nome": "Olist Vnda (E-commerce)",
+                "categoria": "E-commerce / Auditoria",
+                "descricao": "Auditoria de faturas, comissão de plataforma e importação de receitas para o DRE.",
+                "disponivel": True,
+                "configurado": bool(vnda and vnda.token_criptografado),
+                "ativo": bool(vnda and vnda.ativo),
+                "ambiente": "PRODUCAO",
+                "chave_mascarada": vnda.api_host if vnda else "",
+                "ultimo_status": "CONECTADO" if (vnda and vnda.token_criptografado) else "DESCONECTADO",
+                "ultimo_sync_em": vnda.atualizado_em.isoformat() if (vnda and vnda.atualizado_em) else None,
+                "ultimo_erro": None,
+                "qtd_ultimo_sync": 0,
+                "total_ultimo_sync": 0.0,
+            },
+        ],
+    }
+
+
+@router.put("/{provedor}")
+def salvar_integracao(
+    provedor: str,
+    body: SalvarIntegracaoIn,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    prov = provedor.strip().upper()
+    if prov not in ("PAGARME", "GETNET"):
+        raise HTTPException(status_code=422, detail=f"Provedor não suportado para configuração direta: {prov}")
+
+    cfg = (
+        db.query(IntegracaoExternaConfig)
+        .filter(
+            IntegracaoExternaConfig.tenant_id == ctx.tenant_id,
+            IntegracaoExternaConfig.provedor == prov,
+        )
+        .first()
+    )
+    if not cfg:
+        cfg = IntegracaoExternaConfig(tenant_id=ctx.tenant_id, provedor=prov)
+        db.add(cfg)
+
+    cfg.ativo = bool(body.ativo)
+    cfg.ambiente = (body.ambiente or "PRODUCAO").strip().upper()[:20]
+    if body.api_key and body.api_key.strip():
+        cfg.api_key_enc = criptografar_texto(body.api_key.strip())
+    if body.client_id is not None:
+        cfg.client_id = body.client_id.strip()[:160] or None
+    if body.client_secret and body.client_secret.strip():
+        cfg.client_secret_enc = criptografar_texto(body.client_secret.strip())
+    if body.seller_id is not None:
+        cfg.seller_id = body.seller_id.strip()[:120] or None
+    cfg.centro_custo_id = body.centro_custo_id or None
+    if cfg.api_key_enc or cfg.client_secret_enc:
+        if cfg.ultimo_status == "DESCONECTADO":
+            cfg.ultimo_status = "CONFIGURADO"
+        cfg.ultimo_erro = None
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "SALVAR_INTEGRACAO",
+        "integracoes_externas_config",
+        prov,
+        dados_depois={"provedor": prov, "ativo": cfg.ativo, "ambiente": cfg.ambiente},
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    return {"success": True, "provedor": prov, "ultimo_status": cfg.ultimo_status}
+
+
+@router.delete("/{provedor}")
+def desconectar_integracao(
+    provedor: str,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR")),
+    db: Session = Depends(get_db),
+):
+    prov = provedor.strip().upper()
+    cfg = (
+        db.query(IntegracaoExternaConfig)
+        .filter(
+            IntegracaoExternaConfig.tenant_id == ctx.tenant_id,
+            IntegracaoExternaConfig.provedor == prov,
+        )
+        .first()
+    )
+    if cfg:
+        db.delete(cfg)
+        registrar_audit_v2(
+            db,
+            ctx.tenant_id,
+            ctx.usuario,
+            "DESCONECTAR_INTEGRACAO",
+            "integracoes_externas_config",
+            prov,
+            ip=extrair_ip(request),
+        )
+        db.commit()
+    return {"success": True, "provedor": prov}
+
+
+@router.post("/pagarme/testar")
+def testar_conexao_pagarme(
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    cfg = (
+        db.query(IntegracaoExternaConfig)
+        .filter(
+            IntegracaoExternaConfig.tenant_id == ctx.tenant_id,
+            IntegracaoExternaConfig.provedor == "PAGARME",
+        )
+        .first()
+    )
+    if not cfg or not cfg.api_key_enc:
+        raise HTTPException(status_code=400, detail="Configure a Secret Key (sk_...) da Pagar.me antes de testar.")
+
+    secret = descriptografar_texto(cfg.api_key_enc)
+    try:
+        resp = requests.get(
+            f"{PAGARME_BASE_URL}/payables",
+            params={"size": 1},
+            headers=_pagarme_headers(secret),
+            timeout=15,
+        )
+    except requests.RequestException as exc:
+        cfg.ultimo_status = "ERRO"
+        cfg.ultimo_erro = f"Falha de rede ao conectar na Pagar.me: {exc}"[:490]
+        db.commit()
+        raise HTTPException(status_code=502, detail=cfg.ultimo_erro)
+
+    if resp.status_code == 401:
+        cfg.ultimo_status = "ERRO"
+        cfg.ultimo_erro = "Secret Key inválida ou sem permissão (HTTP 401)."
+        db.commit()
+        raise HTTPException(status_code=400, detail=cfg.ultimo_erro)
+    if resp.status_code >= 400:
+        cfg.ultimo_status = "ERRO"
+        cfg.ultimo_erro = f"Pagar.me retornou HTTP {resp.status_code}: {resp.text[:240]}"
+        db.commit()
+        raise HTTPException(status_code=502, detail=cfg.ultimo_erro)
+
+    cfg.ultimo_status = "CONECTADO"
+    cfg.ultimo_erro = None
+    db.commit()
+    return {"success": True, "status": "CONECTADO", "mensagem": "Conexão com Pagar.me API v5 validada com sucesso!"}
+
+
+@router.post("/pagarme/sincronizar")
+def sincronizar_pagarme_payables(
+    body: SincronizarPagarmeIn,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    """Sincroniza a agenda de recebíveis da Pagar.me (/core/v5/payables) com deduplicação idempotente."""
+    cfg = (
+        db.query(IntegracaoExternaConfig)
+        .filter(
+            IntegracaoExternaConfig.tenant_id == ctx.tenant_id,
+            IntegracaoExternaConfig.provedor == "PAGARME",
+        )
+        .first()
+    )
+    if not cfg or not cfg.api_key_enc:
+        raise HTTPException(status_code=400, detail="Configure a Secret Key (sk_...) da Pagar.me primeiro.")
+
+    emp = db.query(Empresa).filter(Empresa.tenant_id == ctx.tenant_id, Empresa.ativo.is_(True)).first()
+    if not emp:
+        raise HTTPException(status_code=400, detail="Nenhuma empresa ativa encontrada neste workspace.")
+
+    pc_id = _obter_ou_criar_pc_receita(db, ctx.tenant_id)
+    secret = descriptografar_texto(cfg.api_key_enc)
+    headers = _pagarme_headers(secret)
+
+    hoje = date.today()
+    dt_ini = (hoje - timedelta(days=body.dias_atras)).isoformat()
+    dt_fim = (hoje + timedelta(days=body.dias_frente)).isoformat()
+
+    params_base: dict[str, Any] = {
+        "payment_date_since": f"{dt_ini}T00:00:00Z",
+        "payment_date_until": f"{dt_fim}T23:59:59Z",
+        "size": 100,
+    }
+    if body.status_filtro in ("waiting_funds", "paid"):
+        params_base["status"] = body.status_filtro
+
+    payables: list[dict[str, Any]] = []
+    cursor: Optional[str] = None
+    try:
+        for _ in range(20):  # Até 2.000 recebíveis por sincronização
+            p = dict(params_base)
+            if cursor:
+                p["forward_cursor"] = cursor
+            resp = requests.get(f"{PAGARME_BASE_URL}/payables", params=p, headers=headers, timeout=25)
+            if resp.status_code == 401:
+                raise HTTPException(status_code=400, detail="Secret Key Pagar.me inválida (HTTP 401).")
+            if resp.status_code >= 400:
+                raise HTTPException(status_code=502, detail=f"Pagar.me HTTP {resp.status_code}: {resp.text[:240]}")
+            data = resp.json() or {}
+            lote = data.get("data") or []
+            if not isinstance(lote, list) or not lote:
+                break
+            payables.extend(lote)
+            paging = data.get("paging") or {}
+            next_cursor = paging.get("next_cursor") or paging.get("forward_cursor")
+            if not next_cursor or len(lote) < 100:
+                break
+            cursor = str(next_cursor)
+    except HTTPException as he:
+        cfg.ultimo_status = "ERRO"
+        cfg.ultimo_erro = str(he.detail)[:490]
+        db.commit()
+        raise
+    except requests.RequestException as exc:
+        cfg.ultimo_status = "ERRO"
+        cfg.ultimo_erro = f"Erro de conexão Pagar.me: {exc}"[:490]
+        db.commit()
+        raise HTTPException(status_code=502, detail=cfg.ultimo_erro)
+
+    # Deduplicação por numero_tx = PAGARME-{payable_id}
+    existentes_map = {
+        t.numero_tx: t
+        for t in db.query(Titulo)
+        .filter(
+            Titulo.tenant_id == ctx.tenant_id,
+            Titulo.tipo_movimento == "RECEBER",
+            Titulo.numero_tx.like("PAGARME-%"),
+        )
+        .all()
+    }
+
+    criados = 0
+    atualizados = 0
+    total_liq = Decimal("0.00")
+
+    for py in payables:
+        py_id = str(py.get("id") or "").strip()
+        if not py_id:
+            continue
+        tipo_py = str(py.get("type") or "credit").lower()
+        if tipo_py not in ("credit", "chargeback_refund"):
+            continue
+
+        amount_cents = int(py.get("amount") or 0)
+        fee_cents = abs(int(py.get("fee") or 0))
+        if amount_cents <= 0:
+            continue
+
+        bruto = (Decimal(amount_cents) / Decimal("100")).quantize(Decimal("0.01"))
+        taxa = (Decimal(fee_cents) / Decimal("100")).quantize(Decimal("0.01"))
+        liquido = max(Decimal("0.00"), bruto - taxa)
+
+        pay_date_raw = str(py.get("payment_date") or py.get("created_at") or hoje.isoformat())[:10]
+        try:
+            dt_venc = date.fromisoformat(pay_date_raw)
+        except ValueError:
+            dt_venc = hoje
+        created_raw = str(py.get("created_at") or pay_date_raw)[:10]
+        try:
+            dt_emi = date.fromisoformat(created_raw)
+        except ValueError:
+            dt_emi = dt_venc
+
+        st_py = str(py.get("status") or "waiting_funds").lower()
+        is_paid = st_py == "paid"
+        parcela = py.get("installment") or 1
+        pm_raw = str(py.get("payment_method") or "credit_card").lower()
+        forma = "PIX" if "pix" in pm_raw else ("CARTAO_DEBITO" if "debit" in pm_raw else "CARTAO_CREDITO")
+        charge_id = str(py.get("charge_id") or "")
+        tx_key = f"PAGARME-{py_id}"[:60]
+
+        existente = existentes_map.get(tx_key)
+        if existente:
+            if is_paid and not existente.conciliado:
+                existente.status = "PAGO"
+                existente.conciliado = True
+                existente.dt_pagamento = dt_venc
+                existente.valor_pago = liquido
+                atualizados += 1
+            total_liq += liquido
+            continue
+
+        tit = Titulo(
+            tenant_id=ctx.tenant_id,
+            empresa_id=emp.id,
+            numero_tx=tx_key,
+            tipo_movimento="RECEBER",
+            tipo_documento="ADQUIRENTE",
+            numero_documento=f"PGM-{py_id[-8:]}"[:48],
+            favorecido_nome=f"Pagar.me • Parcela {parcela}",
+            favorecido_doc="",
+            cod_operacao="PAGARME",
+            forma_pgto=forma,
+            plano_conta_id=pc_id,
+            centro_custo_id=cfg.centro_custo_id,
+            dt_emissao=dt_emi,
+            dt_competencia=dt_emi,
+            dt_vencimento=dt_venc,
+            dt_pagamento=dt_venc if is_paid else None,
+            valor_bruto=bruto,
+            desconto=taxa,
+            valor_liquido=liquido,
+            valor_pago=liquido if is_paid else Decimal("0.00"),
+            status="PAGO" if is_paid else "ABERTO",
+            conciliado=is_paid,
+            descricao=f"Pagar.me {forma} (Parc. {parcela}) • Charge {charge_id}"[:280],
+            observacao=f"Sincronizado via API v5 Pagar.me (payable {py_id}, settlement {py.get('settlement_id') or '-'})",
+        )
+        db.add(tit)
+        existentes_map[tx_key] = tit
+        criados += 1
+        total_liq += liquido
+
+    cfg.ultimo_sync_em = datetime.now(timezone.utc)
+    cfg.ultimo_status = "CONECTADO"
+    cfg.ultimo_erro = None
+    cfg.qtd_ultimo_sync = criados + atualizados
+    cfg.total_ultimo_sync = total_liq
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "SINCRONIZAR_PAGARME",
+        "titulos",
+        f"PAGARME:{dt_ini}..{dt_fim}",
+        dados_depois={"criados": criados, "atualizados": atualizados, "total_liquido": float(total_liq)},
+        ip=extrair_ip(request),
+    )
+    db.commit()
+
+    return {
+        "success": True,
+        "lidos": len(payables),
+        "criados": criados,
+        "atualizados": atualizados,
+        "total_liquido": float(total_liq),
+        "mensagem": f"Sincronização Pagar.me concluída: {criados} novo(s), {atualizados} liquidado(s) ({len(payables)} lidos na API).",
+    }

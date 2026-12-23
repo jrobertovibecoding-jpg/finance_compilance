@@ -1024,3 +1024,30 @@ TENANT_SCOPED_TABLES = [
     "alcada_regras",
     "pedidos_compra",
 ]
+
+
+class IntegracaoExternaConfig(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
+    """Configuração segura de conectores externos por tenant (Pagar.me API v5, Getnet, etc.)."""
+
+    __tablename__ = "integracoes_externas_config"
+
+    provedor: Mapped[str] = mapped_column(String(40), nullable=False)  # PAGARME | GETNET
+    ativo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    ambiente: Mapped[str] = mapped_column(String(20), default="PRODUCAO", nullable=False)
+    api_key_enc: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    client_id: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    client_secret_enc: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    seller_id: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    centro_custo_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("centros_custo.id", ondelete="SET NULL"), nullable=True
+    )
+    ultimo_sync_em: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    ultimo_status: Mapped[str] = mapped_column(String(30), default="DESCONECTADO", nullable=False)
+    ultimo_erro: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    qtd_ultimo_sync: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_ultimo_sync: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "provedor", name="uq_integracao_externa_tenant_provedor"),
+        Index("ix_integracoes_externas_tenant", "tenant_id"),
+    )

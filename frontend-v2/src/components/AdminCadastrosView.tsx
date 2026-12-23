@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Building2, CreditCard, History, KeyRound, Landmark, Plus, RefreshCw, Search, Shield, Sparkles, Tags, Users } from "lucide-react";
+import { Building2, CreditCard, History, KeyRound, Landmark, Plug, Plus, RefreshCw, Search, Shield, Sparkles, Tags, Users } from "lucide-react";
+import { IntegracoesTab } from "./IntegracoesTab";
 import {
   aplicarTemplatePlanoContas,
   criarCentroCusto,
@@ -24,7 +25,7 @@ import {
 } from "../lib/api";
 import { formatBRL, formatDateBR, formatDocBr } from "../lib/format";
 
-type AdminTab = "FORNECEDORES" | "CONTAS" | "CCUSTOS" | "EMPRESAS" | "USUARIOS" | "CERTIFICADO" | "ASSINATURA" | "AUDITORIA";
+type AdminTab = "FORNECEDORES" | "CONTAS" | "CCUSTOS" | "EMPRESAS" | "USUARIOS" | "INTEGRACOES" | "CERTIFICADO" | "ASSINATURA" | "AUDITORIA";
 
 export function AdminCadastrosView({ tenantId, userRole = "FINANCEIRO" }: { tenantId: string; userRole?: string }) {
   const podeGerirUsuarios = userRole === "OWNER" || userRole === "DIRETOR_APROVADOR";
@@ -275,6 +276,7 @@ export function AdminCadastrosView({ tenantId, userRole = "FINANCEIRO" }: { tena
             ["CCUSTOS", "Centros de Custo", Tags],
             ["EMPRESAS", "Empresas / Filiais", Shield],
             ...(podeGerirUsuarios ? ([["USUARIOS", "Usuários & Perfis", Users]] as const) : []),
+            ["INTEGRACOES", "Integrações (APIs)", Plug],
             ["CERTIFICADO", "Certificado A1 (SEFAZ)", KeyRound],
             ["ASSINATURA", "Plano & Templates", CreditCard],
             ["AUDITORIA", "Trilha de Auditoria", History],
@@ -927,6 +929,7 @@ export function AdminCadastrosView({ tenantId, userRole = "FINANCEIRO" }: { tena
           </table>
         </div>
       )}
+      {tab === "INTEGRACOES" && <IntegracoesTab tenantId={tenantId} />}
     </div>
   );
 }

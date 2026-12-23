@@ -1995,3 +1995,77 @@ export async function conciliarOfxReceber(payload: {
   if (!resp.ok) throw new Error(await parseError(resp));
   return resp.json();
 }
+
+export interface IntegracaoItem {
+  provedor: "PAGARME" | "GETNET" | "SEFAZ_A1" | "VNDA" | string;
+  nome: string;
+  categoria: string;
+  descricao: string;
+  disponivel: boolean;
+  configurado: boolean;
+  ativo: boolean;
+  ambiente: string;
+  chave_mascarada?: string;
+  client_id?: string;
+  seller_id?: string;
+  centro_custo_id?: string;
+  ultimo_status: string;
+  ultimo_sync_em?: string | null;
+  ultimo_erro?: string | null;
+  qtd_ultimo_sync?: number;
+  total_ultimo_sync?: number;
+}
+
+export async function fetchIntegracoes(): Promise<IntegracaoItem[]> {
+  const resp = await apiFetch("/api/v2/integracoes");
+  if (!resp.ok) throw new Error(await parseError(resp));
+  const data = await resp.json();
+  return Array.isArray(data?.integracoes) ? data.integracoes : [];
+}
+
+export async function salvarIntegracao(
+  provedor: string,
+  payload: {
+    ativo?: boolean;
+    ambiente?: string;
+    api_key?: string;
+    client_id?: string;
+    client_secret?: string;
+    seller_id?: string;
+    centro_custo_id?: string;
+  }
+): Promise<void> {
+  const resp = await apiFetch(`/api/v2/integracoes/${encodeURIComponent(provedor)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function desconectarIntegracao(provedor: string): Promise<void> {
+  const resp = await apiFetch(`/api/v2/integracoes/${encodeURIComponent(provedor)}`, {
+    method: "DELETE",
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function testarIntegracaoPagarme(): Promise<{ status: string; mensagem: string }> {
+  const resp = await apiFetch("/api/v2/integracoes/pagarme/testar", { method: "POST" });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function sincronizarIntegracaoPagarme(payload?: {
+  dias_atras?: number;
+  dias_frente?: number;
+  status_filtro?: string;
+}): Promise<{ lidos: number; criados: number; atualizados: number; total_liquido: number; mensagem: string }> {
+  const resp = await apiFetch("/api/v2/integracoes/pagarme/sincronizar", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload || { dias_atras: 30, dias_frente: 180, status_filtro: "TODOS" }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
