@@ -724,8 +724,25 @@ def executar_conciliacao_repasses_pagarme(
     usados_tx: set[str] = set()
     usados_tit: set[str] = set()
     conciliados: list[dict[str, Any]] = []
+    transfers_lista: list[dict[str, Any]] = []
     total_conciliado = Decimal("0.00")
     total_payables_baixados = 0
+
+    # Também busca payables PAGARME já pagos no período para carimbar a referência [OFX|...]
+    payables_pagos = (
+        db.query(Titulo)
+        .filter(
+            Titulo.tenant_id == tenant_id,
+            Titulo.tipo_movimento == "RECEBER",
+            Titulo.cod_operacao == "PAGARME",
+            Titulo.conciliado.is_(True),
+            Titulo.deleted_at.is_(None),
+            Titulo.dt_vencimento >= dt_ini_date - timedelta(days=5),
+        )
+        .all()
+        if aplicar
+        else []
+    )
 
     for tr in transfers:
         st = str(tr.get("status") or "").lower()
@@ -763,7 +780,20 @@ def executar_conciliacao_repasses_pagarme(
                 melhor_score = score
                 melhor_tx = tx
 
+        tr_id_str = str(tr.get("id") or "")
         if not melhor_tx:
+            transfers_lista.append({
+                "transfer_id": tr_id_str,
+                "data_transfer": dt_tr.isoformat(),
+                "valor_bruto": float(val_bruto_tr),
+                "valor_liquido": float(val_liq_tr),
+                "status_pagarme": st,
+                "status_ofx": "PENDENTE_OFX",
+                "extrato_id": None,
+                "data_extrato": None,
+                "memo_extrato": None,
+                "valor_extrato": None,
+            })
             continue
 
         usados_tx.add(melhor_tx.id)
@@ -771,6 +801,8 @@ def executar_conciliacao_repasses_pagarme(
             melhor_tx.conciliado = True
         v_efetivo = abs(to_dec(melhor_tx.valor))
         total_conciliado += v_efetivo
+        memo_limpo = (melhor_tx.memo or "TED 197").replace("|", " ").strip()[:60]
+        tag_ofx = f"[OFX|dt={melhor_tx.data_movimento.isoformat()}|val={float(v_efetivo):.2f}|memo={memo_limpo}|ref=TR-{tr_id_str[-8:]}]"
 
         baixados_aqui = 0
         acum_pay = Decimal("0.00")
@@ -785,20 +817,44 @@ def executar_conciliacao_repasses_pagarme(
                         tit.conciliado = True
                         tit.dt_pagamento = melhor_tx.data_movimento
                         tit.valor_pago = v_t
+                        if "[OFX|" not in (tit.observacao or ""):
+                            tit.observacao = f"{tit.observacao or ''} {tag_ofx}".strip()[:500]
                     usados_tit.add(tit.id)
                     acum_pay += v_t
                     baixados_aqui += 1
 
+        if aplicar:
+            for tit_p in payables_pagos:
+                if "[OFX|" in (tit_p.observacao or ""):
+                    continue
+                if abs((tit_p.dt_vencimento - dt_tr).days) <= 2:
+                    tit_p.observacao = f"{tit_p.observacao or ''} {tag_ofx}".strip()[:500]
+
         total_payables_baixados += baixados_aqui
-        conciliados.append({
-            "transfer_id": str(tr.get("id") or ""),
+        item_conc = {
+            "transfer_id": tr_id_str,
             "data_transfer": dt_tr.isoformat(),
             "valor_transfer": float(val_bruto_tr),
+            "valor_liquido": float(val_liq_tr),
             "extrato_id": melhor_tx.id,
             "data_extrato": melhor_tx.data_movimento.isoformat(),
             "memo_extrato": melhor_tx.memo or "",
             "valor_extrato": float(v_efetivo),
+            "diferenca": round(float(v_efetivo - val_liq_tr), 2),
             "payables_baixados": baixados_aqui,
+        }
+        conciliados.append(item_conc)
+        transfers_lista.append({
+            "transfer_id": tr_id_str,
+            "data_transfer": dt_tr.isoformat(),
+            "valor_bruto": float(val_bruto_tr),
+            "valor_liquido": float(val_liq_tr),
+            "status_pagarme": st,
+            "status_ofx": "CONCILIADO",
+            "extrato_id": melhor_tx.id,
+            "data_extrato": melhor_tx.data_movimento.isoformat(),
+            "memo_extrato": melhor_tx.memo or "",
+            "valor_extrato": float(v_efetivo),
         })
 
     if aplicar and conciliados:
@@ -825,6 +881,7 @@ def executar_conciliacao_repasses_pagarme(
         "payables_baixados": total_payables_baixados,
         "total_conciliado": float(total_conciliado),
         "detalhes": conciliados,
+        "transfers_lista": transfers_lista[:100],
         "erro": None,
     }
 

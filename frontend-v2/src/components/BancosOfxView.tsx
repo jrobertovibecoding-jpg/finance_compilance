@@ -103,7 +103,7 @@ export function BancosOfxView({ tenantId }: { tenantId: string }) {
       const res = await importarOfxArquivo(files[0]);
       setBanner({
         tipo: "ok",
-        texto: `OFX importado: ${res.total_debitos_ofx} débito(s) lido(s), ${res.novas_transacoes} nova(s) transação(ões).`,
+        texto: `OFX importado: ${res.total_debitos_ofx} débito(s)${res.total_creditos_ofx ? ` e ${res.total_creditos_ofx} crédito(s)` : ""} lido(s), ${res.novas_transacoes} nova(s) transação(ões).`,
       });
       await refetch();
       queryClient.invalidateQueries({ queryKey: ["titulos", tenantId] });

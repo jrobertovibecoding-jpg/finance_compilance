@@ -34,11 +34,38 @@ import {
   importarCartoesAuditados,
   lancarRecebivel,
   type AuditoriaCartoesResponse,
+  type ConciliarOfxReceberResponse,
 } from "../lib/api";
 import { formatBRL, formatDateBR, todayISO } from "../lib/format";
+import { ConciliacaoReceberModal } from "./ConciliacaoReceberModal";
 
 type SortCol = "DOC" | "CLIENTE" | "FORMA" | "VENC" | "VALOR" | "STATUS";
 type SortDir = "ASC" | "DESC";
+
+interface OfxRefTag {
+  dt: string;
+  val: string;
+  memo: string;
+  ref?: string;
+}
+
+function parseOfxRef(obs?: string): OfxRefTag | null {
+  if (!obs) return null;
+  const m = obs.match(/\[OFX\|([^\]]+)\]/);
+  if (!m) return null;
+  const parts: Record<string, string> = {};
+  for (const seg of m[1].split("|")) {
+    const idx = seg.indexOf("=");
+    if (idx > 0) parts[seg.slice(0, idx)] = seg.slice(idx + 1);
+  }
+  if (!parts.dt && !parts.memo) return null;
+  return {
+    dt: parts.dt || "",
+    val: parts.val || "",
+    memo: parts.memo || "OFX",
+    ref: parts.ref,
+  };
+}
 
 export function ContasAReceberView({ tenantId }: { tenantId: string }) {
   const queryClient = useQueryClient();
@@ -78,8 +105,12 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
   const [adqCcId, setAdqCcId] = useState("");
   const [importandoAdq, setImportandoAdq] = useState(false);
 
-  // Conciliação OFX Entradas
+  // Conciliação OFX Entradas (Modal Espelho)
   const [conciliandoOfx, setConciliandoOfx] = useState(false);
+  const [confirmandoOfx, setConfirmandoOfx] = useState(false);
+  const [modalOfxOpen, setModalOfxOpen] = useState(false);
+  const [ofxEspelho, setOfxEspelho] = useState<ConciliarOfxReceberResponse | null>(null);
+  const [ofxErro, setOfxErro] = useState<string | null>(null);
 
   // Auditoria MDR Cartões
   const [mostrarAuditoria, setMostrarAuditoria] = useState(false);
@@ -302,52 +333,38 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
   }
 
   async function handleConciliarOfx() {
+    setModalOfxOpen(true);
     setConciliandoOfx(true);
-    setBanner(null);
+    setOfxErro(null);
     try {
-      const res = await conciliarOfxReceber({ aplicar: true, tolerancia_valor: 1.0, tolerancia_dias: 3 });
-      const qtd = res.qtd_baixados ?? res.qtd_matches ?? 0;
-      const lotes = res.qtd_lotes ?? 0;
-      const tedsPg = res.qtd_teds_pagarme ?? res.pagarme?.teds_conciliadas ?? 0;
-      const divs = res.divergencias_lote?.length ?? 0;
-      const houveConciliacao = qtd > 0 || tedsPg > 0;
-
-      const partes: string[] = [];
-      if (tedsPg > 0) {
-        partes.push(
-          `${tedsPg} TED(s) 197 Pagar.me (${formatBRL(Number(res.pagarme?.total_conciliado || 0))})`
-        );
-      }
-      if (lotes > 0) {
-        partes.push(`${lotes} lote(s) Getnet/Rede N→1`);
-      }
-      if ((res.qtd_matches ?? 0) > 0) {
-        partes.push(`${res.qtd_matches} recebível(is) 1→1`);
-      }
-
-      let texto = "";
-      if (houveConciliacao) {
-        texto = `Conciliação OFX concluída: ${partes.join(" + ")} • Total conciliado: ${formatBRL(Number(res.total_conciliado || 0))}${divs > 0 ? ` • ${divs} lote(s) com diferença para revisar.` : "."}`;
-      } else if (divs > 0) {
-        texto = `${divs} lote(s) Getnet/Rede no extrato OFX apresentaram diferença frente às vendas lançadas (verifique MDR/aluguel de maquininha).`;
-      } else if (res.pagarme?.ativo) {
-        texto = res.pagarme.erro
-          ? `Nenhum crédito pendente no OFX bateu (Pagar.me: ${res.pagarme.erro}).`
-          : `Nenhum crédito pendente no OFX correspondeu aos recebíveis em aberto nem às ${res.pagarme.transfers_lidas} transferência(s) Pagar.me dos últimos 45 dias. (Se ainda não reimportou o OFX hoje em Bancos & Extrato, importe novamente para gravar os créditos.)`;
-      } else {
-        texto =
-          "Nenhum crédito pendente no extrato OFX correspondeu aos recebíveis em aberto (tolerância ±3 dias / R$ 1,00).";
-      }
-
-      setBanner({ tipo: "ok", texto });
-      if (houveConciliacao) {
-        queryClient.invalidateQueries({ queryKey: ["receber", tenantId] });
-        queryClient.invalidateQueries({ queryKey: ["cockpit-cfo", tenantId] });
-      }
+      const res = await conciliarOfxReceber({ aplicar: false, tolerancia_valor: 1.0, tolerancia_dias: 3 });
+      setOfxEspelho(res);
     } catch (err) {
-      setBanner({ tipo: "erro", texto: err instanceof Error ? err.message : "Erro ao conciliar OFX." });
+      setOfxErro(err instanceof Error ? err.message : "Erro ao gerar espelho de conciliação OFX.");
     } finally {
       setConciliandoOfx(false);
+    }
+  }
+
+  async function handleConfirmarConciliacaoOfx() {
+    setConfirmandoOfx(true);
+    setOfxErro(null);
+    try {
+      const res = await conciliarOfxReceber({ aplicar: true, tolerancia_valor: 1.0, tolerancia_dias: 3 });
+      setOfxEspelho(res);
+      const tedsPg = res.qtd_teds_pagarme ?? res.pagarme?.teds_conciliadas ?? 0;
+      const lotes = res.qtd_lotes ?? 0;
+      const qtd = res.qtd_baixados ?? res.qtd_matches ?? 0;
+      setBanner({
+        tipo: "ok",
+        texto: `Conciliação OFX confirmada: ${tedsPg} TED(s) Pagar.me + ${lotes} lote(s) Getnet/Rede (${qtd} título(s) atualizado(s), total ${formatBRL(Number(res.total_conciliado || 0))}).`,
+      });
+      queryClient.invalidateQueries({ queryKey: ["receber", tenantId] });
+      queryClient.invalidateQueries({ queryKey: ["cockpit-cfo", tenantId] });
+    } catch (err) {
+      setOfxErro(err instanceof Error ? err.message : "Erro ao confirmar conciliação OFX.");
+    } finally {
+      setConfirmandoOfx(false);
     }
   }
 
@@ -804,17 +821,35 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
                           {formatBRL(g.liquido)}
                         </td>
                         <td className="px-4 py-3 text-center">
-                          <span
-                            className={`inline-flex rounded-full px-2.5 py-0.5 text-[10px] font-bold border ${
-                              todosRec
-                                ? "bg-emerald-50 border-emerald-200 text-emerald-700"
-                                : nenhumRec
-                                  ? "bg-slate-100 border-slate-200 text-slate-700"
-                                  : "bg-amber-50 border-amber-200 text-amber-800"
-                            }`}
-                          >
-                            {todosRec ? "RECEBIDO" : nenhumRec ? "A RECEBER" : `PARCIAL (${g.qtdRecebidos}/${g.qtd})`}
-                          </span>
+                          {(() => {
+                            const ofxDia = g.itens.map((it) => parseOfxRef(it.observacao)).find(Boolean) || null;
+                            return (
+                              <div className="inline-flex flex-col items-center gap-1">
+                                <span
+                                  className={`inline-flex rounded-full px-2.5 py-0.5 text-[10px] font-bold border ${
+                                    todosRec
+                                      ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                                      : nenhumRec
+                                        ? "bg-slate-100 border-slate-200 text-slate-700"
+                                        : "bg-amber-50 border-amber-200 text-amber-800"
+                                  }`}
+                                >
+                                  {todosRec ? "RECEBIDO" : nenhumRec ? "A RECEBER" : `PARCIAL (${g.qtdRecebidos}/${g.qtd})`}
+                                </span>
+                                {ofxDia && (
+                                  <span
+                                    title={`Conciliado no OFX: ${formatDateBR(ofxDia.dt)} • ${ofxDia.memo}${ofxDia.val ? ` • R$ ${ofxDia.val}` : ""}`}
+                                    className="inline-flex items-center gap-1 rounded bg-emerald-100/80 text-emerald-800 px-1.5 py-0.5 text-[10px] font-semibold max-w-[160px] truncate"
+                                  >
+                                    <Landmark className="w-2.5 h-2.5 shrink-0" />
+                                    <span className="truncate">
+                                      OFX {formatDateBR(ofxDia.dt).slice(0, 5)} • {ofxDia.memo}
+                                    </span>
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </td>
                       </tr>
                       {aberto && (
@@ -902,17 +937,35 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
                       {formatBRL(t.valor_liquido)}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap">
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
-                          t.status === "RECEBIDO"
-                            ? "bg-emerald-50 border-emerald-200 text-emerald-700"
-                            : t.status === "ATRASADO"
-                              ? "bg-amber-50 border-amber-200 text-amber-800"
-                              : "bg-slate-100 border-slate-200 text-slate-700"
-                        }`}
-                      >
-                        {t.status === "ATRASADO" ? "PEND. LIQUID." : t.status}
-                      </span>
+                      {(() => {
+                        const ofxRef = parseOfxRef(t.observacao);
+                        return (
+                          <div className="flex flex-col items-start gap-1">
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
+                                t.status === "RECEBIDO"
+                                  ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                                  : t.status === "ATRASADO"
+                                    ? "bg-amber-50 border-amber-200 text-amber-800"
+                                    : "bg-slate-100 border-slate-200 text-slate-700"
+                              }`}
+                            >
+                              {t.status === "ATRASADO" ? "PEND. LIQUID." : t.status}
+                            </span>
+                            {ofxRef && (
+                              <span
+                                title={`Conciliado no banco: ${formatDateBR(ofxRef.dt)} • ${ofxRef.memo}${ofxRef.val ? ` • R$ ${ofxRef.val}` : ""}`}
+                                className="inline-flex items-center gap-1 rounded bg-emerald-100/80 text-emerald-800 px-1.5 py-0.5 text-[10px] font-semibold max-w-[180px] truncate"
+                              >
+                                <Landmark className="w-2.5 h-2.5 shrink-0" />
+                                <span className="truncate">
+                                  OFX {formatDateBR(ofxRef.dt).slice(0, 5)} • {ofxRef.memo}
+                                </span>
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5">
@@ -1227,6 +1280,16 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
           </div>
         </div>
       )}
+      <ConciliacaoReceberModal
+        open={modalOfxOpen}
+        loading={conciliandoOfx}
+        confirmando={confirmandoOfx}
+        dados={ofxEspelho}
+        erro={ofxErro}
+        onClose={() => setModalOfxOpen(false)}
+        onAtualizar={handleConciliarOfx}
+        onConfirmar={handleConfirmarConciliacaoOfx}
+      />
     </div>
   );
 }

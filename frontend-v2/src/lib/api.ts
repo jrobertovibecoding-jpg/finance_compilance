@@ -688,7 +688,7 @@ export async function fetchExtratoTransacoes(): Promise<ExtratoTxItem[]> {
   return Array.isArray(data?.itens) ? data.itens : [];
 }
 
-export async function importarOfxArquivo(file: File): Promise<{ total_debitos_ofx: number; novas_transacoes: number; conciliados_automaticos?: number }> {
+export async function importarOfxArquivo(file: File): Promise<{ total_debitos_ofx: number; total_creditos_ofx?: number; novas_transacoes: number; conciliados_automaticos?: number }> {
   const fd = new FormData();
   fd.append("arquivo", file);
   const resp = await apiFetch("/api/v2/erp/conciliar-ofx", {
@@ -1970,12 +1970,9 @@ export async function importarAdquirenteReceber(
   return resp.json();
 }
 
-export async function conciliarOfxReceber(payload: {
-  aplicar: boolean;
-  tolerancia_valor?: number;
-  tolerancia_dias?: number;
-}): Promise<{
+export interface ConciliarOfxReceberResponse {
   success?: boolean;
+  aplicado?: boolean;
   qtd_matches?: number;
   qtd_lotes?: number;
   qtd_teds_pagarme?: number;
@@ -1987,22 +1984,56 @@ export async function conciliarOfxReceber(payload: {
     teds_conciliadas: number;
     payables_baixados: number;
     total_conciliado: number;
+    detalhes?: Array<{
+      transfer_id: string;
+      data_transfer: string;
+      valor_transfer: number;
+      valor_liquido?: number;
+      extrato_id: string;
+      data_extrato: string;
+      memo_extrato: string;
+      valor_extrato: number;
+      diferenca?: number;
+      payables_baixados: number;
+    }>;
+    transfers_lista?: Array<{
+      transfer_id: string;
+      data_transfer: string;
+      valor_bruto: number;
+      valor_liquido: number;
+      status_pagarme: string;
+      status_ofx: "CONCILIADO" | "PENDENTE_OFX" | string;
+      extrato_id?: string | null;
+      data_extrato?: string | null;
+      memo_extrato?: string | null;
+      valor_extrato?: number | null;
+    }>;
     erro?: string | null;
   };
   matches?: Array<{
     titulo_id: string;
+    numero_documento?: string;
     cliente_nome?: string;
-    valor_liquido: number;
-    data_ofx?: string;
-    memo_ofx?: string;
+    valor_titulo?: number;
+    valor_liquido?: number;
+    extrato_id?: string;
+    data_extrato?: string;
+    valor_extrato?: number;
+    memo_extrato?: string;
+    modo?: string;
   }>;
   lotes_conciliados?: Array<{
+    extrato_id?: string;
     data_extrato: string;
     memo_extrato: string;
     adquirente: string;
     bandeira: string;
+    modalidade?: string;
+    ec?: string;
     qtd_vendas: number;
     valor_extrato: number;
+    soma_vendas?: number;
+    diferenca?: number;
   }>;
   divergencias_lote?: Array<{
     data_extrato: string;
@@ -2012,7 +2043,21 @@ export async function conciliarOfxReceber(payload: {
     soma_vendas: number;
     diferenca: number;
   }>;
-}> {
+  creditos_ofx_pendentes?: Array<{
+    id: string;
+    data_movimento: string;
+    memo: string;
+    valor: number;
+    intercompany: boolean;
+    adquirente_detectado?: string | null;
+  }>;
+}
+
+export async function conciliarOfxReceber(payload: {
+  aplicar: boolean;
+  tolerancia_valor?: number;
+  tolerancia_dias?: number;
+}): Promise<ConciliarOfxReceberResponse> {
   const resp = await apiFetch("/api/v2/receber/conciliar-ofx", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

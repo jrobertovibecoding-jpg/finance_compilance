@@ -134,6 +134,7 @@ export interface RecebivelItem {
   status: "A_RECEBER" | "ATRASADO" | "RECEBIDO" | string;
   conciliado: boolean;
   descricao: string;
+  observacao?: string;
 }
 
 export interface ReceberResponse {

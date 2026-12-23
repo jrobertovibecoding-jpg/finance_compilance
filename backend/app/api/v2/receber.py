@@ -1320,10 +1320,15 @@ def conciliar_recebiveis_com_ofx(
                 "modo": "1_PARA_1",
             })
             if body.aplicar:
+                memo_l = (melhor_tx.memo or "OFX").replace("|", " ").strip()[:60]
+                v_ext = abs(to_dec(melhor_tx.valor))
+                tag_ofx = f"[OFX|dt={melhor_tx.data_movimento.isoformat()}|val={float(v_ext):.2f}|memo={memo_l}]"
                 tit.status = "CONCILIADO"
                 tit.conciliado = True
                 tit.dt_pagamento = melhor_tx.data_movimento
-                tit.valor_pago = abs(to_dec(melhor_tx.valor))
+                tit.valor_pago = v_ext
+                if "[OFX|" not in (tit.observacao or ""):
+                    tit.observacao = f"{tit.observacao or ''} {tag_ofx}".strip()[:500]
                 melhor_tx.conciliado = True
 
     # RODADA 2: Match em Lote N -> 1 (Getnet / Rede / Pagar.me: N vendas líquidas == 1 depósito cheio por bandeira/modalidade/data)
@@ -1364,10 +1369,14 @@ def conciliar_recebiveis_com_ofx(
             for t in candidatos:
                 usados_tit.add(t.id)
                 if body.aplicar:
+                    memo_l = (tx.memo or "OFX").replace("|", " ").strip()[:60]
+                    tag_ofx = f"[OFX|dt={tx.data_movimento.isoformat()}|val={float(v_tx):.2f}|memo={memo_l}|lote={len(candidatos)}]"
                     t.status = "CONCILIADO"
                     t.conciliado = True
                     t.dt_pagamento = tx.data_movimento
                     t.valor_pago = to_dec(t.valor_liquido)
+                    if "[OFX|" not in (t.observacao or ""):
+                        t.observacao = f"{t.observacao or ''} {tag_ofx}".strip()[:500]
             if body.aplicar:
                 tx.conciliado = True
             lotes_conciliados.append({
@@ -1436,6 +1445,20 @@ def conciliar_recebiveis_com_ofx(
     total_pagarme = float(pagarme_res.get("total_conciliado") or 0.0)
     payables_pagarme = int(pagarme_res.get("payables_baixados") or 0)
 
+    usados_pagarme_tx = {d["extrato_id"] for d in (pagarme_res.get("detalhes") or []) if d.get("extrato_id")}
+    creditos_pendentes_out = [
+        {
+            "id": tx.id,
+            "data_movimento": tx.data_movimento.isoformat(),
+            "memo": tx.memo or "",
+            "valor": float(abs(to_dec(tx.valor))),
+            "intercompany": _eh_transferencia_intercompany(tx.memo or ""),
+            "adquirente_detectado": _parse_memo_adquirente(tx.memo or "")["adquirente"] or None,
+        }
+        for tx in sorted(creditos, key=lambda x: x.data_movimento, reverse=True)
+        if tx.id not in usados_tx and tx.id not in usados_pagarme_tx
+    ][:120]
+
     return {
         "success": True,
         "aplicado": body.aplicar,
@@ -1448,6 +1471,7 @@ def conciliar_recebiveis_com_ofx(
         "lotes_conciliados": lotes_conciliados,
         "divergencias_lote": divergencias_lote[:20],
         "pagarme": pagarme_res,
+        "creditos_ofx_pendentes": creditos_pendentes_out,
     }
 
 
