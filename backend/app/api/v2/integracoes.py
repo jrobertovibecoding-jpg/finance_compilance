@@ -27,7 +27,12 @@ from .deps import extrair_ip, registrar_audit_v2, to_dec
 
 router = APIRouter(prefix="/integracoes", tags=["JR FinCloud v2 - Central de Integrações"])
 
-PAGARME_BASE_URL = "https://api.pagar.me/core/v5"
+PAGARME_V5_URL = "https://api.pagar.me/core/v5"
+PAGARME_V4_URL = "https://api.pagar.me/1"
+
+
+def _eh_pagarme_v4(key: str) -> bool:
+    return key.strip().lower().startswith("ak_")
 
 
 class SalvarIntegracaoIn(BaseModel):
@@ -137,9 +142,9 @@ def listar_integracoes(
         "integracoes": [
             _serialize_ext(
                 "PAGARME",
-                "Pagar.me (API v5)",
+                "Pagar.me (API v4 & v5)",
                 "Adquirente / E-commerce",
-                "Sincroniza automaticamente a agenda de recebíveis (/core/v5/payables), taxas MDR e liquidações.",
+                "Sincroniza automaticamente a agenda de recebíveis (payables), taxas MDR e liquidações. Detecta v4 (ak_...) e v5 (sk_...).",
                 disponivel=True,
             ),
             _serialize_ext(
@@ -286,14 +291,23 @@ def testar_conexao_pagarme(
     if not cfg or not cfg.api_key_enc:
         raise HTTPException(status_code=400, detail="Configure a Secret Key (sk_...) da Pagar.me antes de testar.")
 
-    secret = descriptografar_texto(cfg.api_key_enc)
+    secret = descriptografar_texto(cfg.api_key_enc).strip()
+    is_v4 = _eh_pagarme_v4(secret)
     try:
-        resp = requests.get(
-            f"{PAGARME_BASE_URL}/payables",
-            params={"size": 1},
-            headers=_pagarme_headers(secret),
-            timeout=15,
-        )
+        if is_v4:
+            resp = requests.get(
+                f"{PAGARME_V4_URL}/payables",
+                params={"api_key": secret, "count": 1, "page": 1},
+                headers={"Accept": "application/json", "User-Agent": "JRFinCloud/2.0"},
+                timeout=15,
+            )
+        else:
+            resp = requests.get(
+                f"{PAGARME_V5_URL}/payables",
+                params={"size": 1},
+                headers=_pagarme_headers(secret),
+                timeout=15,
+            )
     except requests.RequestException as exc:
         cfg.ultimo_status = "ERRO"
         cfg.ultimo_erro = f"Falha de rede ao conectar na Pagar.me: {exc}"[:490]
@@ -302,7 +316,7 @@ def testar_conexao_pagarme(
 
     if resp.status_code == 401:
         cfg.ultimo_status = "ERRO"
-        cfg.ultimo_erro = "Secret Key inválida ou sem permissão (HTTP 401)."
+        cfg.ultimo_erro = "Chave secreta inválida ou sem permissão (HTTP 401)."
         db.commit()
         raise HTTPException(status_code=400, detail=cfg.ultimo_erro)
     if resp.status_code >= 400:
@@ -314,7 +328,8 @@ def testar_conexao_pagarme(
     cfg.ultimo_status = "CONECTADO"
     cfg.ultimo_erro = None
     db.commit()
-    return {"success": True, "status": "CONECTADO", "mensagem": "Conexão com Pagar.me API v5 validada com sucesso!"}
+    versao_txt = "API v4 (ak_...)" if is_v4 else "API v5 (sk_...)"
+    return {"success": True, "status": "CONECTADO", "mensagem": f"Conexão com Pagar.me {versao_txt} validada com sucesso!"}
 
 
 @router.post("/pagarme/sincronizar")
@@ -341,43 +356,74 @@ def sincronizar_pagarme_payables(
         raise HTTPException(status_code=400, detail="Nenhuma empresa ativa encontrada neste workspace.")
 
     pc_id = _obter_ou_criar_pc_receita(db, ctx.tenant_id)
-    secret = descriptografar_texto(cfg.api_key_enc)
+    secret = descriptografar_texto(cfg.api_key_enc).strip()
+    is_v4 = _eh_pagarme_v4(secret)
     headers = _pagarme_headers(secret)
 
     hoje = date.today()
-    dt_ini = (hoje - timedelta(days=body.dias_atras)).isoformat()
-    dt_fim = (hoje + timedelta(days=body.dias_frente)).isoformat()
-
-    params_base: dict[str, Any] = {
-        "payment_date_since": f"{dt_ini}T00:00:00Z",
-        "payment_date_until": f"{dt_fim}T23:59:59Z",
-        "size": 100,
-    }
-    if body.status_filtro in ("waiting_funds", "paid"):
-        params_base["status"] = body.status_filtro
+    dt_ini_date = hoje - timedelta(days=body.dias_atras)
+    dt_fim_date = hoje + timedelta(days=body.dias_frente)
+    dt_ini = dt_ini_date.isoformat()
+    dt_fim = dt_fim_date.isoformat()
 
     payables: list[dict[str, Any]] = []
-    cursor: Optional[str] = None
     try:
-        for _ in range(20):  # Até 2.000 recebíveis por sincronização
-            p = dict(params_base)
-            if cursor:
-                p["forward_cursor"] = cursor
-            resp = requests.get(f"{PAGARME_BASE_URL}/payables", params=p, headers=headers, timeout=25)
-            if resp.status_code == 401:
-                raise HTTPException(status_code=400, detail="Secret Key Pagar.me inválida (HTTP 401).")
-            if resp.status_code >= 400:
-                raise HTTPException(status_code=502, detail=f"Pagar.me HTTP {resp.status_code}: {resp.text[:240]}")
-            data = resp.json() or {}
-            lote = data.get("data") or []
-            if not isinstance(lote, list) or not lote:
-                break
-            payables.extend(lote)
-            paging = data.get("paging") or {}
-            next_cursor = paging.get("next_cursor") or paging.get("forward_cursor")
-            if not next_cursor or len(lote) < 100:
-                break
-            cursor = str(next_cursor)
+        if is_v4:
+            # Pagar.me API v4 (GET /1/payables com api_key + page/count)
+            ts_ini_ms = int(datetime(dt_ini_date.year, dt_ini_date.month, dt_ini_date.day, tzinfo=timezone.utc).timestamp() * 1000)
+            for page in range(1, 21):
+                p_v4: dict[str, Any] = {
+                    "api_key": secret,
+                    "count": 100,
+                    "page": page,
+                    "payment_date": f">={ts_ini_ms}",
+                }
+                if body.status_filtro in ("waiting_funds", "paid"):
+                    p_v4["status"] = body.status_filtro
+                resp = requests.get(
+                    f"{PAGARME_V4_URL}/payables",
+                    params=p_v4,
+                    headers={"Accept": "application/json", "User-Agent": "JRFinCloud/2.0"},
+                    timeout=25,
+                )
+                if resp.status_code == 401:
+                    raise HTTPException(status_code=400, detail="Chave Pagar.me v4 inválida (HTTP 401).")
+                if resp.status_code >= 400:
+                    raise HTTPException(status_code=502, detail=f"Pagar.me v4 HTTP {resp.status_code}: {resp.text[:240]}")
+                lote = resp.json()
+                if not isinstance(lote, list) or not lote:
+                    break
+                payables.extend(lote)
+                if len(lote) < 100:
+                    break
+        else:
+            params_base: dict[str, Any] = {
+                "payment_date_since": f"{dt_ini}T00:00:00Z",
+                "payment_date_until": f"{dt_fim}T23:59:59Z",
+                "size": 100,
+            }
+            if body.status_filtro in ("waiting_funds", "paid"):
+                params_base["status"] = body.status_filtro
+            cursor: Optional[str] = None
+            for _ in range(20):  # Até 2.000 recebíveis por sincronização
+                p = dict(params_base)
+                if cursor:
+                    p["forward_cursor"] = cursor
+                resp = requests.get(f"{PAGARME_V5_URL}/payables", params=p, headers=headers, timeout=25)
+                if resp.status_code == 401:
+                    raise HTTPException(status_code=400, detail="Secret Key Pagar.me v5 inválida (HTTP 401).")
+                if resp.status_code >= 400:
+                    raise HTTPException(status_code=502, detail=f"Pagar.me v5 HTTP {resp.status_code}: {resp.text[:240]}")
+                data = resp.json() or {}
+                lote = data.get("data") or []
+                if not isinstance(lote, list) or not lote:
+                    break
+                payables.extend(lote)
+                paging = data.get("paging") or {}
+                next_cursor = paging.get("next_cursor") or paging.get("forward_cursor")
+                if not next_cursor or len(lote) < 100:
+                    break
+                cursor = str(next_cursor)
     except HTTPException as he:
         cfg.ultimo_status = "ERRO"
         cfg.ultimo_erro = str(he.detail)[:490]
@@ -422,12 +468,14 @@ def sincronizar_pagarme_payables(
         taxa = (Decimal(fee_cents) / Decimal("100")).quantize(Decimal("0.01"))
         liquido = max(Decimal("0.00"), bruto - taxa)
 
-        pay_date_raw = str(py.get("payment_date") or py.get("created_at") or hoje.isoformat())[:10]
+        pay_date_raw = str(py.get("payment_date") or py.get("date_created") or py.get("created_at") or hoje.isoformat())[:10]
         try:
             dt_venc = date.fromisoformat(pay_date_raw)
         except ValueError:
             dt_venc = hoje
-        created_raw = str(py.get("created_at") or pay_date_raw)[:10]
+        if dt_venc > dt_fim_date:
+            continue
+        created_raw = str(py.get("date_created") or py.get("created_at") or pay_date_raw)[:10]
         try:
             dt_emi = date.fromisoformat(created_raw)
         except ValueError:
@@ -438,7 +486,7 @@ def sincronizar_pagarme_payables(
         parcela = py.get("installment") or 1
         pm_raw = str(py.get("payment_method") or "credit_card").lower()
         forma = "PIX" if "pix" in pm_raw else ("CARTAO_DEBITO" if "debit" in pm_raw else "CARTAO_CREDITO")
-        charge_id = str(py.get("charge_id") or "")
+        charge_id = str(py.get("charge_id") or py.get("transaction_id") or "")
         tx_key = f"PAGARME-{py_id}"[:60]
 
         existente = existentes_map.get(tx_key)

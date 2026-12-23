@@ -340,17 +340,17 @@ export function IntegracoesTab({ tenantId }: { tenantId: string }) {
               {editando.provedor === "PAGARME" ? (
                 <div>
                   <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">
-                    Secret Key Pagar.me (sk_...)
+                    Chave Secreta Pagar.me (ak_live_... ou sk_...)
                   </label>
                   <input
                     type="password"
                     value={apiKey}
                     onChange={(e) => setApiKey(e.target.value)}
-                    placeholder={editando.configurado ? "Deixe vazio para manter a chave atual" : "sk_..."}
+                    placeholder={editando.configurado ? "Deixe vazio para manter a chave atual" : "ak_live_... (v4) ou sk_... (v5)"}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono"
                   />
                   <p className="text-[10px] text-slate-500 mt-1">
-                    Painel Pagar.me → Configurações → Chaves → Secret Key (API v5).
+                    Detecção automática: aceita tanto API v4 (<code>ak_live_...</code>) quanto API v5 (<code>sk_...</code>) — não precisa mudar a versão na Pagar.me.
                   </p>
                 </div>
               ) : (
