@@ -741,6 +741,23 @@ export function ContasAPagarView({
                         >
                           <Paperclip className="w-3.5 h-3.5" />
                         </button>
+                        <button
+                          type="button"
+                          disabled={excluirLoteMut.isPending}
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                `Excluir lançamento "${t.favorecido}" (Doc ${t.doc || "—"} • ${formatBRL(t.valor)})?`
+                              )
+                            ) {
+                              excluirLoteMut.mutate([t.id]);
+                            }
+                          }}
+                          title="Excluir lançamento"
+                          className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-red-50 hover:border-red-200 text-slate-500 hover:text-red-600 cursor-pointer disabled:opacity-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                         {isTituloAberto(t.status) && (
                           <button
                             type="button"
