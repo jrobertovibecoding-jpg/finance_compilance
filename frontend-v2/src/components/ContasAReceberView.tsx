@@ -1,24 +1,80 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, CalendarClock, CheckCircle2, Clock, CreditCard, MessageSquare, RefreshCw, Search, TrendingUp, Upload } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  CalendarClock,
+  CheckCircle2,
+  Clock,
+  CreditCard,
+  FileSpreadsheet,
+  Landmark,
+  Plus,
+  RefreshCw,
+  Save,
+  Search,
+  Trash2,
+  TrendingUp,
+  Upload,
+  X,
+} from "lucide-react";
 import {
   auditarCartoesMdr,
   baixarRecebivel,
-  emitirCobrancaRecebivel,
+  conciliarOfxReceber,
+  excluirRecebivel,
+  fetchCentrosCusto,
   fetchReceber,
-  fetchReguaCobranca,
+  importarAdquirenteReceber,
   importarCartoesAuditados,
+  lancarRecebivel,
   type AuditoriaCartoesResponse,
 } from "../lib/api";
-import { formatBRL, formatDateBR } from "../lib/format";
+import { formatBRL, formatDateBR, todayISO } from "../lib/format";
+
+type SortCol = "DOC" | "CLIENTE" | "FORMA" | "VENC" | "VALOR" | "STATUS";
+type SortDir = "ASC" | "DESC";
 
 export function ContasAReceberView({ tenantId }: { tenantId: string }) {
   const queryClient = useQueryClient();
+  const adqFileRef = useRef<HTMLInputElement | null>(null);
+  const hojeIso = todayISO();
+
   const [busca, setBusca] = useState("");
   const [statusTab, setStatusTab] = useState<"TODOS" | "ABERTOS" | "RECEBIDOS">("ABERTOS");
+  const [canalFiltro, setCanalFiltro] = useState("TODOS");
+  const [dataIni, setDataIni] = useState("");
+  const [dataFim, setDataFim] = useState("");
   const [kpiFiltro, setKpiFiltro] = useState<null | "ATRASADOS" | "HOJE" | "PROX7" | "MES">(null);
+  const [sortCol, setSortCol] = useState<SortCol>("VENC");
+  const [sortDir, setSortDir] = useState<SortDir>("ASC");
+
   const [baixandoId, setBaixandoId] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ tipo: "ok" | "erro"; texto: string } | null>(null);
+
+  // Modal Novo Recebível
+  const [modalNovoOpen, setModalNovoOpen] = useState(false);
+  const [novoCliente, setNovoCliente] = useState("");
+  const [novoDoc, setNovoDoc] = useState("");
+  const [novoCanal, setNovoCanal] = useState("LOJA");
+  const [novaForma, setNovaForma] = useState("CARTAO_CREDITO");
+  const [novoBruto, setNovoBruto] = useState("");
+  const [novaTaxaMdr, setNovaTaxaMdr] = useState("0");
+  const [novasParcelas, setNovasParcelas] = useState("1");
+  const [novoVencimento, setNovoVencimento] = useState(hojeIso);
+  const [novoCcId, setNovoCcId] = useState("");
+  const [novaDesc, setNovaDesc] = useState("");
+
+  // Modal Importar Planilha Adquirente
+  const [modalAdqOpen, setModalAdqOpen] = useState(false);
+  const [adqCanal, setAdqCanal] = useState("GETNET");
+  const [adqCcId, setAdqCcId] = useState("");
+  const [importandoAdq, setImportandoAdq] = useState(false);
+
+  // Conciliação OFX Entradas
+  const [conciliandoOfx, setConciliandoOfx] = useState(false);
 
   // Auditoria MDR Cartões
   const [mostrarAuditoria, setMostrarAuditoria] = useState(false);
@@ -37,23 +93,31 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
     staleTime: 30_000,
   });
 
-  const { data: regua } = useQuery({
-    queryKey: ["regua-cobranca", tenantId],
-    queryFn: fetchReguaCobranca,
-    staleTime: 30_000,
+  const { data: centrosCusto = [] } = useQuery({
+    queryKey: ["centros-custo", tenantId],
+    queryFn: fetchCentrosCusto,
+    enabled: modalNovoOpen || modalAdqOpen,
+    staleTime: 120_000,
   });
 
-  const cobrarMut = useMutation({
-    mutationFn: (id: string) => emitirCobrancaRecebivel(id, "UNDEFINED"),
+  const lancarMut = useMutation({
+    mutationFn: lancarRecebivel,
     onSuccess: (res) => {
-      if (res.invoice_url) window.open(res.invoice_url, "_blank", "noopener,noreferrer");
       setBanner({
         tipo: "ok",
-        texto: `Cobrança Boleto/PIX emitida no Asaas (${res.payment_id}). Baixa será automática após o pagamento.`,
+        texto: res.mensagem || `Recebível lançado com sucesso (${res.criados || 1} parcela(s)).`,
       });
+      setModalNovoOpen(false);
+      setNovoCliente("");
+      setNovoDoc("");
+      setNovoBruto("");
+      setNovaTaxaMdr("0");
+      setNovasParcelas("1");
+      setNovaDesc("");
       queryClient.invalidateQueries({ queryKey: ["receber", tenantId] });
+      queryClient.invalidateQueries({ queryKey: ["cockpit-cfo", tenantId] });
     },
-    onError: (e) => setBanner({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao emitir cobrança." }),
+    onError: (e) => setBanner({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao lançar recebível." }),
   });
 
   const baixaMut = useMutation({
@@ -62,13 +126,24 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
     onSettled: () => setBaixandoId(null),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["receber", tenantId] });
+      queryClient.invalidateQueries({ queryKey: ["cockpit-cfo", tenantId] });
     },
+    onError: (e) => setBanner({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao dar baixa." }),
+  });
+
+  const excluirMut = useMutation({
+    mutationFn: (id: string) => excluirRecebivel(id),
+    onSuccess: () => {
+      setBanner({ tipo: "ok", texto: "Recebível excluído com sucesso." });
+      queryClient.invalidateQueries({ queryKey: ["receber", tenantId] });
+      queryClient.invalidateQueries({ queryKey: ["cockpit-cfo", tenantId] });
+    },
+    onError: (e) => setBanner({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao excluir recebível." }),
   });
 
   const kpis = data?.kpis || { atrasados: 0, qtd_atrasados: 0, hoje: 0, qtd_hoje: 0, prox_7d: 0, mes: 0 };
   const titulos = data?.titulos || [];
 
-  const hojeIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
   const em7Iso = useMemo(() => {
     const d = new Date();
     d.setDate(d.getDate() + 7);
@@ -76,15 +151,26 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
   }, []);
   const mesAtualPrefix = hojeIso.slice(0, 7);
 
+  const canaisDisponiveis = useMemo(() => {
+    const s = new Set<string>();
+    for (const t of titulos) {
+      if (t.canal_origem) s.add(t.canal_origem);
+    }
+    return Array.from(s).sort();
+  }, [titulos]);
+
   const filtrados = useMemo(() => {
     const q = busca.trim().toLowerCase();
-    return titulos.filter((t) => {
+    const list = titulos.filter((t) => {
       const isRec = t.status === "RECEBIDO";
       if (statusTab === "ABERTOS" && isRec) return false;
       if (statusTab === "RECEBIDOS" && !isRec) return false;
+      if (canalFiltro !== "TODOS" && t.canal_origem !== canalFiltro) return false;
+      const venc = (t.dt_vencimento || "").slice(0, 10);
+      if (dataIni && (!venc || venc < dataIni)) return false;
+      if (dataFim && (!venc || venc > dataFim)) return false;
       if (kpiFiltro) {
         if (isRec) return false;
-        const venc = (t.dt_vencimento || "").slice(0, 10);
         if (kpiFiltro === "ATRASADOS" && !(venc && venc < hojeIso)) return false;
         if (kpiFiltro === "HOJE" && venc !== hojeIso) return false;
         if (kpiFiltro === "PROX7" && !(venc >= hojeIso && venc <= em7Iso)) return false;
@@ -95,13 +181,112 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
         t.cliente_nome.toLowerCase().includes(q) ||
         t.numero_documento.toLowerCase().includes(q) ||
         t.canal_origem.toLowerCase().includes(q) ||
+        t.forma_pgto.toLowerCase().includes(q) ||
         t.descricao.toLowerCase().includes(q)
       );
     });
-  }, [titulos, busca, statusTab, kpiFiltro, hojeIso, em7Iso, mesAtualPrefix]);
+
+    const mult = sortDir === "ASC" ? 1 : -1;
+    return list.sort((a, b) => {
+      if (sortCol === "VALOR") return (Number(a.valor_liquido || 0) - Number(b.valor_liquido || 0)) * mult;
+      if (sortCol === "CLIENTE") return (a.cliente_nome || "").localeCompare(b.cliente_nome || "", "pt-BR") * mult;
+      if (sortCol === "DOC") return (a.numero_documento || "").localeCompare(b.numero_documento || "", "pt-BR", { numeric: true }) * mult;
+      if (sortCol === "FORMA") return (a.forma_pgto || "").localeCompare(b.forma_pgto || "", "pt-BR") * mult;
+      if (sortCol === "STATUS") return (a.status || "").localeCompare(b.status || "", "pt-BR") * mult;
+      return (a.dt_vencimento || "").localeCompare(b.dt_vencimento || "") * mult;
+    });
+  }, [titulos, busca, statusTab, canalFiltro, dataIni, dataFim, kpiFiltro, hojeIso, em7Iso, mesAtualPrefix, sortCol, sortDir]);
+
+  const subtotalFiltrado = useMemo(
+    () => filtrados.reduce((acc, t) => acc + Number(t.valor_liquido || 0), 0),
+    [filtrados]
+  );
+
+  function toggleSort(col: SortCol) {
+    if (sortCol === col) {
+      setSortDir((d) => (d === "ASC" ? "DESC" : "ASC"));
+    } else {
+      setSortCol(col);
+      setSortDir(col === "VALOR" ? "DESC" : "ASC");
+    }
+  }
+
+  function renderSortHeader(col: SortCol, label: string, alignRight = false) {
+    const ativo = sortCol === col;
+    return (
+      <button
+        type="button"
+        onClick={() => toggleSort(col)}
+        className={`inline-flex items-center gap-1 uppercase tracking-wider cursor-pointer select-none hover:text-emerald-700 ${
+          ativo ? "text-emerald-700 font-bold" : "text-slate-500 font-semibold"
+        } ${alignRight ? "justify-end w-full" : ""}`}
+      >
+        <span>{label}</span>
+        {ativo ? (
+          sortDir === "ASC" ? (
+            <ArrowUp className="w-3 h-3 shrink-0" />
+          ) : (
+            <ArrowDown className="w-3 h-3 shrink-0" />
+          )
+        ) : (
+          <ArrowUpDown className="w-3 h-3 shrink-0 opacity-40" />
+        )}
+      </button>
+    );
+  }
+
+  const novoBrutoNum = Number(novoBruto.replace(",", ".")) || 0;
+  const novaTaxaNum = Number(novaTaxaMdr.replace(",", ".")) || 0;
+  const novoLiqPreview = Math.max(0, novoBrutoNum * (1 - novaTaxaNum / 100));
+
+  function handleSubmitNovo(e: FormEvent) {
+    e.preventDefault();
+    if (!novoCliente.trim() || novoBrutoNum <= 0) {
+      setBanner({ tipo: "erro", texto: "Informe a descrição/cliente e um valor maior que zero." });
+      return;
+    }
+    lancarMut.mutate({
+      cliente_nome: novoCliente.trim(),
+      numero_documento: novoDoc.trim(),
+      canal_origem: novoCanal,
+      forma_pgto: novaForma,
+      valor_bruto: novoBrutoNum,
+      taxa_mdr_pct: novaTaxaNum,
+      parcelas: Math.max(1, Number(novasParcelas) || 1),
+      intervalo_dias: 30,
+      dt_primeiro_vencimento: novoVencimento || hojeIso,
+      centro_custo_id: novoCcId || undefined,
+      descricao: novaDesc.trim() || `${novoCanal} • ${novaForma}`,
+    });
+  }
+
+  async function handleConciliarOfx() {
+    setConciliandoOfx(true);
+    setBanner(null);
+    try {
+      const res = await conciliarOfxReceber({ aplicar: true, tolerancia_valor: 1.0, tolerancia_dias: 3 });
+      const qtd = res.qtd_baixados ?? res.qtd_matches ?? 0;
+      setBanner({
+        tipo: "ok",
+        texto:
+          qtd > 0
+            ? `Conciliação OFX concluída: ${qtd} recebível(is) baixado(s) automaticamente (${formatBRL(Number(res.total_conciliado || 0))}).`
+            : "Nenhum crédito pendente no extrato OFX correspondeu aos recebíveis em aberto (tolerância ±3 dias / R$ 1,00).",
+      });
+      if (qtd > 0) {
+        queryClient.invalidateQueries({ queryKey: ["receber", tenantId] });
+        queryClient.invalidateQueries({ queryKey: ["cockpit-cfo", tenantId] });
+      }
+    } catch (err) {
+      setBanner({ tipo: "erro", texto: err instanceof Error ? err.message : "Erro ao conciliar OFX." });
+    } finally {
+      setConciliandoOfx(false);
+    }
+  }
 
   return (
     <div className="space-y-5">
+      {/* KPI Cards Clicáveis */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <button
           type="button"
@@ -117,7 +302,7 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
           }`}
         >
           <div className="flex items-center justify-between text-xs font-semibold text-red-600 uppercase">
-            <span>Em Atraso</span>
+            <span>Pendente Liquidação</span>
             <AlertCircle className="w-4 h-4" />
           </div>
           <div className="mt-2 text-2xl font-bold text-red-700 tabular-nums">{formatBRL(kpis.atrasados)}</div>
@@ -168,7 +353,7 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
           </div>
           <div className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">{formatBRL(kpis.prox_7d)}</div>
           <div className="mt-1 text-xs text-slate-500">
-            Previsão de caixa{kpiFiltro === "PROX7" ? " • Filtro ativo" : ""}
+            Previsão de liquidação{kpiFiltro === "PROX7" ? " • Filtro ativo" : ""}
           </div>
         </button>
 
@@ -208,96 +393,141 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
         </div>
       )}
 
-      {regua && regua.total_itens > 0 && (
-        <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-2">
-          <div className="flex items-center justify-between text-xs font-bold text-amber-900">
-            <span className="inline-flex items-center gap-1.5">
-              <MessageSquare className="w-4 h-4 text-amber-600" />
-              Régua de Cobrança Ativa: {regua.total_itens} título(s) em marco de cobrança ({formatBRL(regua.valor_total)})
-            </span>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {regua.itens.slice(0, 5).map((item) => (
-              <a
-                key={item.id}
-                href={`https://wa.me/?text=${encodeURIComponent(item.mensagem_whatsapp)}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+      {/* Barra de Ações & Filtros */}
+      <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-lg">
+            {(["ABERTOS", "RECEBIDOS", "TODOS"] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => {
+                  setStatusTab(t);
+                  setKpiFiltro(null);
+                }}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer ${
+                  statusTab === t && !(t === "ABERTOS" && kpiFiltro)
+                    ? "bg-emerald-600 text-white"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
               >
-                <span>{item.cliente_nome}</span>
-                <span className="text-amber-700">({item.estagio} • {formatBRL(item.valor)})</span>
-              </a>
+                {t === "ABERTOS" ? "A Receber" : t === "RECEBIDOS" ? "Recebidos" : "Todos"}
+              </button>
             ))}
           </div>
-        </div>
-      )}
 
-      <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-lg">
-          {(["ABERTOS", "RECEBIDOS", "TODOS"] as const).map((t) => (
+          <div className="flex flex-wrap items-center gap-2">
             <button
-              key={t}
               type="button"
-              onClick={() => {
-                setStatusTab(t);
-                setKpiFiltro(null);
-              }}
-              className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer ${
-                statusTab === t && !(t === "ABERTOS" && kpiFiltro)
-                  ? "bg-emerald-600 text-white"
-                  : "text-slate-600 hover:text-slate-900"
+              onClick={() => setModalNovoOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Novo Recebível
+            </button>
+            <button
+              type="button"
+              onClick={() => setModalAdqOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              Importar Adquirente
+            </button>
+            <button
+              type="button"
+              disabled={conciliandoOfx}
+              onClick={handleConciliarOfx}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold cursor-pointer disabled:opacity-50"
+            >
+              <Landmark className="w-3.5 h-3.5" />
+              {conciliandoOfx ? "Conciliando..." : "Conciliar OFX"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setMostrarAuditoria((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold cursor-pointer ${
+                mostrarAuditoria
+                  ? "border-indigo-600 bg-indigo-600 text-white"
+                  : "border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100"
               }`}
             >
-              {t === "ABERTOS" ? "A Receber" : t === "RECEBIDOS" ? "Recebidos" : "Todos"}
+              <CreditCard className="w-3.5 h-3.5" />
+              Auditar MDR
             </button>
-          ))}
+            <button
+              type="button"
+              onClick={() => refetch()}
+              disabled={isFetching}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? "animate-spin" : ""}`} />
+            </button>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-1 justify-end">
-          <div className="relative min-w-60 max-w-sm flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+        <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-slate-100">
+          <div className="relative flex-1 min-w-52">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="search"
               value={busca}
               onChange={(e) => setBusca(e.target.value)}
-              placeholder="Buscar cliente, canal, doc..."
-              className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              placeholder="Buscar loja, adquirente, doc, forma..."
+              className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500"
             />
           </div>
-          <button
-            type="button"
-            onClick={() => setMostrarAuditoria((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold cursor-pointer ${
-              mostrarAuditoria
-                ? "border-indigo-600 bg-indigo-600 text-white"
-                : "border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100"
-            }`}
+          <select
+            value={canalFiltro}
+            onChange={(e) => setCanalFiltro(e.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700"
           >
-            <CreditCard className="w-3.5 h-3.5" />
-            Auditar Cartões (MDR)
-          </button>
-          <button
-            type="button"
-            onClick={() => refetch()}
-            disabled={isFetching}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? "animate-spin" : ""}`} />
-            Atualizar
-          </button>
+            <option value="TODOS">Todos os Canais</option>
+            {canaisDisponiveis.map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
+          <input
+            type="date"
+            value={dataIni}
+            onChange={(e) => setDataIni(e.target.value)}
+            className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+          />
+          <span className="text-xs text-slate-400">até</span>
+          <input
+            type="date"
+            value={dataFim}
+            onChange={(e) => setDataFim(e.target.value)}
+            className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+          />
+          {(canalFiltro !== "TODOS" || dataIni || dataFim || busca || kpiFiltro) && (
+            <button
+              type="button"
+              onClick={() => {
+                setCanalFiltro("TODOS");
+                setDataIni("");
+                setDataFim("");
+                setBusca("");
+                setKpiFiltro(null);
+              }}
+              className="text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+            >
+              Limpar filtros
+            </button>
+          )}
+          <span className="ml-auto text-xs font-bold text-slate-700 tabular-nums">
+            {filtrados.length} item(ns) • <span className="text-emerald-700">{formatBRL(subtotalFiltrado)}</span>
+          </span>
         </div>
       </div>
 
+      {/* Painel Auditoria MDR Cartões */}
       {mostrarAuditoria && (
         <div className="bg-white rounded-xl border border-indigo-200 p-4 shadow-xs space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">Auditoria de Taxas MDR — Adquirentes (Stone, Cielo, Rede, PagSeguro)</h3>
-              <p className="text-xs text-slate-500">
-                Informe suas taxas contratadas e suba o extrato CSV da maquininha para detectar cobranças acima do combinado.
-              </p>
-            </div>
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">Auditoria de Taxas MDR — Adquirentes (Stone, Getnet, Cielo, Rede, PagSeguro)</h3>
+            <p className="text-xs text-slate-500">
+              Informe suas taxas contratadas e suba o extrato CSV da maquininha para detectar cobranças acima do combinado.
+            </p>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 items-end">
@@ -308,11 +538,11 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
                 onChange={(e) => setAdquirente(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
               >
+                <option value="GETNET">Getnet</option>
                 <option value="STONE">Stone</option>
                 <option value="CIELO">Cielo</option>
                 <option value="REDE">Rede</option>
                 <option value="PAGSEGURO">PagSeguro</option>
-                <option value="GETNET">Getnet</option>
               </select>
             </div>
             <div>
@@ -438,25 +668,27 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
         </div>
       )}
 
+      {/* Tabela Principal com Ordenação Clicável */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
         {isLoading ? (
           <div className="p-10 text-center text-sm text-slate-500">Carregando recebíveis...</div>
         ) : filtrados.length === 0 ? (
           <div className="p-10 text-center text-sm text-slate-500">
-            Nenhum título a receber encontrado. Importe vendas ou adquirentes no ERP para acompanhar aqui.
+            Nenhum recebível encontrado. Clique em <strong>+ Novo Recebível</strong> ou <strong>Importar Adquirente</strong> para começar.
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase text-slate-500">
-                  <th className="px-4 py-3">Doc / Canal</th>
-                  <th className="px-4 py-3">Cliente</th>
-                  <th className="px-4 py-3">Forma / Centro de Custo</th>
-                  <th className="px-4 py-3">Vencimento</th>
-                  <th className="px-4 py-3 text-right">Líquido (R$)</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3 text-right">Ação</th>
+                  <th className="px-4 py-3">{renderSortHeader("DOC", "Doc / Canal")}</th>
+                  <th className="px-4 py-3">{renderSortHeader("CLIENTE", "Origem / Lote")}</th>
+                  <th className="px-4 py-3">{renderSortHeader("FORMA", "Forma / Loja")}</th>
+                  <th className="px-4 py-3">{renderSortHeader("VENC", "Liquidação")}</th>
+                  <th className="px-4 py-3 text-right">Bruto / Taxa</th>
+                  <th className="px-4 py-3 text-right">{renderSortHeader("VALOR", "Líquido (R$)", true)}</th>
+                  <th className="px-4 py-3">{renderSortHeader("STATUS", "Status")}</th>
+                  <th className="px-4 py-3 text-right">Ações</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
@@ -466,43 +698,55 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
                       <div className="font-semibold text-emerald-700">{t.numero_documento || "—"}</div>
                       <div className="text-[11px] text-slate-500">{t.canal_origem}</div>
                     </td>
-                    <td className="px-4 py-3 font-semibold text-slate-900">{t.cliente_nome}</td>
+                    <td className="px-4 py-3">
+                      <div className="font-semibold text-slate-900">{t.cliente_nome}</div>
+                      {t.descricao && <div className="text-[11px] text-slate-400 truncate max-w-xs">{t.descricao}</div>}
+                    </td>
                     <td className="px-4 py-3 text-slate-600">
                       <span className="inline-block rounded bg-blue-50 text-blue-700 px-1.5 py-0.5 text-[10px] font-semibold mr-1.5">
                         {t.forma_pgto}
                       </span>
-                      {t.centro_custo}
+                      <span>{t.centro_custo}</span>
                     </td>
-                    <td className="px-4 py-3 tabular-nums">{formatDateBR(t.dt_vencimento)}</td>
-                    <td className="px-4 py-3 text-right font-bold text-slate-900 tabular-nums">
+                    <td className="px-4 py-3 tabular-nums whitespace-nowrap">{formatDateBR(t.dt_vencimento)}</td>
+                    <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap">
+                      <div className="text-slate-700">{formatBRL(t.valor_bruto)}</div>
+                      {Number(t.desconto_taxa || 0) > 0 && (
+                        <div className="text-[10px] text-rose-600">-{formatBRL(t.desconto_taxa)} MDR</div>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-right font-bold text-slate-900 tabular-nums whitespace-nowrap">
                       {formatBRL(t.valor_liquido)}
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3 whitespace-nowrap">
                       <span
                         className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
                           t.status === "RECEBIDO"
                             ? "bg-emerald-50 border-emerald-200 text-emerald-700"
                             : t.status === "ATRASADO"
-                              ? "bg-red-50 border-red-200 text-red-700"
+                              ? "bg-amber-50 border-amber-200 text-amber-800"
                               : "bg-slate-100 border-slate-200 text-slate-700"
                         }`}
                       >
-                        {t.status}
+                        {t.status === "ATRASADO" ? "PEND. LIQUID." : t.status}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">
-                      {t.status !== "RECEBIDO" && (
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={cobrarMut.isPending}
-                            onClick={() => cobrarMut.mutate(t.id)}
-                            title="Emitir Boleto / PIX automático via Asaas"
-                            className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1 text-xs font-semibold text-indigo-700 cursor-pointer"
-                          >
-                            <CreditCard className="w-3.5 h-3.5" />
-                            Cobrar PIX/Boleto
-                          </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={excluirMut.isPending}
+                          onClick={() => {
+                            if (window.confirm(`Excluir recebível "${t.cliente_nome}" (${formatBRL(t.valor_liquido)})?`)) {
+                              excluirMut.mutate(t.id);
+                            }
+                          }}
+                          title="Excluir recebível"
+                          className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-red-50 hover:border-red-200 text-slate-500 hover:text-red-600 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                        {t.status !== "RECEBIDO" && (
                           <button
                             type="button"
                             disabled={baixandoId === t.id}
@@ -512,8 +756,8 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             {baixandoId === t.id ? "..." : "Receber"}
                           </button>
-                        </div>
-                      )}
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -522,6 +766,284 @@ export function ContasAReceberView({ tenantId }: { tenantId: string }) {
           </div>
         )}
       </div>
+
+      {/* Modal Novo Recebível */}
+      {modalNovoOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="bg-slate-900 px-5 py-3.5 flex items-center justify-between text-white">
+              <div>
+                <h3 className="text-sm font-bold">Lançar Novo Recebível</h3>
+                <p className="text-[11px] text-slate-400">Cartão de Crédito, Débito, PIX ou Dinheiro — alimenta Fluxo de Caixa e DRE</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalNovoOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitNovo} className="p-5 space-y-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">Origem / Lote / Cliente</label>
+                  <input
+                    type="text"
+                    required
+                    value={novoCliente}
+                    onChange={(e) => setNovoCliente(e.target.value)}
+                    placeholder="Ex: Vendas Cartão Getnet — Loja Barra"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">Nº Doc (opcional)</label>
+                  <input
+                    type="text"
+                    value={novoDoc}
+                    onChange={(e) => setNovoDoc(e.target.value)}
+                    placeholder="Automático"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">Canal / Adquirente</label>
+                  <select
+                    value={novoCanal}
+                    onChange={(e) => setNovoCanal(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                  >
+                    <option value="LOJA">Loja Física</option>
+                    <option value="ECOMMERCE">E-commerce (Vnda)</option>
+                    <option value="GETNET">Getnet</option>
+                    <option value="PAGARME">Pagar.me</option>
+                    <option value="STONE">Stone</option>
+                    <option value="CIELO">Cielo</option>
+                    <option value="REDE">Rede</option>
+                    <option value="OUTROS">Outros</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">Forma de Recebimento</label>
+                  <select
+                    value={novaForma}
+                    onChange={(e) => setNovaForma(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                  >
+                    <option value="CARTAO_CREDITO">Cartão de Crédito</option>
+                    <option value="CARTAO_DEBITO">Cartão de Débito</option>
+                    <option value="PIX">PIX</option>
+                    <option value="DINHEIRO">Dinheiro</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">Loja / Unidade</label>
+                  <select
+                    value={novoCcId}
+                    onChange={(e) => setNovoCcId(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                  >
+                    <option value="">Geral</option>
+                    {centrosCusto.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.codigo ? `${c.codigo} — ${c.nome}` : c.nome}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">Valor Bruto (R$)</label>
+                  <input
+                    type="text"
+                    required
+                    value={novoBruto}
+                    onChange={(e) => setNovoBruto(e.target.value)}
+                    placeholder="0,00"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">Taxa MDR (%)</label>
+                  <input
+                    type="text"
+                    value={novaTaxaMdr}
+                    onChange={(e) => setNovaTaxaMdr(e.target.value)}
+                    placeholder="0,00"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">Parcelas</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={24}
+                    value={novasParcelas}
+                    onChange={(e) => setNovasParcelas(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">1ª Liquidação</label>
+                  <input
+                    type="date"
+                    required
+                    value={novoVencimento}
+                    onChange={(e) => setNovoVencimento(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-3.5 py-2 flex items-center justify-between text-xs">
+                <span className="text-emerald-800 font-medium">Líquido previsto no caixa:</span>
+                <span className="font-extrabold text-emerald-700 tabular-nums">{formatBRL(novoLiqPreview)}</span>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">Observação (opcional)</label>
+                <input
+                  type="text"
+                  value={novaDesc}
+                  onChange={(e) => setNovaDesc(e.target.value)}
+                  placeholder="Detalhes do fechamento ou lote..."
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div className="pt-2 border-t border-slate-100 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setModalNovoOpen(false)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={lancarMut.isPending}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  {lancarMut.isPending ? "Salvando..." : "Gravar Recebível"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Importar Planilha Adquirente (Getnet, Pagar.me, Stone, Cielo, Rede) */}
+      {modalAdqOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="bg-slate-900 px-5 py-3.5 flex items-center justify-between text-white">
+              <div className="flex items-center gap-2">
+                <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+                <div>
+                  <h3 className="text-sm font-bold">Importar Agenda / Extrato de Cartões</h3>
+                  <p className="text-[11px] text-slate-400">Getnet, Pagar.me, Stone, Cielo, Rede, PagSeguro ou Vnda (.csv / .xlsx)</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalAdqOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">Adquirente / Canal</label>
+                  <select
+                    value={adqCanal}
+                    onChange={(e) => setAdqCanal(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+                  >
+                    <option value="GETNET">Getnet</option>
+                    <option value="PAGARME">Pagar.me</option>
+                    <option value="STONE">Stone</option>
+                    <option value="CIELO">Cielo</option>
+                    <option value="REDE">Rede</option>
+                    <option value="PAGSEGURO">PagSeguro</option>
+                    <option value="ECOMMERCE">E-commerce (Vnda)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">Loja / Unidade (opcional)</label>
+                  <select
+                    value={adqCcId}
+                    onChange={(e) => setAdqCcId(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                  >
+                    <option value="">Geral</option>
+                    {centrosCusto.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.codigo ? `${c.codigo} — ${c.nome}` : c.nome}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-6 text-center space-y-2">
+                <input
+                  ref={adqFileRef}
+                  type="file"
+                  accept=".csv,.xlsx,.xlsm,.txt"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    setImportandoAdq(true);
+                    setBanner(null);
+                    try {
+                      const res = await importarAdquirenteReceber(f, adqCanal, adqCcId || undefined);
+                      setBanner({
+                        tipo: "ok",
+                        texto:
+                          res.mensagem ||
+                          `Importação ${adqCanal} concluída: ${res.importados || 0} recebível(is) importado(s)${res.duplicados ? `, ${res.duplicados} duplicado(s) ignorado(s)` : ""}.`,
+                      });
+                      setModalAdqOpen(false);
+                      queryClient.invalidateQueries({ queryKey: ["receber", tenantId] });
+                      queryClient.invalidateQueries({ queryKey: ["cockpit-cfo", tenantId] });
+                    } catch (err) {
+                      setBanner({ tipo: "erro", texto: err instanceof Error ? err.message : "Erro ao importar planilha." });
+                    } finally {
+                      setImportandoAdq(false);
+                      if (adqFileRef.current) adqFileRef.current.value = "";
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={importandoAdq}
+                  onClick={() => adqFileRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <Upload className="w-4 h-4" />
+                  {importandoAdq ? "Importando planilha..." : "Selecionar Arquivo (.CSV ou .XLSX)"}
+                </button>
+                <p className="text-[11px] text-slate-500">
+                  Importa com deduplicação automática por NSU/data/valor e já calcula as taxas MDR.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

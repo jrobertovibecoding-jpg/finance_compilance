@@ -1910,3 +1910,88 @@ export async function fetchPlanoContas(): Promise<Array<{ id: string; codigo: st
   const data = await resp.json();
   return Array.isArray(data) ? data : data?.plano_contas || data?.contas || [];
 }
+
+export interface LancarRecebivelPayload {
+  cliente_nome: string;
+  numero_documento?: string;
+  canal_origem: string;
+  forma_pgto: string;
+  valor_bruto: number;
+  taxa_mdr_pct?: number;
+  parcelas?: number;
+  intervalo_dias?: number;
+  dt_emissao?: string;
+  dt_primeiro_vencimento: string;
+  centro_custo_id?: string;
+  descricao?: string;
+}
+
+export async function lancarRecebivel(payload: LancarRecebivelPayload): Promise<{
+  success?: boolean;
+  criados?: number;
+  mensagem?: string;
+}> {
+  const resp = await apiFetch("/api/v2/receber/lancar", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function excluirRecebivel(id: string): Promise<void> {
+  const resp = await apiFetch(`/api/v2/receber/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+}
+
+export async function importarAdquirenteReceber(
+  arquivo: File,
+  canalPadrao: string,
+  centroCustoId?: string
+): Promise<{
+  success?: boolean;
+  importados?: number;
+  duplicados?: number;
+  total_liquido?: number;
+  mensagem?: string;
+}> {
+  const fd = new FormData();
+  fd.append("arquivo", arquivo);
+  fd.append("canal_padrao", canalPadrao);
+  if (centroCustoId) fd.append("centro_custo_id", centroCustoId);
+  const resp = await apiFetch("/api/v2/receber/importar-adquirente", {
+    method: "POST",
+    body: fd,
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function conciliarOfxReceber(payload: {
+  aplicar: boolean;
+  tolerancia_valor?: number;
+  tolerancia_dias?: number;
+}): Promise<{
+  success?: boolean;
+  qtd_matches?: number;
+  qtd_baixados?: number;
+  total_conciliado?: number;
+  matches?: Array<{
+    titulo_id: string;
+    cliente_nome?: string;
+    valor_liquido: number;
+    data_ofx?: string;
+    memo_ofx?: string;
+  }>;
+}> {
+  const resp = await apiFetch("/api/v2/receber/conciliar-ofx", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
