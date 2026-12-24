@@ -1,4 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowRight,
@@ -11,7 +12,7 @@ import {
   TrendingDown,
   TrendingUp,
 } from "lucide-react";
-import { fetchCockpitCfo, fetchConsolidadoHolding } from "../lib/api";
+import { calibrarSaldoCaixa, fetchCockpitCfo, fetchConsolidadoHolding } from "../lib/api";
 import { formatBRL, formatDateBR } from "../lib/format";
 
 interface CockpitCfoViewProps {
@@ -20,6 +21,11 @@ interface CockpitCfoViewProps {
 }
 
 export function CockpitCfoView({ tenantId, onNavigate }: CockpitCfoViewProps) {
+  const queryClient = useQueryClient();
+  const [editSaldo, setEditSaldo] = useState(false);
+  const [saldoInput, setSaldoInput] = useState("");
+  const [salvandoSaldo, setSalvandoSaldo] = useState(false);
+
   const { data, isLoading, isFetching, refetch } = useQuery({
     queryKey: ["cockpit-cfo", tenantId],
     queryFn: fetchCockpitCfo,
@@ -331,9 +337,63 @@ export function CockpitCfoView({ tenantId, onNavigate }: CockpitCfoViewProps) {
           <div className={`text-2xl font-extrabold mt-1.5 tabular-nums ${kpis.alerta_caixa_negativo ? "text-red-600" : "text-emerald-700"}`}>
             {formatBRL(kpis.caixa_projetado_7d)}
           </div>
-          <div className="mt-2 text-[11px] text-slate-500">
-            Saldo base contas: {formatBRL(kpis.saldo_bancos)}
+          <div className="mt-2 text-[11px] text-slate-500 flex items-center justify-between gap-2">
+            <span>Saldo base: {formatBRL(kpis.saldo_bancos)}</span>
+            {!editSaldo && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSaldoInput(String(Math.round(kpis.saldo_bancos * 100) / 100));
+                  setEditSaldo(true);
+                }}
+                className="text-emerald-700 font-semibold hover:underline cursor-pointer shrink-0"
+              >
+                Calibrar saldo
+              </button>
+            )}
           </div>
+          {editSaldo && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const num = Number(saldoInput.replace(/\./g, "").replace(",", "."));
+                if (!Number.isFinite(num)) return;
+                setSalvandoSaldo(true);
+                try {
+                  await calibrarSaldoCaixa(num);
+                  setEditSaldo(false);
+                  queryClient.invalidateQueries({ queryKey: ["cockpit-cfo", tenantId] });
+                  queryClient.invalidateQueries({ queryKey: ["consolidado-holding", tenantId] });
+                  queryClient.invalidateQueries({ queryKey: ["fluxo-caixa", tenantId] });
+                } finally {
+                  setSalvandoSaldo(false);
+                }
+              }}
+              className="mt-2 flex items-center gap-1.5"
+            >
+              <input
+                type="text"
+                value={saldoInput}
+                onChange={(e) => setSaldoInput(e.target.value)}
+                placeholder="Saldo real Itaú hoje"
+                className="w-full rounded border border-slate-300 px-2 py-1 text-[11px]"
+              />
+              <button
+                type="submit"
+                disabled={salvandoSaldo}
+                className="px-2 py-1 rounded bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {salvandoSaldo ? "..." : "OK"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditSaldo(false)}
+                className="px-1.5 py-1 rounded border border-slate-200 text-slate-500 text-[11px] cursor-pointer"
+              >
+                ×
+              </button>
+            </form>
+          )}
         </div>
       </div>
 

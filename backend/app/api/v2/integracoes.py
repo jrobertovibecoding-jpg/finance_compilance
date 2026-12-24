@@ -16,6 +16,7 @@ from ...core.auth_v2 import TenantContext, require_v2_roles
 from ...core.sefaz_dfe import criptografar_texto, descriptografar_texto
 from ...db.models import (
     CertificadoDigital,
+    DreReceitaMensal,
     Empresa,
     ExtratoTransacao,
     IntegracaoExternaConfig,
@@ -30,6 +31,7 @@ router = APIRouter(prefix="/integracoes", tags=["JR FinCloud v2 - Central de Int
 
 PAGARME_V5_URL = "https://api.pagar.me/core/v5"
 PAGARME_V4_URL = "https://api.pagar.me/1"
+MICROVIX_WEBAPI_URL = "https://webapi.microvix.com.br/1.0/api/integracao"
 
 
 def _eh_pagarme_v4(key: str) -> bool:
@@ -155,6 +157,13 @@ def listar_integracoes(
                 "Extrato Eletrônico V10.0 ou API OAuth 2.0 (requer habilitação de Conciliação na Getnet).",
                 disponivel=True,
             ),
+            _serialize_ext(
+                "MICROVIX",
+                "Linx Microvix (B2C NF-e)",
+                "ERP Fiscal / Faturamento",
+                "Consulta NF-es emitidas (B2CConsultaNFe) por CNPJ para alimentar o faturamento real da DRE/CFO e cruzar com Pagar.me.",
+                disponivel=True,
+            ),
             {
                 "provedor": "SEFAZ_A1",
                 "nome": "SEFAZ DF-e (Certificado A1)",
@@ -208,7 +217,7 @@ def salvar_integracao(
     db: Session = Depends(get_db),
 ):
     prov = provedor.strip().upper()
-    if prov not in ("PAGARME", "GETNET"):
+    if prov not in ("PAGARME", "GETNET", "MICROVIX"):
         raise HTTPException(status_code=422, detail=f"Provedor não suportado para configuração direta: {prov}")
 
     cfg = (
@@ -943,5 +952,300 @@ def conciliar_repasses_pagarme_com_ofx(
             f"({payables_b} recebível(is) baixado(s), total R$ {tot:,.2f})."
             if teds
             else f"{lidas} transferência(s) lida(s) na Pagar.me, mas nenhuma TED pendente no extrato OFX bateu nesta janela."
+        ),
+    }
+
+
+# ---------------------------------------------------------------------------
+# LINX MICROVIX (WebAPI B2CConsultaNFe) -> Faturamento Real DRE / CFO
+# ---------------------------------------------------------------------------
+
+def _chamar_microvix_b2c_nfe(
+    user: str,
+    password: str,
+    chave: str,
+    cnpj_emp: str,
+    data_ini: str,
+    data_fim: str,
+) -> list[dict[str, Any]]:
+    import json
+    import re as _re
+    from xml.sax.saxutils import escape as _xml_escape
+
+    cnpj_digits = _re.sub(r"\D+", "", cnpj_emp or "")
+    xml_body = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        "<LinxMicrovix>"
+        f'<Authentication user="{_xml_escape(user)}" password="{_xml_escape(password)}" />'
+        "<ResponseFormat>json</ResponseFormat>"
+        "<Command>"
+        "<Name>B2CConsultaNFe</Name>"
+        "<Parameters>"
+        f'<Parameter id="chave">{_xml_escape(chave)}</Parameter>'
+        f'<Parameter id="cnpjEmp">{_xml_escape(cnpj_digits)}</Parameter>'
+        f'<Parameter id="data_inicial">{data_ini}</Parameter>'
+        f'<Parameter id="data_fim">{data_fim}</Parameter>'
+        '<Parameter id="timestamp">0</Parameter>'
+        "</Parameters>"
+        "</Command>"
+        "</LinxMicrovix>"
+    )
+    resp = requests.post(
+        MICROVIX_WEBAPI_URL,
+        data=xml_body.encode("utf-8"),
+        headers={"Content-Type": "text/xml; charset=utf-8", "User-Agent": "JRFinCloud/2.0"},
+        timeout=35,
+    )
+    if resp.status_code >= 400:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Linx Microvix retornou HTTP {resp.status_code}: {resp.text[:220]}",
+        )
+    raw = (resp.text or "").lstrip("\ufeff").strip()
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except Exception:
+        m = _re.search(r"(\[[\s\S]*\]|\{[\s\S]*\})", raw)
+        if not m:
+            raise HTTPException(status_code=502, detail=f"Resposta inválida da Linx Microvix: {raw[:220]}")
+        parsed = json.loads(m.group(1))
+
+    if isinstance(parsed, dict):
+        # Verifica erro explícito da Linx
+        if parsed.get("ResponseSuccess") is False or parsed.get("Erro"):
+            msg_err = parsed.get("ResponseError") or parsed.get("Erro") or str(parsed)[:200]
+            raise HTTPException(status_code=400, detail=f"Linx Microvix recusou a consulta: {msg_err}")
+        notas = parsed.get("ResponseData") or parsed.get("data") or parsed.get("notas") or parsed.get("result") or []
+    elif isinstance(parsed, list):
+        notas = parsed
+    else:
+        notas = []
+    return notas if isinstance(notas, list) else []
+
+
+def _extrair_resumo_nfe_xml(xml_txt: str) -> dict[str, Any]:
+    """Extrai CFOP principal, natOp e vNF do XML da NF-e para classificar venda vs remessa/devolução."""
+    import re as _re
+
+    cfops = _re.findall(r"<CFOP>(\d{4})</CFOP>", xml_txt or "", flags=_re.IGNORECASE)
+    cfop_p = cfops[0] if cfops else ""
+    m_vnf = _re.search(r"<vNF>([0-9.]+)</vNF>", xml_txt or "", flags=_re.IGNORECASE)
+    m_vdesc = _re.search(r"<vDesc>([0-9.]+)</vDesc>", xml_txt or "", flags=_re.IGNORECASE)
+    m_nat = _re.search(r"<natOp>([^<]+)</natOp>", xml_txt or "", flags=_re.IGNORECASE)
+    return {
+        "cfop": cfop_p,
+        "v_nf": to_dec(m_vnf.group(1)) if m_vnf else Decimal("0.00"),
+        "v_desc": to_dec(m_vdesc.group(1)) if m_vdesc else Decimal("0.00"),
+        "nat_op": (m_nat.group(1).strip() if m_nat else ""),
+    }
+
+
+@router.post("/microvix/testar")
+def testar_conexao_microvix(
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    """Testa as credenciais do WebAPI Linx Microvix (B2CConsultaNFe) nos últimos 2 dias."""
+    import re as _re
+
+    cfg = (
+        db.query(IntegracaoExternaConfig)
+        .filter(
+            IntegracaoExternaConfig.tenant_id == ctx.tenant_id,
+            IntegracaoExternaConfig.provedor == "MICROVIX",
+        )
+        .first()
+    )
+    if not cfg or not cfg.api_key_enc or not cfg.client_id or not cfg.client_secret_enc or not cfg.seller_id:
+        raise HTTPException(
+            status_code=400,
+            detail="Preencha Usuário, Senha, Chave Linx e pelo menos 1 CNPJ antes de testar.",
+        )
+
+    chave = descriptografar_texto(cfg.api_key_enc).strip()
+    senha = descriptografar_texto(cfg.client_secret_enc).strip()
+    cnpjs = [_re.sub(r"\D+", "", c) for c in cfg.seller_id.split(",") if _re.sub(r"\D+", "", c)]
+    if not cnpjs:
+        raise HTTPException(status_code=400, detail="Informe pelo menos um CNPJ válido (14 dígitos).")
+
+    hoje = date.today()
+    dt_ini = (hoje - timedelta(days=2)).isoformat()
+    dt_fim = hoje.isoformat()
+    try:
+        notas = _chamar_microvix_b2c_nfe(cfg.client_id.strip(), senha, chave, cnpjs[0], dt_ini, dt_fim)
+    except HTTPException as he:
+        cfg.ultimo_status = "ERRO"
+        cfg.ultimo_erro = str(he.detail)[:490]
+        db.commit()
+        raise
+    except requests.RequestException as exc:
+        cfg.ultimo_status = "ERRO"
+        cfg.ultimo_erro = f"Falha de rede Linx Microvix: {exc}"[:490]
+        db.commit()
+        raise HTTPException(status_code=502, detail=cfg.ultimo_erro)
+
+    cfg.ultimo_status = "CONECTADO"
+    cfg.ultimo_erro = None
+    db.commit()
+    return {
+        "success": True,
+        "status": "CONECTADO",
+        "mensagem": f"Conexão Linx Microvix validada! CNPJ {cnpjs[0]} retornou {len(notas)} NF-e(s) nos últimos 2 dias.",
+    }
+
+
+class SincronizarMicrovixIn(BaseModel):
+    dias_atras: int = Field(default=30, ge=1, le=90)
+
+
+@router.post("/microvix/sincronizar-nfe")
+def sincronizar_microvix_nfe_dre(
+    body: SincronizarMicrovixIn,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    """Sincroniza NF-es emitidas no Linx Microvix (B2CConsultaNFe) para todos os CNPJs configurados
+    e atualiza o faturamento fiscal mensal na DRE / Visão Geral (CFO)."""
+    import re as _re
+
+    cfg = (
+        db.query(IntegracaoExternaConfig)
+        .filter(
+            IntegracaoExternaConfig.tenant_id == ctx.tenant_id,
+            IntegracaoExternaConfig.provedor == "MICROVIX",
+        )
+        .first()
+    )
+    if not cfg or not cfg.api_key_enc or not cfg.client_id or not cfg.client_secret_enc or not cfg.seller_id:
+        raise HTTPException(
+            status_code=400,
+            detail="Configure Usuário, Senha, Chave Linx e CNPJ(s) da Linx Microvix primeiro.",
+        )
+
+    chave = descriptografar_texto(cfg.api_key_enc).strip()
+    senha = descriptografar_texto(cfg.client_secret_enc).strip()
+    cnpjs = [_re.sub(r"\D+", "", c) for c in cfg.seller_id.split(",") if _re.sub(r"\D+", "", c)]
+    if not cnpjs:
+        raise HTTPException(status_code=400, detail="Informe pelo menos um CNPJ válido.")
+
+    hoje = date.today()
+    dt_ini = (hoje - timedelta(days=body.dias_atras)).isoformat()
+    dt_fim = hoje.isoformat()
+
+    # CFOPs de venda comercial (exclui remessas 59xx/69xx e devoluções de compra)
+    agrupado: dict[tuple[str, str], dict[str, Any]] = {}
+    total_notas_lidas = 0
+    total_vendas_validas = 0
+    total_faturado = Decimal("0.00")
+    chaves_vistas: set[str] = set()
+
+    try:
+        for cnpj in cnpjs:
+            notas = _chamar_microvix_b2c_nfe(cfg.client_id.strip(), senha, chave, cnpj, dt_ini, dt_fim)
+            total_notas_lidas += len(notas)
+            for n in notas:
+                ch = str(n.get("chave_nfe") or n.get("chaveNFe") or n.get("documento") or "").strip()
+                if ch and ch in chaves_vistas:
+                    continue
+                if ch:
+                    chaves_vistas.add(ch)
+
+                dt_raw = str(n.get("data_emissao") or n.get("dhEmi") or hoje.isoformat())[:10]
+                comp = dt_raw[:7] if len(dt_raw) >= 7 and dt_raw[4] == "-" else hoje.strftime("%Y-%m")
+                xml_txt = str(n.get("xml") or "")
+                res_xml = _extrair_resumo_nfe_xml(xml_txt)
+                cfop = res_xml["cfop"]
+
+                # Ignora remessas/industrialização/simples remessa (59xx/69xx)
+                if cfop and (cfop.startswith("59") or cfop.startswith("69")):
+                    continue
+
+                v_nota = to_dec(n.get("valor_nota") or n.get("vNF") or res_xml["v_nf"])
+                if v_nota <= 0:
+                    continue
+
+                eh_devolucao = cfop.startswith("12") or cfop.startswith("22") or "DEVOLU" in res_xml["nat_op"].upper()
+                canal = f"MICROVIX NF-e ({cnpj[-6:]})"
+                bucket = agrupado.setdefault(
+                    (comp, canal),
+                    {"bruta": Decimal("0.00"), "devol": Decimal("0.00"), "qtd": 0},
+                )
+                if eh_devolucao:
+                    bucket["devol"] += v_nota
+                else:
+                    bucket["bruta"] += v_nota
+                    bucket["qtd"] += 1
+                    total_vendas_validas += 1
+                    total_faturado += v_nota
+    except HTTPException as he:
+        cfg.ultimo_status = "ERRO"
+        cfg.ultimo_erro = str(he.detail)[:490]
+        db.commit()
+        raise
+    except requests.RequestException as exc:
+        cfg.ultimo_status = "ERRO"
+        cfg.ultimo_erro = f"Erro de conexão Microvix: {exc}"[:490]
+        db.commit()
+        raise HTTPException(status_code=502, detail=cfg.ultimo_erro)
+
+    canais_atualizados = 0
+    for (comp, canal), b in agrupado.items():
+        row = (
+            db.query(DreReceitaMensal)
+            .filter(
+                DreReceitaMensal.tenant_id == ctx.tenant_id,
+                DreReceitaMensal.competencia == comp,
+                DreReceitaMensal.canal_loja == canal,
+            )
+            .first()
+        )
+        if not row:
+            row = DreReceitaMensal(
+                tenant_id=ctx.tenant_id,
+                competencia=comp,
+                canal_loja=canal,
+            )
+            db.add(row)
+        row.origem = "MICROVIX_NFE"
+        row.receita_bruta = b["bruta"]
+        row.deducoes_devolucoes = b["devol"]
+        row.observacao = f"Sync automático Linx Microvix B2CConsultaNFe ({b['qtd']} NF-e(s), janela {dt_ini}..{dt_fim})"[:300]
+        canais_atualizados += 1
+
+    cfg.ultimo_sync_em = datetime.now(timezone.utc)
+    cfg.ultimo_status = "CONECTADO"
+    cfg.ultimo_erro = None
+    cfg.qtd_ultimo_sync = total_vendas_validas
+    cfg.total_ultimo_sync = total_faturado
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "SINCRONIZAR_MICROVIX_NFE",
+        "dre_receitas_mensais",
+        f"MICROVIX:{dt_ini}..{dt_fim}",
+        dados_depois={
+            "cnpjs": len(cnpjs),
+            "notas_lidas": total_notas_lidas,
+            "vendas_validas": total_vendas_validas,
+            "total_faturado": float(total_faturado),
+        },
+        ip=extrair_ip(request),
+    )
+    db.commit()
+
+    return {
+        "success": True,
+        "notas_lidas": total_notas_lidas,
+        "vendas_validas": total_vendas_validas,
+        "canais_atualizados": canais_atualizados,
+        "total_faturado": float(total_faturado),
+        "mensagem": (
+            f"Linx Microvix sincronizado: {total_vendas_validas} NF-e(s) de venda ({len(cnpjs)} CNPJ(s)) "
+            f"totalizando R$ {float(total_faturado):,.2f} lançadas na DRE / Visão Geral."
         ),
     }

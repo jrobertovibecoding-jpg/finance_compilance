@@ -2085,6 +2085,16 @@ export async function lancarCreditoOfxReceber(
   return resp.json();
 }
 
+export async function calibrarSaldoCaixa(saldoRealHoje: number): Promise<{ success: boolean; saldo_real_hoje: number }> {
+  const resp = await apiFetch("/api/v2/relatorios/calibrar-saldo-caixa", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ saldo_real_hoje: saldoRealHoje }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
 export async function ignorarCreditoOfxReceber(extratoTxId: string): Promise<void> {
   const resp = await apiFetch(`/api/v2/receber/ofx-credito/${encodeURIComponent(extratoTxId)}/ignorar`, {
     method: "POST",
@@ -2178,6 +2188,27 @@ export async function conciliarRepassesPagarme(diasAtras = 30): Promise<{
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ dias_atras: diasAtras, tolerancia_valor: 1.0, tolerancia_dias: 3 }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function testarIntegracaoMicrovix(): Promise<{ status: string; mensagem: string }> {
+  const resp = await apiFetch("/api/v2/integracoes/microvix/testar", { method: "POST" });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function sincronizarIntegracaoMicrovix(diasAtras = 30): Promise<{
+  notas_lidas: number;
+  vendas_validas: number;
+  total_faturado: number;
+  mensagem: string;
+}> {
+  const resp = await apiFetch("/api/v2/integracoes/microvix/sincronizar-nfe", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ dias_atras: diasAtras }),
   });
   if (!resp.ok) throw new Error(await parseError(resp));
   return resp.json();

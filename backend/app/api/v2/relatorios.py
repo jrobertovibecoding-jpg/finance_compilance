@@ -1272,15 +1272,20 @@ def obter_consolidado_holding_e_kpis_cfo(
         desp_t = Decimal("0.00")
         for tit in tits_m:
             v = to_dec(tit.valor_liquido)
-            prazo = max(0, (tit.dt_vencimento - (tit.dt_emissao or tit.dt_vencimento)).days)
+            dt_emi = tit.dt_emissao or tit.dt_vencimento
+            prazo_raw = (tit.dt_vencimento - dt_emi).days if (tit.dt_vencimento and dt_emi) else 0
+            prazo_valido = bool(dt_emi and dt_emi.year >= 2020 and 0 <= prazo_raw <= 365)
+            prazo = prazo_raw if prazo_valido else 0
             if tit.tipo_movimento == "RECEBER":
                 rec_t += v
-                pmr_num += v * Decimal(prazo)
-                pmr_den += v
+                if prazo_valido and v > 0:
+                    pmr_num += v * Decimal(prazo)
+                    pmr_den += v
             else:
                 desp_t += v
-                pmp_num += v * Decimal(prazo)
-                pmp_den += v
+                if prazo_valido and v > 0:
+                    pmp_num += v * Decimal(prazo)
+                    pmp_den += v
 
         # Unifica receitas lançadas no DRE (Lojas/E-commerce/Adquirentes) quando não estão no Contas a Receber
         comp_str = f"{ano_ref}-{mes_ref:02d}"
@@ -1332,4 +1337,70 @@ def obter_consolidado_holding_e_kpis_cfo(
             ),
         },
         "empresas": empresas_out,
+    }
+
+
+class CalibrarSaldoCaixaIn(BaseModel):
+    saldo_real_hoje: float
+
+
+@router.post("/relatorios/calibrar-saldo-caixa")
+def calibrar_saldo_caixa_real(
+    body: CalibrarSaldoCaixaIn,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    """Ajusta o saldo_inicial da conta bancária principal para que o saldo calculado hoje
+    bata exatamente no centavo com o extrato real do banco."""
+    from ...db.models import ContaBancaria, Empresa
+    from .deps import calcular_saldo_bancario_real
+
+    saldo_atual = calcular_saldo_bancario_real(db, ctx.tenant_id)
+    alvo = to_dec(body.saldo_real_hoje)
+    diferenca = alvo - saldo_atual
+
+    conta = (
+        db.query(ContaBancaria)
+        .filter(ContaBancaria.tenant_id == ctx.tenant_id, ContaBancaria.ativo.is_(True))
+        .order_by(ContaBancaria.criado_em.asc())
+        .first()
+    )
+    if not conta:
+        emp = db.query(Empresa).filter(Empresa.tenant_id == ctx.tenant_id, Empresa.ativo.is_(True)).first()
+        if not emp:
+            raise HTTPException(status_code=400, detail="Nenhuma empresa ativa encontrada neste workspace.")
+        conta = ContaBancaria(
+            tenant_id=ctx.tenant_id,
+            empresa_id=emp.id,
+            banco_codigo="341",
+            banco_nome="Itaú Unibanco (Principal)",
+            agencia="0000",
+            conta="00000",
+            dac="0",
+            saldo_inicial=diferenca,
+            ativo=True,
+        )
+        db.add(conta)
+        db.flush()
+    else:
+        conta.saldo_inicial = to_dec(conta.saldo_inicial) + diferenca
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "CALIBRAR_SALDO_CAIXA",
+        "contas_bancarias",
+        conta.id,
+        dados_antes={"saldo_calculado_anterior": float(saldo_atual)},
+        dados_depois={"saldo_real_hoje": float(alvo), "novo_saldo_inicial": float(conta.saldo_inicial)},
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    return {
+        "success": True,
+        "saldo_real_hoje": float(alvo),
+        "conta_id": conta.id,
+        "conta_nome": conta.banco_nome,
     }

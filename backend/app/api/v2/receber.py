@@ -772,15 +772,30 @@ async def importar_extrato_adquirente(
     nome_arq = (arquivo.filename or "").lower()
     linhas_dict: list[dict[str, Any]] = []
 
+    def _eh_cabecalho_adquirente(cols: list[str]) -> bool:
+        joined = " ".join(cols)
+        hits = sum(
+            1
+            for k in ("valor", "bruto", "liquido", "data", "nsu", "bandeira", "parcela", "taxa", "mdr", "estabelecimento", "modalidade", "produto")
+            if k in joined
+        )
+        return hits >= 2
+
     if nome_arq.endswith((".xlsx", ".xlsm")):
         try:
             import openpyxl
             wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True, read_only=True)
             ws = wb.active
             rows_iter = list(ws.iter_rows(values_only=True))
-            if len(rows_iter) >= 2:
-                headers = [_norm_col(h) for h in rows_iter[0]]
-                for row in rows_iter[1:]:
+            header_idx = 0
+            for idx_h, r_h in enumerate(rows_iter[:15]):
+                cand = [_norm_col(h) for h in r_h]
+                if _eh_cabecalho_adquirente(cand):
+                    header_idx = idx_h
+                    break
+            if len(rows_iter) > header_idx + 1:
+                headers = [_norm_col(h) for h in rows_iter[header_idx]]
+                for row in rows_iter[header_idx + 1:]:
                     if not any(v is not None and str(v).strip() for v in row):
                         continue
                     linhas_dict.append({headers[i]: row[i] for i in range(min(len(headers), len(row)))})
@@ -796,9 +811,18 @@ async def importar_extrato_adquirente(
                 continue
         if not texto.strip():
             raise HTTPException(status_code=422, detail="Arquivo vazio ou codificação inválida.")
-        primeira_linha = texto.splitlines()[0]
-        delim = ";" if primeira_linha.count(";") >= primeira_linha.count(",") else ","
-        reader = csv.DictReader(io.StringIO(texto), delimiter=delim)
+        linhas_raw = texto.splitlines()
+        header_idx = 0
+        delim = ";"
+        for idx_h, ln in enumerate(linhas_raw[:15]):
+            d_cand = ";" if ln.count(";") >= ln.count(",") else ","
+            cols_cand = [_norm_col(c) for c in ln.split(d_cand)]
+            if _eh_cabecalho_adquirente(cols_cand):
+                header_idx = idx_h
+                delim = d_cand
+                break
+        texto_limpo = "\n".join(linhas_raw[header_idx:])
+        reader = csv.DictReader(io.StringIO(texto_limpo), delimiter=delim)
         for row in reader:
             norm_row = {_norm_col(k): v for k, v in row.items() if k is not None}
             if any(str(v or "").strip() for v in norm_row.values()):
@@ -848,11 +872,19 @@ async def importar_extrato_adquirente(
         if v_taxa <= 0 and v_bruto > v_liq:
             v_taxa = (v_bruto - v_liq).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
-        nsu = str(_pegar(r, "nsu", "tid", "documento", "pedido", "codigo_transacao", "autorizacao", "id") or f"{canal_u}-{dt_venc.strftime('%Y%m%d')}-{idx}").strip()[:60]
-        cliente = str(_pegar(r, "estabelecimento", "loja", "cliente", "bandeira", "adquirente") or f"{canal_u} RECEBIVEIS").strip()[:200]
-        forma = _detectar_forma(str(_pegar(r, "modalidade", "forma", "produto", "tipo_pagamento", "bandeira") or "CARTAO_CREDITO"))
-        parcela_txt = str(_pegar(r, "parcela", "parcelas") or "").strip()
+        nsu = str(_pegar(r, "nsu", "tid", "documento", "pedido", "codigo_transacao", "autorizacao", "codigo_autorizacao", "id") or f"{canal_u}-{dt_venc.strftime('%Y%m%d')}-{idx}").strip()[:60]
+        ec_raw = str(_pegar(r, "codigo_estabelecimento", "numero_estabelecimento", "estabelecimento_comercial", "ec", "pv", "filial") or "").strip()
+        ec_digits = re.sub(r"\D+", "", ec_raw)
+        bandeira_raw = str(_pegar(r, "bandeira", "arranjo", "cartao", "brand") or "").strip().upper()
+        modalidade_raw = str(_pegar(r, "modalidade", "forma", "produto", "tipo_pagamento", "tipo_transacao", "meio_captura") or "CARTAO_CREDITO")
+        forma = _detectar_forma(f"{modalidade_raw} {bandeira_raw}")
+        cliente_base = str(_pegar(r, "estabelecimento", "loja", "nome_fantasia", "cliente") or f"{canal_u} {bandeira_raw or 'RECEBIVEIS'}").strip()
+        cliente = f"{cliente_base}{f' • {bandeira_raw}' if bandeira_raw and bandeira_raw not in cliente_base.upper() else ''}"[:200]
+        parcela_txt = str(_pegar(r, "parcela", "parcelas", "numero_parcela") or "").strip()
         num_doc = f"{nsu} ({parcela_txt})"[:60] if parcela_txt and "(" not in nsu else nsu
+
+        st_raw = str(_pegar(r, "status", "status_pagamento", "situacao") or "").strip().upper()
+        ja_pago = any(k in st_raw for k in ("PAGO", "LIQUID", "CREDITO REALIZ", "EFETIVADO", "PAID"))
 
         chave_dedup = (num_doc, dt_venc.isoformat(), str(v_liq))
         if chave_dedup in existentes:
@@ -860,25 +892,35 @@ async def importar_extrato_adquirente(
             continue
         existentes.add(chave_dedup)
 
+        desc_parts = [f"Importado {canal_u}", forma]
+        if bandeira_raw:
+            desc_parts.append(bandeira_raw)
+        if ec_digits:
+            desc_parts.append(f"EC {ec_digits}")
+
         tit = Titulo(
             tenant_id=ctx.tenant_id,
             empresa_id=emp.id,
             plano_conta_id=pc_id,
             centro_custo_id=centro_custo_id or None,
             tipo_movimento="RECEBER",
-            tipo_documento="RECEBIVEL",
+            tipo_documento="ADQUIRENTE",
             numero_documento=num_doc,
             favorecido_nome=cliente,
             dt_emissao=dt_emi,
+            dt_competencia=dt_emi,
             dt_vencimento=dt_venc,
+            dt_pagamento=dt_venc if ja_pago else None,
             valor_bruto=v_bruto,
             desconto=v_taxa,
             valor_liquido=v_liq,
+            valor_pago=v_liq if ja_pago else Decimal("0.00"),
             forma_pgto=forma,
             cod_operacao=canal_u,
-            descricao=f"Importado {canal_u} • {forma}"[:300],
-            observacao=f"Arquivo: {arquivo.filename or 'extrato'}"[:500],
-            status="APROVADO",
+            descricao=" • ".join(desc_parts)[:300],
+            observacao=f"Arquivo: {arquivo.filename or 'extrato'}{f' [EC={ec_digits}]' if ec_digits else ''}"[:500],
+            status="PAGO" if ja_pago else "APROVADO",
+            conciliado=ja_pago,
         )
         db.add(tit)
         db.flush()
@@ -1358,6 +1400,10 @@ def conciliar_recebiveis_com_ofx(
                     continue
             if meta["bandeira"] and any(b in blob_tit for b in ("VISA", "MASTER", "ELO", "AMEX", "HIPER")):
                 if meta["bandeira"] not in blob_tit:
+                    continue
+            if meta["ec"] and "[EC=" in (tit.observacao or ""):
+                m_ec_t = re.search(r"\[EC=(\d+)\]", tit.observacao or "")
+                if m_ec_t and m_ec_t.group(1).lstrip("0") != meta["ec"].lstrip("0"):
                     continue
             candidatos.append(tit)
 
