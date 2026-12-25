@@ -13,8 +13,15 @@ from sqlalchemy.orm import Session
 from ...core.auth_v2 import TenantContext, get_tenant_context
 from ...core.config import ENV, VERSION
 from ...core.observability import sentry_esta_ativo
-from ...core.plan_limits import TEMPLATES_PLANO_CONTAS, normalizar_plano
+from ...core.plan_limits import TEMPLATES_PLANO_CONTAS
 from ...core.security import gerar_hash_senha
+
+
+def normalizar_plano(plano: Optional[str]) -> str:
+    p = (plano or "ESSENCIAL").strip().upper()
+    if p in {"PRO", "GESTAO_PRO", "ENTERPRISE", "BUSINESS"}:
+        return "PRO"
+    return "ESSENCIAL"
 from ...core.validators import limpar_documento
 from ...db.models import (
     AuditLog,
