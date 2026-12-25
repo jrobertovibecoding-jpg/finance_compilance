@@ -136,7 +136,7 @@ export function CentroCustoSelect({
                   setAberto(false);
                 }
               }}
-              placeholder="Digite código ou nome (ex: 21113, Jurídico, Facção)..."
+              placeholder="Digite código ou nome (ex: Mercadorias, Aluguel, Energia)..."
               className="w-full bg-transparent text-xs text-slate-900 focus:outline-none"
             />
             {busca && (

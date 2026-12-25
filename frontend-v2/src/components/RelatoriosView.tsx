@@ -36,7 +36,7 @@ import { AnexosTituloModal } from "./AnexosTituloModal";
 
 const NAT_LABELS: Record<Exclude<PessoalNatureza, "TODAS">, string> = {
   SALARIOS: "Salários",
-  BONIFICACOES: "Bonif. / Corridinha",
+  BONIFICACOES: "Bonificações / Comissões",
   DOMINGOS: "Domingos / Feriados",
   VT: "Vale Transporte",
   ALIMENTACAO: "Alimentação",
@@ -45,15 +45,15 @@ const NAT_LABELS: Record<Exclude<PessoalNatureza, "TODAS">, string> = {
 };
 
 const TITULOS_RELATORIO: Record<RelatorioTipo, string> = {
-  GERENCIAL: "RELATÓRIO ANALÍTICO DE CONTAS A PAGAR",
-  PESSOAL: "DESPESAS COM PESSOAL — FILIAIS & COLABORADORES",
-  EXTRATO_FORNECEDOR: "EXTRATO CONSOLIDADO POR FORNECEDOR & FACCIONISTA",
-  FACCAO: "FACÇÃO & PRODUÇÃO — OFICINAS, ROMANEIOS & PEÇAS",
-  DOSSIE: "AUDITORIA DE DOSSIÊ — PAGOS SEM COMPROVANTE",
-  RAIOX: "RAIO-X DE GASTOS & MAIORES OFENSORES",
-  EVOLUCAO: "COMPARATIVO MENSAL & VARIAÇÃO (6 MESES)",
-  ITENS_NFE: "COMPRAS & ITENS DE NOTA FISCAL (NF-e)",
-  CCUSTO: "DRE POR CENTRO DE CUSTO",
+  GERENCIAL: "RELATÓRIO COMPLETO DE CONTAS A PAGAR",
+  PESSOAL: "GASTOS COM EQUIPE & SALÁRIOS",
+  EXTRATO_FORNECEDOR: "EXTRATO CONSOLIDADO POR FORNECEDOR",
+  FACCAO: "PRODUÇÃO & TERCEIRIZAÇÃO",
+  DOSSIE: "PAGAMENTOS SEM COMPROVANTE (PENDÊNCIAS)",
+  RAIOX: "MAIORES GASTOS — PARA ONDE VAI O DINHEIRO",
+  EVOLUCAO: "EVOLUÇÃO MENSAL & VARIAÇÃO (6 MESES)",
+  ITENS_NFE: "COMPRAS & PRODUTOS POR NOTA FISCAL (NF-e)",
+  CCUSTO: "LUCRO & GASTOS POR CATEGORIA",
 };
 
 export function RelatoriosView({
@@ -391,20 +391,17 @@ export function RelatoriosView({
             }}
             className="rounded-lg border-2 border-emerald-600/30 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-900 min-w-72 cursor-pointer focus:border-emerald-600 focus:outline-none"
           >
-            <optgroup label="Pessoal, Fornecedores & Produção">
-              <option value="PESSOAL">Despesas com Pessoal (Filiais & Colaboradores)</option>
-              <option value="EXTRATO_FORNECEDOR">Extrato por Fornecedor & Faccionista (c/ Comprovantes)</option>
-              <option value="FACCAO">Facção & Produção (Oficinas, Romaneios & Peças)</option>
-              <option value="DOSSIE">Auditoria de Dossiê: Pagos sem Comprovante</option>
+            <optgroup label="Financeiro & Lucro">
+              <option value="GERENCIAL">Relatório Completo de Contas a Pagar</option>
+              <option value="CCUSTO">Lucro & Gastos por Categoria</option>
+              <option value="RAIOX">Maiores Gastos (Para Onde Vai o Dinheiro)</option>
+              <option value="EVOLUCAO">Evolução Mensal (Últimos 6 Meses)</option>
             </optgroup>
-            <optgroup label="Financeiro & Contábil">
-              <option value="GERENCIAL">Relatório Analítico & Impressão (Contas a Pagar)</option>
-              <option value="CCUSTO">DRE por Centro de Custo</option>
-            </optgroup>
-            <optgroup label="BI & Compras">
-              <option value="RAIOX">Raio-X de Gastos & Maiores Ofensores</option>
-              <option value="EVOLUCAO">Comparativo Mensal & Variação (6 meses)</option>
-              <option value="ITENS_NFE">Compras & Itens de Nota Fiscal (NF-e)</option>
+            <optgroup label="Fornecedores, Equipe & Compras">
+              <option value="EXTRATO_FORNECEDOR">Extrato por Fornecedor (c/ Comprovantes)</option>
+              <option value="PESSOAL">Gastos com Equipe & Salários</option>
+              <option value="ITENS_NFE">Compras & Produtos por Nota Fiscal (NF-e)</option>
+              <option value="DOSSIE">Pagamentos sem Comprovante (Pendências)</option>
             </optgroup>
           </select>
         </div>
@@ -512,11 +509,9 @@ export function RelatoriosView({
                   placeholder={
                     tipo === "PESSOAL"
                       ? "Buscar colaborador, CPF ou fornecedor..."
-                      : tipo === "FACCAO"
-                        ? "Buscar oficina, peça, modelo ou remessa..."
-                        : tipo === "ITENS_NFE"
-                          ? "Buscar produto, tecido, aviamento, NCM..."
-                          : "Filtrar fornecedor, centro de custo, doc..."
+                      : tipo === "ITENS_NFE"
+                        ? "Buscar produto, mercadoria, marca ou NCM..."
+                        : "Filtrar fornecedor, categoria ou documento..."
                   }
                   className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-300 text-xs"
                 />
@@ -603,10 +598,10 @@ export function RelatoriosView({
               {(
                 [
                   ["TODOS", "Visão Geral"],
-                  ["PRODUCAO", "Produção (Tecidos/Facção)"],
-                  ["OCUPACAO", "Ocupação (Aluguel/Luz/Net)"],
-                  ["FRETES", "Fretes & Logística"],
-                  ["OPERACIONAL", "Escritório, TI & Manut."],
+                  ["PRODUCAO", "Mercadorias & Compras"],
+                  ["OCUPACAO", "Ponto (Aluguel/Luz/Net)"],
+                  ["FRETES", "Entregas & Fretes"],
+                  ["OPERACIONAL", "Manutenção, TI & Adm."],
                 ] as const
               ).map(([z, lbl]) => (
                 <button
@@ -882,7 +877,7 @@ export function RelatoriosView({
               <thead>
                 <tr className="bg-slate-900 text-white text-[10px] uppercase">
                   <th className="px-3 py-2.5">
-                    Fornecedor / Faccionista <span className="print:hidden">(clique para expandir NFs)</span>
+                    Fornecedor <span className="print:hidden">(clique para expandir NFs)</span>
                   </th>
                   <th className="px-3 py-2.5">CNPJ / CPF</th>
                   <th className="px-3 py-2.5 text-center">Qtd NFs</th>

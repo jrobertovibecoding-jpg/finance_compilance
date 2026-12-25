@@ -896,7 +896,7 @@ export function AutorizacaoPagamentoModal({
                             prev.map((x) => (x.id === row.id ? { ...x, origem: e.target.value } : x))
                           )
                         }
-                        placeholder="Conta Origem (ex: Boah - Barra)"
+                        placeholder="Conta Origem (ex: Itaú Principal)"
                         className="col-span-3 rounded-lg border border-slate-300 px-2.5 py-1.5"
                       />
                       <input
