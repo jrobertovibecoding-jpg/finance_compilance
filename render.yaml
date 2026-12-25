@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: jr-fincloud-api
+    name: brocollis-gestao
     runtime: docker
     dockerfilePath: ./Dockerfile
     plan: free
@@ -12,9 +12,9 @@ services:
       - key: ENV
         value: production
       - key: PROJECT_NAME
-        value: JR FinCloud
+        value: Brocollis Gestão
       - key: COMPANY_DISPLAY_NAME
-        value: JR FinCloud
+        value: Brocollis Gestão
       - key: COOKIE_SAMESITE
         value: lax
       - key: COOKIE_SECURE
