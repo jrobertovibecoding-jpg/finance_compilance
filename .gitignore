@@ -33,6 +33,7 @@ certificados/
 *.sqlite
 *.sqlite3
 database/*.db
+_arquivo/database/
 backend/*.db
 *.backup*
 .pytest_cache/
