@@ -33,6 +33,7 @@ import {
   type RelatorioTipo,
 } from "../lib/relatoriosEngine";
 import { AnexosTituloModal } from "./AnexosTituloModal";
+import logoBrocollis from "../assets/logo-brocollis.webp";
 
 const NAT_LABELS: Record<Exclude<PessoalNatureza, "TODAS">, string> = {
   SALARIOS: "Salários",
@@ -356,7 +357,7 @@ export function RelatoriosView({
       <div className="hidden print:flex items-center justify-between border-b-2 border-slate-900 pb-3 mb-3">
         <div className="flex items-center gap-3">
           <img
-            src="/logo-brocollis.webp"
+            src={logoBrocollis}
             alt="Brocollis Gestão"
             className="w-9 h-9 rounded-lg object-cover border border-emerald-700/30 bg-[#06382B]"
           />

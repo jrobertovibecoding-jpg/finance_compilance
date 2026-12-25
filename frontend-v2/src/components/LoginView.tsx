@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Lock, Mail, ArrowRight, ShieldCheck, Building2, Sparkles, ArrowLeft, User } from "lucide-react";
 import { loginV2, redefinirSenhaV2, registerTenantV2, solicitarResetSenhaV2 } from "../lib/api";
+import logoBrocollis from "../assets/logo-brocollis.webp";
 import type { AuthSession } from "../types/api";
 
 interface LoginViewProps {
@@ -108,7 +109,7 @@ export function LoginView({ onSuccess }: LoginViewProps) {
           <div className="space-y-6">
             <div className="flex items-center gap-3">
               <img
-                src="/logo-brocollis.webp"
+                src={logoBrocollis}
                 alt="Brocollis Gestão"
                 className="w-12 h-12 rounded-xl object-cover border border-emerald-400/30 shadow-lg shadow-emerald-950/50"
               />
@@ -155,7 +156,7 @@ export function LoginView({ onSuccess }: LoginViewProps) {
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <img
-                  src="/logo-brocollis.webp"
+                  src={logoBrocollis}
                   alt="Brocollis Gestão"
                   className="w-10 h-10 rounded-xl object-cover border border-emerald-400/30 lg:hidden"
                 />

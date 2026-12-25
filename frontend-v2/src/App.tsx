@@ -25,6 +25,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { FechamentoCaixaModal } from "./components/FechamentoCaixaModal";
 import { LancarDespesaModal } from "./components/LancarDespesaModal";
 import { LoginView } from "./components/LoginView";
+import logoBrocollis from "./assets/logo-brocollis.webp";
 import { fetchAssinatura, logoutV2, refreshSession, switchWorkspace } from "./lib/api";
 import type { AuthSession } from "./types/api";
 
@@ -298,7 +299,7 @@ export function App() {
         <div className="p-4 border-b border-slate-800 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <img
-              src="/logo-brocollis.webp"
+              src={logoBrocollis}
               alt="Brocollis Gestão"
               className="w-10 h-10 rounded-xl object-cover border border-emerald-500/30 bg-[#06382B] shrink-0"
             />
