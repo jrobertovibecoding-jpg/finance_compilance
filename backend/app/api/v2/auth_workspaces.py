@@ -362,6 +362,14 @@ def login_v2(
         role_str = membership.role
 
     tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
+    if tenant and (tenant.status_assinatura or "").upper() == "SUSPENDED":
+        from .superadmin import is_superadmin_email
+
+        if not is_superadmin_email(usuario.email):
+            raise HTTPException(
+                status_code=403,
+                detail="Acesso temporariamente suspenso. Fale com o suporte Brocollis no WhatsApp (71) 99104-5869.",
+            )
     set_rls_context(db, tenant_id)
     access_token, raw_refresh, _ = emitir_par_tokens(
         db=db,

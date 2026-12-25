@@ -10,11 +10,13 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  MessageCircle,
   PieChart,
   Plus,
   Printer,
   Repeat,
   Settings,
+  Shield,
   Store,
   TrendingUp,
   User,
@@ -46,7 +48,14 @@ const RelatoriosView = lazy(() => import("./components/RelatoriosView").then((m)
 const RemessaCnabView = lazy(() => import("./components/RemessaCnabView").then((m) => ({ default: m.RemessaCnabView })));
 const RetencoesView = lazy(() => import("./components/RetencoesView").then((m) => ({ default: m.RetencoesView })));
 const SefazInboxView = lazy(() => import("./components/SefazInboxView").then((m) => ({ default: m.SefazInboxView })));
+const SuperAdminView = lazy(() => import("./components/SuperAdminView").then((m) => ({ default: m.SuperAdminView })));
 const VndaAuditoriaView = lazy(() => import("./components/VndaAuditoriaView").then((m) => ({ default: m.VndaAuditoriaView })));
+
+const SUPERADMIN_EMAILS = new Set([
+  "jrvibecoding@gmail.com",
+  "brocollistecnologia@gmail.com",
+  "jrobertodsc@gmail.com",
+]);
 
 type ActiveTab =
   | "cockpit"
@@ -67,7 +76,8 @@ type ActiveTab =
   | "pessoal"
   | "vnda"
   | "jobs"
-  | "admin";
+  | "admin"
+  | "superadmin";
 
 const VALID_TABS: ReadonlySet<ActiveTab> = new Set<ActiveTab>([
   "cockpit",
@@ -89,6 +99,7 @@ const VALID_TABS: ReadonlySet<ActiveTab> = new Set<ActiveTab>([
   "vnda",
   "jobs",
   "admin",
+  "superadmin",
 ]);
 
 function readTabFromHash(): ActiveTab {
@@ -173,6 +184,10 @@ const PAGE_META: Record<ActiveTab, { title: string; subtitle: string }> = {
     title: "Configurações & Plano",
     subtitle: "Dados da empresa, usuários, categorias, bancos, integrações e licença",
   },
+  superadmin: {
+    title: "Retaguarda Brocollis",
+    subtitle: "Gestão de clientes, planos, acesso, novos cadastros e saúde do sistema",
+  },
 };
 
 export function App() {
@@ -253,6 +268,7 @@ export function App() {
   const workspaceNomeAtivo = activeWs?.nome || "Brocollis Gestão";
   const workspaceCnpjAtivo = activeWs?.cnpj || null;
   const userRole = String(activeWs?.role || session.usuario.role || "FINANCEIRO").toUpperCase();
+  const isSuperAdmin = SUPERADMIN_EMAILS.has((session.usuario.email || "").trim().toLowerCase());
   const isContador = userRole === "CONTADOR_LEITURA";
   const isSolicitante = userRole === "SOLICITANTE";
   const roleLabel: Record<string, string> = {
@@ -374,9 +390,29 @@ export function App() {
               {navBtn("admin", "Configurações & Plano", Settings)}
             </>
           )}
+
+          {isSuperAdmin && (
+            <>
+              <div className="px-2.5 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-500/80">
+                Brocollis HQ
+              </div>
+              {navBtn("superadmin", "Retaguarda Brocollis", Shield)}
+            </>
+          )}
         </nav>
 
         <div className="p-3 border-t border-slate-800 space-y-1.5">
+          <a
+            href={`https://wa.me/5571991045869?text=${encodeURIComponent(
+              `Olá José Roberto! Preciso de suporte no Brocollis Gestão (Empresa: ${workspaceNomeAtivo}).`
+            )}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold text-emerald-300 hover:text-emerald-200 hover:bg-emerald-950/60 border border-emerald-500/20 transition-colors"
+          >
+            <MessageCircle className="w-4 h-4 shrink-0" />
+            Suporte WhatsApp
+          </a>
           <button
             type="button"
             onClick={handleLogout}
@@ -477,6 +513,7 @@ export function App() {
               {activeTab === "vnda" && <VndaAuditoriaView tenantId={tenantId} />}
               {activeTab === "jobs" && <JobsMonitorView tenantId={tenantId} />}
               {activeTab === "admin" && <AdminCadastrosView tenantId={tenantId} userRole={userRole} />}
+              {activeTab === "superadmin" && isSuperAdmin && <SuperAdminView />}
             </Suspense>
           </ErrorBoundary>
         </main>

@@ -1,10 +1,11 @@
 from fastapi import APIRouter
 
-from . import auth_workspaces, billing, cadastros, compras, erp_compat, faccao, gnre, integracoes, jobs, marketing, operacional, orcamento, receber, relatorios, retencoes, sefaz, storage, titulos, vnda
+from . import auth_workspaces, billing, cadastros, compras, erp_compat, faccao, gnre, integracoes, jobs, marketing, operacional, orcamento, receber, relatorios, retencoes, sefaz, storage, superadmin, titulos, vnda
 
 router = APIRouter(tags=["JR FinCloud v2 (SaaS Multi-Tenant)"])
 
 router.include_router(auth_workspaces.router)
+router.include_router(superadmin.router)
 router.include_router(billing.router)
 router.include_router(cadastros.router)
 router.include_router(compras.router)

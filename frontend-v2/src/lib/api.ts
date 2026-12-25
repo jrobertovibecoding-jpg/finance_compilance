@@ -1280,6 +1280,100 @@ export async function resetarBaseCriarDemo(): Promise<{ success: boolean; tenant
   return resp.json();
 }
 
+export interface SuperAdminTenantItem {
+  id: string;
+  nome_fantasia: string;
+  slug: string;
+  documento: string;
+  plano: string;
+  status_assinatura: string;
+  trial_ends_at: string | null;
+  asaas_subscription_id: string;
+  perfil_modulos: string;
+  observacao_interna: string;
+  qtd_empresas: number;
+  qtd_usuarios: number;
+  qtd_titulos: number;
+  dono_nome: string;
+  dono_email: string;
+  ultimo_acesso: string | null;
+  criado_em: string | null;
+  eh_demo: boolean;
+}
+
+export interface SuperAdminResumo {
+  saude: {
+    status: string;
+    db_ok: boolean;
+    db_latency_ms: number;
+    versao: string;
+    ambiente: string;
+    sentry_ativo: boolean;
+  };
+  kpis: {
+    total_clientes: number;
+    ativos: number;
+    trials: number;
+    suspensos: number;
+    total_usuarios: number;
+    mrr_estimado: number;
+  };
+  tenants: SuperAdminTenantItem[];
+  eventos_recentes: Array<{
+    id: string;
+    tenant_nome: string;
+    acao: string;
+    entidade: string;
+    ip: string;
+    criado_em: string | null;
+  }>;
+}
+
+export async function fetchSuperAdminResumo(): Promise<SuperAdminResumo> {
+  const resp = await apiFetch("/api/v2/superadmin/resumo");
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function atualizarTenantSuperAdmin(
+  tenantId: string,
+  payload: {
+    plano?: string;
+    status_assinatura?: string;
+    perfil_modulos?: string;
+    estender_dias?: number;
+    asaas_subscription_id?: string;
+    observacao_interna?: string;
+  }
+): Promise<{ success: boolean; tenant_id: string; plano: string; status_assinatura: string }> {
+  const resp = await apiFetch(`/api/v2/superadmin/tenants/${encodeURIComponent(tenantId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function criarClienteSuperAdmin(payload: {
+  nome_empresa: string;
+  cnpj?: string;
+  admin_nome: string;
+  admin_email: string;
+  admin_senha: string;
+  plano: string;
+  segmento_template: string;
+  dias_trial: number;
+}): Promise<{ success: boolean; tenant_id: string; nome_fantasia: string; admin_email: string }> {
+  const resp = await apiFetch("/api/v2/superadmin/tenants/criar-cliente", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
 export async function fecharCaixaDoDia(payload: {
   data_caixa: string;
   dinheiro: number;
