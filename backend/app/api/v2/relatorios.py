@@ -331,6 +331,19 @@ def _carregar_dre_gerencial_db(
                 "valor": to_dec(t.valor_liquido if regime_norm == "CAIXA" else t.valor_bruto),
                 "canal_loja": t.favorecido_nome or "Títulos a Receber",
             })
+            # Taxa de maquininha/cartão (gravada em t.desconto) entra como despesa variável no DRE de Competência
+            taxa_mdr = to_dec(t.desconto)
+            if regime_norm != "CAIXA" and taxa_mdr > 0:
+                lanc_desp.append({
+                    "mes": dt_ref.month,
+                    "valor": taxa_mdr,
+                    "categoria": "VARIAVEIS_VENDAS",
+                    "codigo": "32101",
+                    "nome_conta": "Taxas de Cartão / Maquininha",
+                    "centro_custo_id": t.centro_custo_id,
+                    "cc_nome": cc_nomes.get(t.centro_custo_id, "Geral") if t.centro_custo_id else "Geral",
+                    "favorecido": t.favorecido_nome or "Operadora de Cartão",
+                })
             continue
 
         r_list = rateios_por_titulo.get(t.id)
@@ -888,8 +901,9 @@ def cockpit_cfo_v2(
     em_7d = hoje + timedelta(days=7)
 
     is_aberto = and_(
+        Titulo.deleted_at.is_(None),
         Titulo.conciliado.is_(False),
-        Titulo.status.notin_(("PAGO", "CONCILIADO", "REPROVADO")),
+        Titulo.status.notin_(("PAGO", "CONCILIADO", "REPROVADO", "CANCELADO")),
     )
     is_pagar = Titulo.tipo_movimento == "PAGAR"
     is_receber = Titulo.tipo_movimento == "RECEBER"

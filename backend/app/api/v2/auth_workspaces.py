@@ -108,6 +108,10 @@ def register_tenant(
         raise HTTPException(status_code=422, detail="CNPJ da empresa inválido.")
 
     email_clean = req.admin_email.strip().lower()
+    from .superadmin import is_superadmin_email
+
+    if is_superadmin_email(email_clean):
+        raise HTTPException(status_code=403, detail="Este e-mail é reservado à administração da plataforma.")
     usuario_existente = db.query(Usuario).filter(Usuario.email == email_clean).first()
     if usuario_existente:
         raise HTTPException(status_code=409, detail="Já existe usuário cadastrado com este e-mail.")
@@ -171,7 +175,7 @@ def register_tenant(
             )
 
     usar_trial = bool(req.iniciar_trial or (forcar_trial and not req.parent_bpo_tenant_id))
-    plano_inicial = "TRIAL" if usar_trial else "PRO"
+    plano_inicial = "TRIAL" if usar_trial else "ESSENCIAL"
     status_inicial = "TRIAL" if usar_trial else "ACTIVE"
     trial_fim = (datetime.now(timezone.utc) + timedelta(days=14)) if usar_trial else None
     bpo_permitido = bool(req.is_bpo_partner) if (not forcar_trial or req.parent_bpo_tenant_id) else False
@@ -185,6 +189,7 @@ def register_tenant(
         trial_ends_at=trial_fim,
         is_bpo_partner=bpo_permitido,
         parent_bpo_tenant_id=req.parent_bpo_tenant_id,
+        config_json={"perfil_modulos": "COMERCIO_BAIRRO"},
     )
     db.add(tenant)
     db.flush()
@@ -199,6 +204,23 @@ def register_tenant(
     )
     db.add(empresa)
     db.flush()
+
+    from ...db.models import ContaBancaria
+
+    db.add(
+        ContaBancaria(
+            tenant_id=tenant.id,
+            empresa_id=empresa.id,
+            banco_codigo="000",
+            banco_nome="Caixa / Conta Principal",
+            agencia="0001",
+            conta="00001",
+            digito="0",
+            apelido="Caixa / Conta Principal",
+            saldo_inicial=Decimal("0.00"),
+            ativo=True,
+        )
+    )
 
     ccusto = CentroCusto(
         tenant_id=tenant.id,
@@ -504,6 +526,14 @@ def switch_tenant(
     tenant = db.query(Tenant).filter(Tenant.id == req.target_tenant_id).first()
     if not tenant:
         raise HTTPException(status_code=404, detail="Workspace não encontrado.")
+    if (tenant.status_assinatura or "").upper() == "SUSPENDED":
+        from .superadmin import is_superadmin_email
+
+        if not is_superadmin_email(ctx.usuario.email):
+            raise HTTPException(
+                status_code=403,
+                detail="Acesso temporariamente suspenso. Fale com o suporte Brocollis no WhatsApp (71) 99104-5869.",
+            )
 
     set_rls_context(db, tenant.id)
     ip = extrair_ip(request)

@@ -401,7 +401,7 @@ export function CockpitCfoView({ tenantId, onNavigate }: CockpitCfoViewProps) {
               <button
                 type="button"
                 onClick={() => {
-                  setSaldoInput(String(Math.round(kpis.saldo_bancos * 100) / 100));
+                  setSaldoInput(Number(kpis.saldo_bancos || 0).toFixed(2).replace(".", ","));
                   setEditSaldo(true);
                 }}
                 className="text-emerald-700 font-semibold hover:underline cursor-pointer shrink-0"
@@ -414,7 +414,9 @@ export function CockpitCfoView({ tenantId, onNavigate }: CockpitCfoViewProps) {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                const num = Number(saldoInput.replace(/\./g, "").replace(",", "."));
+                const raw = saldoInput.trim().replace(/\s+/g, "");
+                const normalized = raw.includes(",") ? raw.replace(/\./g, "").replace(",", ".") : raw;
+                const num = Number(normalized);
                 if (!Number.isFinite(num)) return;
                 setSalvandoSaldo(true);
                 try {
@@ -433,7 +435,7 @@ export function CockpitCfoView({ tenantId, onNavigate }: CockpitCfoViewProps) {
                 type="text"
                 value={saldoInput}
                 onChange={(e) => setSaldoInput(e.target.value)}
-                placeholder="Saldo real Itaú hoje"
+                placeholder="Saldo real do banco hoje"
                 className="w-full rounded border border-slate-300 px-2 py-1 text-[11px]"
               />
               <button
@@ -493,18 +495,6 @@ export function CockpitCfoView({ tenantId, onNavigate }: CockpitCfoViewProps) {
               <span className="inline-flex items-center gap-2 font-medium text-slate-700">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                 Contas aguardando aprovação
-              </span>
-              <span className="font-bold text-slate-900">{alertas.aguardando_aprovacao}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onNavigate("contas-a-pagar")}
-              className="w-full flex items-center justify-between p-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer"
-            >
-              <span className="inline-flex items-center gap-2 font-medium text-slate-700">
-                <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" />
-                Aguardando aprovação diretoria
               </span>
               <span className="font-bold text-slate-900">{alertas.aguardando_aprovacao}</span>
             </button>

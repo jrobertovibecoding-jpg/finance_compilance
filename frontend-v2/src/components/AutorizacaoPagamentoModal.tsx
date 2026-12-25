@@ -290,7 +290,7 @@ export function AutorizacaoPagamentoModal({
 <body>
   <div class="header">
     <div class="brand">
-      <div class="logo">JR</div>
+      <div class="logo">BG</div>
       <div>
         <div class="emp-nome">${workspaceNome}</div>
         ${workspaceCnpj ? `<div class="emp-sub">CNPJ: ${formatDocBr(workspaceCnpj)}</div>` : ""}
@@ -517,7 +517,7 @@ export function AutorizacaoPagamentoModal({
 <body>
   <div class="header">
     <div class="brand">
-      <div class="logo">JR</div>
+      <div class="logo">BG</div>
       <div>
         <div class="emp-nome">${workspaceNome}</div>
         ${workspaceCnpj ? `<div class="emp-sub">CNPJ: ${formatDocBr(workspaceCnpj)}</div>` : ""}
@@ -741,7 +741,7 @@ export function AutorizacaoPagamentoModal({
                     type="text"
                     value={diretorNome}
                     onChange={(e) => setDiretorNome(e.target.value)}
-                    placeholder="Ex: Camila Schreiber"
+                    placeholder="Nome do responsável / sócio"
                     className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
                   />
                 </div>

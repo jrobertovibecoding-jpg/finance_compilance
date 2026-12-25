@@ -165,7 +165,7 @@ export function SuperAdminView() {
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-base font-extrabold tracking-tight">Retaguarda Brocollis (SuperAdmin)</h2>
+              <h2 className="text-base font-extrabold tracking-tight">Retaguarda Brocollis</h2>
               <span
                 className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                   saude?.db_ok ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/30" : "bg-red-500/20 text-red-300"
@@ -224,12 +224,12 @@ export function SuperAdminView() {
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         <div className="bg-white rounded-xl border border-slate-200 p-4">
           <div className="text-[11px] font-semibold uppercase text-slate-500 flex items-center gap-1.5">
-            <DollarSign className="w-3.5 h-3.5 text-emerald-600" /> MRR Estimado
+            <DollarSign className="w-3.5 h-3.5 text-emerald-600" /> Receita Mensal Fixa
           </div>
           <div className="text-xl font-extrabold text-emerald-700 mt-1 tabular-nums">
             {formatBRL(kpis?.mrr_estimado || 0)}
           </div>
-          <div className="text-[11px] text-slate-400">Exclui workspaces Demo</div>
+          <div className="text-[11px] text-slate-400">Exclui empresa Demo</div>
         </div>
         <div className="bg-white rounded-xl border border-slate-200 p-4">
           <div className="text-[11px] font-semibold uppercase text-slate-500 flex items-center gap-1.5">
@@ -244,7 +244,7 @@ export function SuperAdminView() {
           <div className="text-[11px] text-slate-400">Em produção</div>
         </div>
         <div className="bg-white rounded-xl border border-slate-200 p-4">
-          <div className="text-[11px] font-semibold uppercase text-slate-500">Em Trial / Susp.</div>
+          <div className="text-[11px] font-semibold uppercase text-slate-500">Em Teste / Suspensos</div>
           <div className="text-xl font-extrabold text-amber-600 mt-1">
             {kpis?.trials || 0} <span className="text-slate-300">/</span>{" "}
             <span className="text-red-600">{kpis?.suspensos || 0}</span>

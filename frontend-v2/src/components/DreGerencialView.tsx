@@ -178,7 +178,7 @@ export function DreGerencialView({ tenantId }: { tenantId: string }) {
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
           >
             <FileUp className="w-3.5 h-3.5" />
-            Importar Receitas (Linx/Adquirente)
+            Importar Vendas (Planilha / Maquininha)
           </button>
 
           <button
@@ -233,15 +233,38 @@ export function DreGerencialView({ tenantId }: { tenantId: string }) {
             </>
           )}
 
-          <a
-            href={`/api/v2/relatorios/dre-gerencial/exportar?ano=${ano}${mes ? `&mes=${mes}` : ""}&regime=${regime}`}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+          <button
+            type="button"
+            disabled={ocupado}
+            onClick={async () => {
+              setOcupado(true);
+              setBanner(null);
+              try {
+                const { apiFetch } = await import("../lib/api");
+                const resp = await apiFetch(
+                  `/api/v2/relatorios/dre-gerencial/exportar?ano=${ano}${mes ? `&mes=${mes}` : ""}&regime=${regime}`
+                );
+                if (!resp.ok) throw new Error("Falha ao exportar Excel do Lucro Real.");
+                const blob = await resp.blob();
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `lucro_real_${ano}${mes ? `_${String(mes).padStart(2, "0")}` : ""}.xlsx`;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(url);
+              } catch (e) {
+                setBanner({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao baixar Excel." });
+              } finally {
+                setOcupado(false);
+              }
+            }}
+            className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             Excel
-          </a>
+          </button>
 
           <button
             type="button"

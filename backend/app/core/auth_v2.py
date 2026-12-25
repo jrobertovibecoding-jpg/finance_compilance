@@ -117,6 +117,16 @@ def rotacionar_refresh_token(
     if not role_str:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Acesso ao workspace revogado.")
 
+    tenant_chk = db.query(Tenant).filter(Tenant.id == rt.tenant_id).first()
+    if tenant_chk and (tenant_chk.status_assinatura or "").upper() == "SUSPENDED":
+        from ..api.v2.superadmin import is_superadmin_email
+
+        if not is_superadmin_email(usuario.email):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Acesso temporariamente suspenso. Fale com o suporte Brocollis no WhatsApp (71) 99104-5869.",
+            )
+
     rt.revoked_at = agora
     access_token, novo_raw_refresh, novo_rt = emitir_par_tokens(
         db=db,
@@ -223,6 +233,16 @@ def get_tenant_context(
     role = _resolver_role_no_tenant(db, usuario.id, tenant_id)
     if not role:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Sem permissão neste workspace.")
+
+    tenant_chk = db.query(Tenant).filter(Tenant.id == tenant_id).first()
+    if tenant_chk and (tenant_chk.status_assinatura or "").upper() == "SUSPENDED":
+        from ..api.v2.superadmin import is_superadmin_email
+
+        if not is_superadmin_email(usuario.email):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Acesso temporariamente suspenso. Fale com o suporte Brocollis no WhatsApp (71) 99104-5869.",
+            )
 
     set_rls_context(db, tenant_id)
     return TenantContext(usuario=usuario, tenant_id=tenant_id, role=role)

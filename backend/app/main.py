@@ -42,7 +42,7 @@ _PAGE_CSP = (
     "style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data: blob: https:; "
     "font-src 'self' data:; "
-    "connect-src 'self' https://brasilapi.com.br https://*.up.railway.app https://*.jrfincloud.com.br https://*.r2.cloudflarestorage.com https://*.amazonaws.com http://localhost:* http://127.0.0.1:*; "
+    "connect-src 'self' https://brasilapi.com.br https://*.onrender.com https://*.supabase.co https://*.brocollis.com.br https://*.r2.cloudflarestorage.com https://*.amazonaws.com http://localhost:* http://127.0.0.1:*; "
     "object-src 'none'; "
     "base-uri 'self'; "
     "form-action 'self'; "

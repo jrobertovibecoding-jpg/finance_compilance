@@ -272,7 +272,7 @@ export function App() {
   const isContador = userRole === "CONTADOR_LEITURA";
   const isSolicitante = userRole === "SOLICITANTE";
   const roleLabel: Record<string, string> = {
-    OWNER: "Owner",
+    OWNER: "Dono",
     DIRETOR_APROVADOR: "Diretor",
     FINANCEIRO: "Financeiro",
     CONTADOR_LEITURA: "Contador",
@@ -394,7 +394,7 @@ export function App() {
           {isSuperAdmin && (
             <>
               <div className="px-2.5 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-500/80">
-                Brocollis HQ
+                Administração Brocollis
               </div>
               {navBtn("superadmin", "Retaguarda Brocollis", Shield)}
             </>
@@ -512,7 +512,9 @@ export function App() {
               {activeTab === "pessoal" && <PessoalDpView tenantId={tenantId} />}
               {activeTab === "vnda" && <VndaAuditoriaView tenantId={tenantId} />}
               {activeTab === "jobs" && <JobsMonitorView tenantId={tenantId} />}
-              {activeTab === "admin" && <AdminCadastrosView tenantId={tenantId} userRole={userRole} />}
+              {activeTab === "admin" && (
+                <AdminCadastrosView tenantId={tenantId} userRole={userRole} isSuperAdmin={isSuperAdmin} />
+              )}
               {activeTab === "superadmin" && isSuperAdmin && <SuperAdminView />}
             </Suspense>
           </ErrorBoundary>

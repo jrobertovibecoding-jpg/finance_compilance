@@ -314,15 +314,12 @@ def exigir_tenant_autorizado_credencial_global(db: Session, tenant_id: str, serv
 
     permitidos = {
         s.strip().lower()
-        for s in os.getenv(
-            "FOUNDER_TENANT_SLUGS",
-            "boah,lalua,solar,lalua-comercio-de-modas,solar-servicos-administrativos",
-        ).split(",")
+        for s in os.getenv("FOUNDER_TENANT_SLUGS", "").split(",")
         if s.strip()
     }
     tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
     slug = (tenant.slug if tenant else "").strip().lower()
-    if not slug or not any(slug == p or slug.startswith(f"{p}-") for p in permitidos):
+    if not slug or slug not in permitidos:
         raise HTTPException(
             status_code=403,
             detail=f"Credenciais próprias de {servico} ainda não configuradas para este workspace.",

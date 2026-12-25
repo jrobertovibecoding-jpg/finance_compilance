@@ -346,12 +346,19 @@ def fechar_caixa_do_dia(
     tot_liq = Decimal("0.00")
     dt_label = dt_cx.strftime("%d/%m/%Y")
 
+    siglas_forma = {
+        "DINHEIRO": "DIN",
+        "PIX": "PIX",
+        "CARTAO_DEBITO": "DEB",
+        "CARTAO_CREDITO": "CRD",
+    }
     for forma, rotulo, bruto, taxa_pct, dias_liq, ja_pago in ent_specs:
         if bruto <= 0:
             continue
         desc = (bruto * taxa_pct / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if taxa_pct > 0 else Decimal("0.00")
         liq = max(Decimal("0.00"), bruto - desc)
         dt_venc = dt_cx + timedelta(days=dias_liq)
+        sigla_f = siglas_forma.get(forma, forma[:3])
         tit = Titulo(
             tenant_id=ctx.tenant_id,
             empresa_id=emp.id,
@@ -359,7 +366,7 @@ def fechar_caixa_do_dia(
             centro_custo_id=body.centro_custo_id or None,
             tipo_movimento="RECEBER",
             tipo_documento="CAIXA_DIA",
-            numero_documento=f"CX-{dt_cx.strftime('%Y%m%d')}-{forma[:3]}"[:60],
+            numero_documento=f"CX-{dt_cx.strftime('%Y%m%d')}-{sigla_f}"[:60],
             favorecido_nome=f"{rotulo} • {dt_label}",
             dt_emissao=dt_cx,
             dt_competencia=dt_cx,
@@ -383,13 +390,24 @@ def fechar_caixa_do_dia(
         tot_liq += liq
 
     if v_sang > 0:
-        pc_desp = (
+        pc_sang = (
             db.query(PlanoConta)
-            .filter(PlanoConta.tenant_id == ctx.tenant_id, PlanoConta.tipo == "DESPESA")
-            .order_by(PlanoConta.codigo.asc())
+            .filter(PlanoConta.tenant_id == ctx.tenant_id, PlanoConta.codigo == "29901")
             .first()
         )
-        pc_desp_id = pc_desp.id if pc_desp else pc_rec_id
+        if not pc_sang:
+            pc_sang = PlanoConta(
+                tenant_id=ctx.tenant_id,
+                codigo="29901",
+                nome="Sangria / Retirada de Caixa",
+                macro_grupo="RETIRADA_SOCIOS",
+                dre_grupo="RETIRADA_SOCIOS",
+                tipo="DESPESA",
+                ativo=True,
+            )
+            db.add(pc_sang)
+            db.flush()
+        pc_desp_id = pc_sang.id
         desc_sang = (body.sangria_descricao or "Sangria / Retirada do Caixa").strip()
         tit_sang = Titulo(
             tenant_id=ctx.tenant_id,
@@ -772,14 +790,17 @@ def fluxo_caixa_diario(
             continue
         is_pago = bool(t.conciliado) or t.status in ("PAGO", "CONCILIADO")
         v = to_dec(t.valor_pago) if (is_pago and to_dec(t.valor_pago) > 0) else to_dec(t.valor_liquido)
+        # Títulos já pagos/conciliados já estão refletidos em saldo_base (evita dupla contagem)
         if t.tipo_movimento == "RECEBER":
-            por_dia[d_iso]["entradas_prev"] += v
             if is_pago:
                 por_dia[d_iso]["entradas_real"] += v
+            else:
+                por_dia[d_iso]["entradas_prev"] += v
         else:
-            por_dia[d_iso]["saidas_prev"] += v
             if is_pago:
                 por_dia[d_iso]["saidas_real"] += v
+            else:
+                por_dia[d_iso]["saidas_prev"] += v
 
     # Despesas recorrentes ativas projetadas no horizonte
     recorrencias_proj = Decimal("0.00")

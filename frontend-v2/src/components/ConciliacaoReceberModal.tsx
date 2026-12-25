@@ -242,8 +242,8 @@ export function ConciliacaoReceberModal({
                   </p>
                   <p className="text-xs text-slate-500 max-w-lg mx-auto">
                     {creditosReais.length === 0
-                      ? "Não há créditos pendentes no extrato OFX. Vá em Bancos & Extrato e importe o arquivo .OFX do Itaú para carregar os depósitos (TED 197.BOAH, GETNET, REDE, PIX)."
-                      : `Existem ${creditosReais.length} crédito(s) no OFX e ${transfersLista.length} repasse(s) Pagar.me — clique nas outras abas acima para comparar datas e valores lado a lado.`}
+                      ? "Não há créditos pendentes no extrato OFX. Vá em Bancos & Extrato e importe o arquivo .OFX do seu banco para carregar os depósitos (PIX, Cartões e Transferências)."
+                      : `Existem ${creditosReais.length} crédito(s) no OFX e ${transfersLista.length} repasse(s) — clique nas outras abas acima para comparar datas e valores lado a lado.`}
                   </p>
                 </div>
               ) : (
@@ -263,7 +263,7 @@ export function ConciliacaoReceberModal({
                       {tedsPagarme.map((t, i) => (
                         <tr key={`pg-${t.transfer_id}-${i}`} className="hover:bg-emerald-50/40">
                           <td className="px-3.5 py-2.5">
-                            <div className="font-semibold text-slate-900">{t.memo_extrato || "TED 197.BOAH"}</div>
+                            <div className="font-semibold text-slate-900">{t.memo_extrato || "Depósito / Transferência"}</div>
                             <div className="text-[11px] text-slate-500 tabular-nums">{formatDateBR(t.data_extrato)}</div>
                           </td>
                           <td className="px-3.5 py-2.5 text-right font-bold text-emerald-700 tabular-nums whitespace-nowrap">

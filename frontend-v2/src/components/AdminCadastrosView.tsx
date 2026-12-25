@@ -28,7 +28,15 @@ import { formatBRL, formatDateBR, formatDocBr } from "../lib/format";
 
 type AdminTab = "FORNECEDORES" | "CONTAS" | "CCUSTOS" | "EMPRESAS" | "USUARIOS" | "INTEGRACOES" | "CERTIFICADO" | "ASSINATURA" | "AUDITORIA";
 
-export function AdminCadastrosView({ tenantId, userRole = "FINANCEIRO" }: { tenantId: string; userRole?: string }) {
+export function AdminCadastrosView({
+  tenantId,
+  userRole = "FINANCEIRO",
+  isSuperAdmin = false,
+}: {
+  tenantId: string;
+  userRole?: string;
+  isSuperAdmin?: boolean;
+}) {
   const podeGerirUsuarios = userRole === "OWNER" || userRole === "DIRETOR_APROVADOR";
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<AdminTab>("FORNECEDORES");
@@ -932,7 +940,7 @@ export function AdminCadastrosView({ tenantId, userRole = "FINANCEIRO" }: { tena
             </div>
           </div>
 
-          {podeGerirUsuarios && (
+          {isSuperAdmin && (
             <div className="bg-white rounded-xl border border-rose-200 p-5 shadow-xs flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-rose-900">Zerar Base & Criar Ambiente de Demonstração (Comércio Local)</h3>

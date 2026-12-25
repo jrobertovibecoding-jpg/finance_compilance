@@ -26,6 +26,7 @@ from ...core.validators import limpar_documento
 from ...db.models import (
     AuditLog,
     CentroCusto,
+    ContaBancaria,
     Empresa,
     PlanoConta,
     RefreshToken,
@@ -34,7 +35,7 @@ from ...db.models import (
     Usuario,
     UsuarioTenantRole,
 )
-from ...db.session import get_db
+from ...db.session import get_db, set_rls_context
 from .deps import extrair_ip, registrar_audit_v2, slugify
 
 router = APIRouter(prefix="/superadmin", tags=["Brocollis - Retaguarda SuperAdmin"])
@@ -337,6 +338,7 @@ def superadmin_criar_cliente(
     )
     db.add(tenant)
     db.flush()
+    set_rls_context(db, tenant.id)
 
     empresa = Empresa(
         tenant_id=tenant.id,
@@ -351,6 +353,21 @@ def superadmin_criar_cliente(
     )
     db.add(empresa)
     db.flush()
+
+    db.add(
+        ContaBancaria(
+            tenant_id=tenant.id,
+            empresa_id=empresa.id,
+            banco_codigo="000",
+            banco_nome="Caixa / Conta Principal",
+            agencia="0001",
+            conta="00001",
+            digito="0",
+            apelido="Caixa / Conta Principal",
+            saldo_inicial=0,
+            ativo=True,
+        )
+    )
 
     db.add(
         CentroCusto(

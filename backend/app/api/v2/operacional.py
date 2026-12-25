@@ -482,14 +482,21 @@ def fechar_adiantamento_v2(
 # ---------------------------------------------------------------------------
 
 def _parse_ofx_bytes(conteudo: bytes) -> list[dict]:
-    ofx = ofxparse.OfxParser.parse(io.BytesIO(conteudo))
+    try:
+        ofx = ofxparse.OfxParser.parse(io.BytesIO(conteudo))
+    except Exception as exc:
+        raise ValueError(f"Arquivo OFX inválido ou corrompido: {exc}") from exc
     movimentos = []
     for account in ofx.accounts:
-        for tx in account.statement.transactions:
-            amt = Decimal(str(tx.amount))
+        stmt = getattr(account, "statement", None)
+        if not stmt:
+            continue
+        for tx in getattr(stmt, "transactions", []) or []:
+            amt = Decimal(str(tx.amount or 0))
+            dt_tx = tx.date.date() if isinstance(tx.date, datetime) else (tx.date or date.today())
             movimentos.append({
                 "fitid": str(tx.id or "").strip(),
-                "data": tx.date.date() if isinstance(tx.date, datetime) else tx.date,
+                "data": dt_tx,
                 "tipo": "DEBIT" if amt < 0 else "CREDIT",
                 "valor": to_dec(abs(amt)),
                 "memo": (tx.memo or "")[:255],
@@ -510,7 +517,10 @@ async def importar_ofx_v2(
     if len(conteudo) > MAX_OFX_BYTES:
         raise HTTPException(status_code=413, detail="Arquivo OFX excede o limite máximo de 10 MB.")
 
-    movimentos = await run_in_threadpool(_parse_ofx_bytes, conteudo)
+    try:
+        movimentos = await run_in_threadpool(_parse_ofx_bytes, conteudo)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
 
     datas = [m["data"] for m in movimentos if m.get("data")]
     extrato = ExtratoBancario(

@@ -74,11 +74,14 @@ def salvar_perfil_modulos_tenant(
     }
 
 
+from .superadmin import require_superadmin
+
+
 @router.post("/reset-demo-comercio")
 def resetar_base_e_criar_demo_comercio(
     request: Request,
     response: Response,
-    ctx: TenantContext = Depends(require_v2_roles("OWNER")),
+    ctx: TenantContext = Depends(require_superadmin),
     db: Session = Depends(get_db),
 ):
     """Remove os workspaces legados (ex: BOAH/LALUA/SOLAR) do usuário OWNER e cria um

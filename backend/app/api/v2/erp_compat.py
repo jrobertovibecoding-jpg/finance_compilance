@@ -368,13 +368,21 @@ def compat_memoria_fornecedor(
 
     cc_nome = ""
     if ultimo and ultimo.centro_custo_id:
-        cc = db.query(CentroCusto).filter(CentroCusto.id == ultimo.centro_custo_id).first()
+        cc = (
+            db.query(CentroCusto)
+            .filter(CentroCusto.id == ultimo.centro_custo_id, CentroCusto.tenant_id == ctx.tenant_id)
+            .first()
+        )
         if cc:
             cc_nome = cc.nome
     pc_nome = ""
     categoria_dre_mem = ""
     if ultimo and ultimo.plano_conta_id:
-        pc = db.query(PlanoConta).filter(PlanoConta.id == ultimo.plano_conta_id).first()
+        pc = (
+            db.query(PlanoConta)
+            .filter(PlanoConta.id == ultimo.plano_conta_id, PlanoConta.tenant_id == ctx.tenant_id)
+            .first()
+        )
         if pc:
             pc_nome = f"{pc.codigo} - {pc.nome}" if pc.codigo and not pc.nome.startswith(str(pc.codigo)) else pc.nome
             from ...core import dre_engine
