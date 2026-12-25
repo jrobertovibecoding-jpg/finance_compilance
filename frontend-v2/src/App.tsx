@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   BarChart3,
@@ -23,6 +23,7 @@ import {
   ShieldCheck,
   ShoppingCart,
   SlidersHorizontal,
+  Store,
   TrendingUp,
   User,
   Users,
@@ -30,9 +31,10 @@ import {
 } from "lucide-react";
 import { ContasAPagarView } from "./components/ContasAPagarView";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { FechamentoCaixaModal } from "./components/FechamentoCaixaModal";
 import { LancarDespesaModal } from "./components/LancarDespesaModal";
 import { LoginView } from "./components/LoginView";
-import { logoutV2, refreshSession, switchWorkspace } from "./lib/api";
+import { fetchAssinatura, logoutV2, refreshSession, switchWorkspace } from "./lib/api";
 import type { AuthSession } from "./types/api";
 
 const AdminCadastrosView = lazy(() => import("./components/AdminCadastrosView").then((m) => ({ default: m.AdminCadastrosView })));
@@ -190,6 +192,15 @@ export function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [modalDespesaAberto, setModalDespesaAberto] = useState(false);
+  const [modalCaixaAberto, setModalCaixaAberto] = useState(false);
+
+  const { data: assinaturaTenant } = useQuery({
+    queryKey: ["assinatura", session?.tenant?.id],
+    queryFn: fetchAssinatura,
+    enabled: Boolean(session?.tenant?.id),
+    staleTime: 300_000,
+  });
+  const ehPerfilBairro = assinaturaTenant?.perfil_modulos === "COMERCIO_BAIRRO";
 
   function setActiveTab(tab: ActiveTab) {
     setActiveTabState(tab);
@@ -315,7 +326,7 @@ export function App() {
         </div>
 
         {!isContador && (
-          <div className="p-3 pb-1">
+          <div className="p-3 pb-1 space-y-1.5">
             <button
               type="button"
               onClick={() => {
@@ -327,25 +338,38 @@ export function App() {
               <Plus className="w-4 h-4" />
               Lançar Despesa / NF
             </button>
+            {!isSolicitante && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setModalCaixaAberto(true);
+                }}
+                className="w-full inline-flex items-center justify-center gap-2 bg-slate-800 hover:bg-slate-700 border border-emerald-500/40 text-emerald-300 font-semibold text-xs py-2 px-3 rounded-lg transition-colors cursor-pointer"
+              >
+                <Store className="w-3.5 h-3.5" />
+                Fechar Caixa do Dia
+              </button>
+            )}
           </div>
         )}
 
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto" aria-label="Menu principal">
           <div className="px-2.5 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-            Essencial
+            {ehPerfilBairro ? "Gestão do Dia a Dia" : "Essencial"}
           </div>
-          {!isSolicitante && navBtn("cockpit", "Visão Geral (CFO)", LayoutDashboard)}
+          {!isSolicitante && navBtn("cockpit", ehPerfilBairro ? "Visão Geral" : "Visão Geral (CFO)", LayoutDashboard)}
           {navBtn("contas-a-pagar", "Contas a Pagar", CreditCard)}
           {!isSolicitante && navBtn("contas-a-receber", "Contas a Receber", DollarSign)}
           {!isSolicitante && navBtn("fluxo-caixa", "Fluxo de Caixa", TrendingUp)}
           {!isSolicitante && navBtn("bancos-ofx", "Bancos & Extrato", Landmark)}
           {!isSolicitante && navBtn("dre", "DRE & Lucro", BarChart3)}
-          {navBtn("orcamento", "Orçamento", PieChart)}
-          {!isSolicitante && navBtn("relatorios", "Relatórios & .ZIP", Printer)}
-          {!isSolicitante && !isContador && navBtn("remessa-cnab", "Remessa CNAB 240", Send)}
-          {!isSolicitante && navBtn("pessoal", "Pessoal & Folha DP", Users)}
+          {!ehPerfilBairro && navBtn("orcamento", "Orçamento", PieChart)}
+          {!isSolicitante && navBtn("relatorios", ehPerfilBairro ? "Relatórios" : "Relatórios & .ZIP", Printer)}
+          {!ehPerfilBairro && !isSolicitante && !isContador && navBtn("remessa-cnab", "Remessa CNAB 240", Send)}
+          {!ehPerfilBairro && !isSolicitante && navBtn("pessoal", "Pessoal & Folha DP", Users)}
 
-          {modoAvancado && (
+          {!ehPerfilBairro && modoAvancado && (
             <>
               <div className="px-2.5 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                 Operação & Tesouraria
@@ -380,21 +404,23 @@ export function App() {
         </nav>
 
         <div className="p-3 border-t border-slate-800 space-y-1.5">
-          <button
-            type="button"
-            onClick={() => {
-              const next = !modoAvancado;
-              setModoAvancado(next);
-              localStorage.setItem("jr_menu_avancado", next ? "1" : "0");
-            }}
-            className="w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-[11px] font-semibold text-slate-300 bg-slate-800/70 hover:bg-slate-800 transition-colors cursor-pointer"
-          >
-            <span className="inline-flex items-center gap-1.5">
-              <SlidersHorizontal className="w-3.5 h-3.5 text-emerald-400" />
-              {modoAvancado ? "Menu: Completo" : "Menu: Essencial PME"}
-            </span>
-            <span className="text-[10px] text-emerald-400">{modoAvancado ? "Enxugar" : "+ Módulos"}</span>
-          </button>
+          {!ehPerfilBairro && (
+            <button
+              type="button"
+              onClick={() => {
+                const next = !modoAvancado;
+                setModoAvancado(next);
+                localStorage.setItem("jr_menu_avancado", next ? "1" : "0");
+              }}
+              className="w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-[11px] font-semibold text-slate-300 bg-slate-800/70 hover:bg-slate-800 transition-colors cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-emerald-400" />
+                {modoAvancado ? "Menu: Completo" : "Menu: Essencial PME"}
+              </span>
+              <span className="text-[10px] text-emerald-400">{modoAvancado ? "Enxugar" : "+ Módulos"}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleLogout}
@@ -504,6 +530,20 @@ export function App() {
         open={modalDespesaAberto}
         tenantId={tenantId}
         onClose={() => setModalDespesaAberto(false)}
+      />
+
+      <FechamentoCaixaModal
+        open={modalCaixaAberto}
+        tenantId={tenantId}
+        onClose={() => setModalCaixaAberto(false)}
+        onSaved={() => {
+          queryClient.invalidateQueries({ queryKey: ["receber", tenantId] });
+          queryClient.invalidateQueries({ queryKey: ["titulos", tenantId] });
+          queryClient.invalidateQueries({ queryKey: ["cockpit-cfo", tenantId] });
+          queryClient.invalidateQueries({ queryKey: ["consolidado-holding", tenantId] });
+          queryClient.invalidateQueries({ queryKey: ["fluxo-caixa", tenantId] });
+          queryClient.invalidateQueries({ queryKey: ["dre-gerencial", tenantId] });
+        }}
       />
     </div>
   );

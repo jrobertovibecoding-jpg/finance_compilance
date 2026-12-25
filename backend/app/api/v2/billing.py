@@ -18,7 +18,7 @@ from ...core.asaas_billing import (
     validar_webhook_token_asaas,
 )
 from ...core.auth_v2 import TenantContext, get_tenant_context, require_v2_roles
-from ...core.plan_limits import PLANOS_SAAS, obter_resumo_assinatura
+from ...core.plan_limits import PERFIS_MODULOS, PLANOS_SAAS, obter_resumo_assinatura
 from ...db.models import Tenant
 from ...db.session import get_db, set_rls_context
 from .deps import extrair_ip, registrar_audit_v2
@@ -29,6 +29,49 @@ router = APIRouter(prefix="/billing", tags=["Billing SaaS (Asaas)"])
 class CheckoutAsaasIn(BaseModel):
     plano_codigo: str = "PRO"
     billing_type: str = "UNDEFINED"  # UNDEFINED | PIX | BOLETO | CREDIT_CARD
+
+
+class PerfilModulosIn(BaseModel):
+    perfil_modulos: str = "COMERCIO_BAIRRO"
+
+
+@router.put("/perfil-modulos")
+def salvar_perfil_modulos_tenant(
+    body: PerfilModulosIn,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR")),
+    db: Session = Depends(get_db),
+):
+    """Define o perfil de visualização de módulos do workspace (Comércio de Bairro, Moda/Confecção ou Completo)."""
+    perfil = (body.perfil_modulos or "").strip().upper()
+    if perfil not in PERFIS_MODULOS:
+        raise HTTPException(status_code=422, detail=f"Perfil inválido: {perfil}")
+    tenant = db.query(Tenant).filter(Tenant.id == ctx.tenant_id).first()
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Workspace não encontrado.")
+
+    cfg_atual = dict(tenant.config_json) if isinstance(tenant.config_json, dict) else {}
+    anterior = cfg_atual.get("perfil_modulos", "EMPRESARIAL_COMPLETO")
+    cfg_atual["perfil_modulos"] = perfil
+    tenant.config_json = cfg_atual
+
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "ALTERAR_PERFIL_MODULOS",
+        "tenants",
+        tenant.id,
+        dados_antes={"perfil_modulos": anterior},
+        dados_depois={"perfil_modulos": perfil},
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    return {
+        "success": True,
+        "perfil_modulos": perfil,
+        "nome": PERFIS_MODULOS[perfil]["nome"],
+    }
 
 
 @router.get("/status")

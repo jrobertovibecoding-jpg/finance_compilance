@@ -291,6 +291,160 @@ def lancar_recebivel(
     return {"success": True, "qtd_criados": len(criados), "titulos": criados}
 
 
+class FechamentoCaixaDiaIn(BaseModel):
+    data_caixa: str  # YYYY-MM-DD
+    dinheiro: float = Field(default=0.0, ge=0.0)
+    pix: float = Field(default=0.0, ge=0.0)
+    cartao_debito: float = Field(default=0.0, ge=0.0)
+    cartao_credito: float = Field(default=0.0, ge=0.0)
+    taxa_debito_pct: float = Field(default=1.49, ge=0.0, le=15.0)
+    taxa_credito_pct: float = Field(default=3.49, ge=0.0, le=20.0)
+    sangria: float = Field(default=0.0, ge=0.0)
+    sangria_descricao: Optional[str] = Field(default="", max_length=200)
+    centro_custo_id: Optional[str] = None
+    observacao: Optional[str] = Field(default="", max_length=300)
+
+
+@router.post("/fechamento-caixa-dia", status_code=201)
+def fechar_caixa_do_dia(
+    body: FechamentoCaixaDiaIn,
+    request: Request,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER", "DIRETOR_APROVADOR", "FINANCEIRO")),
+    db: Session = Depends(get_db),
+):
+    """Fechamento rápido de Caixa do Dia para comércios de bairro (Dinheiro + PIX + Débito + Crédito + Sangria).
+    Alimenta Contas a Receber, Saldo de Caixa e DRE em 1 clique."""
+    try:
+        dt_cx = date.fromisoformat(body.data_caixa[:10])
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Data do caixa inválida.")
+    validar_periodo_aberto(db, ctx.tenant_id, dt_cx)
+
+    v_din = to_dec(body.dinheiro)
+    v_pix = to_dec(body.pix)
+    v_deb = to_dec(body.cartao_debito)
+    v_cred = to_dec(body.cartao_credito)
+    v_sang = to_dec(body.sangria)
+    total_bruto = v_din + v_pix + v_deb + v_cred
+    if total_bruto <= 0 and v_sang <= 0:
+        raise HTTPException(status_code=422, detail="Informe pelo menos um valor de venda ou sangria maior que zero.")
+
+    emp = db.query(Empresa).filter(Empresa.tenant_id == ctx.tenant_id, Empresa.ativo.is_(True)).first()
+    if not emp:
+        raise HTTPException(status_code=400, detail="Nenhuma empresa ativa encontrada neste workspace.")
+    pc_rec_id = _obter_ou_criar_pc_receita(db, ctx.tenant_id)
+
+    ent_specs = [
+        ("DINHEIRO", "Vendas em Dinheiro", v_din, Decimal("0.00"), 0, True),
+        ("PIX", "Vendas no PIX", v_pix, Decimal("0.00"), 0, True),
+        ("CARTAO_DEBITO", "Vendas Cartão Débito", v_deb, to_dec(body.taxa_debito_pct), 1, False),
+        ("CARTAO_CREDITO", "Vendas Cartão Crédito", v_cred, to_dec(body.taxa_credito_pct), 30, False),
+    ]
+
+    criados_ids: list[str] = []
+    tot_taxas = Decimal("0.00")
+    tot_liq = Decimal("0.00")
+    dt_label = dt_cx.strftime("%d/%m/%Y")
+
+    for forma, rotulo, bruto, taxa_pct, dias_liq, ja_pago in ent_specs:
+        if bruto <= 0:
+            continue
+        desc = (bruto * taxa_pct / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if taxa_pct > 0 else Decimal("0.00")
+        liq = max(Decimal("0.00"), bruto - desc)
+        dt_venc = dt_cx + timedelta(days=dias_liq)
+        tit = Titulo(
+            tenant_id=ctx.tenant_id,
+            empresa_id=emp.id,
+            plano_conta_id=pc_rec_id,
+            centro_custo_id=body.centro_custo_id or None,
+            tipo_movimento="RECEBER",
+            tipo_documento="CAIXA_DIA",
+            numero_documento=f"CX-{dt_cx.strftime('%Y%m%d')}-{forma[:3]}"[:60],
+            favorecido_nome=f"{rotulo} • {dt_label}",
+            dt_emissao=dt_cx,
+            dt_competencia=dt_cx,
+            dt_vencimento=dt_venc,
+            dt_pagamento=dt_cx if ja_pago else None,
+            valor_bruto=bruto,
+            desconto=desc,
+            valor_liquido=liq,
+            valor_pago=liq if ja_pago else Decimal("0.00"),
+            forma_pgto=forma,
+            cod_operacao="CAIXA_LOJA",
+            descricao=f"Fechamento de Caixa {dt_label} — {rotulo}"[:300],
+            observacao=(body.observacao or "").strip()[:480] or None,
+            status="PAGO" if ja_pago else "APROVADO",
+            conciliado=ja_pago,
+        )
+        db.add(tit)
+        db.flush()
+        criados_ids.append(tit.id)
+        tot_taxas += desc
+        tot_liq += liq
+
+    if v_sang > 0:
+        pc_desp = (
+            db.query(PlanoConta)
+            .filter(PlanoConta.tenant_id == ctx.tenant_id, PlanoConta.tipo == "DESPESA")
+            .order_by(PlanoConta.codigo.asc())
+            .first()
+        )
+        pc_desp_id = pc_desp.id if pc_desp else pc_rec_id
+        desc_sang = (body.sangria_descricao or "Sangria / Retirada do Caixa").strip()
+        tit_sang = Titulo(
+            tenant_id=ctx.tenant_id,
+            empresa_id=emp.id,
+            plano_conta_id=pc_desp_id,
+            centro_custo_id=body.centro_custo_id or None,
+            tipo_movimento="PAGAR",
+            tipo_documento="SANGRIA_CAIXA",
+            numero_documento=f"SANG-{dt_cx.strftime('%Y%m%d')}"[:60],
+            favorecido_nome=desc_sang[:200],
+            dt_emissao=dt_cx,
+            dt_competencia=dt_cx,
+            dt_vencimento=dt_cx,
+            dt_pagamento=dt_cx,
+            valor_bruto=v_sang,
+            desconto=Decimal("0.00"),
+            valor_liquido=v_sang,
+            valor_pago=v_sang,
+            forma_pgto="DINHEIRO",
+            cod_operacao="CAIXA_LOJA",
+            descricao=f"Sangria de Caixa {dt_label} — {desc_sang}"[:300],
+            observacao=(body.observacao or "").strip()[:480] or None,
+            status="PAGO",
+            conciliado=True,
+        )
+        db.add(tit_sang)
+        db.flush()
+        criados_ids.append(tit_sang.id)
+
+    resumo = {
+        "data_caixa": dt_cx.isoformat(),
+        "qtd_lancamentos": len(criados_ids),
+        "total_bruto": float(total_bruto),
+        "total_taxas": float(tot_taxas),
+        "total_liquido": float(tot_liq),
+        "sangria": float(v_sang),
+    }
+    registrar_audit_v2(
+        db,
+        ctx.tenant_id,
+        ctx.usuario,
+        "FECHAMENTO_CAIXA_DIA",
+        "titulos",
+        criados_ids[0] if criados_ids else dt_cx.isoformat(),
+        dados_depois=resumo,
+        ip=extrair_ip(request),
+    )
+    db.commit()
+    return {
+        "success": True,
+        **resumo,
+        "mensagem": f"Caixa de {dt_label} fechado: R$ {float(total_bruto):,.2f} bruto (líq. R$ {float(tot_liq):,.2f}{f', sangria -R$ {float(v_sang):,.2f}' if v_sang > 0 else ''}).",
+    }
+
+
 @router.post("/{titulo_id}/baixar")
 def baixar_recebivel(
     titulo_id: str,

@@ -59,7 +59,99 @@ PLANOS_SAAS: dict[str, dict[str, Any]] = {
     },
 }
 
+PERFIS_MODULOS: dict[str, dict[str, Any]] = {
+    "COMERCIO_BAIRRO": {
+        "nome": "Comércio de Bairro (Enxuto)",
+        "descricao": "Menu simples e direto para mercadinhos, depósitos, lojas de bairro e serviços: só o essencial sem telas complexas.",
+        "modulos_menu": [
+            "cockpit", "contas-a-pagar", "contas-a-receber", "fluxo-caixa",
+            "bancos-ofx", "dre", "relatorios", "admin",
+        ],
+    },
+    "MODA_CONFECCAO": {
+        "nome": "Moda, Confecção & E-commerce",
+        "descricao": "Inclui Produção & Facção, Orçamento por Loja, Folha DP, Remessa CNAB 240, GNRE/DIFAL e Auditoria E-commerce.",
+        "modulos_menu": ["*"],
+    },
+    "EMPRESARIAL_COMPLETO": {
+        "nome": "Empresarial Completo",
+        "descricao": "Todos os módulos financeiros, controladoria, compras/alçadas, SEFAZ A1, retenções e tesouraria.",
+        "modulos_menu": ["*"],
+    },
+}
+
 TEMPLATES_PLANO_CONTAS: dict[str, dict[str, Any]] = {
+    "COMERCIO_BAIRRO": {
+        "nome": "Comércio de Bairro (Geral)",
+        "descricao": "Categorias em português simples para qualquer loja ou comércio local começar em 2 minutos.",
+        "contas": [
+            ("11001", "Compra de Mercadorias para Revenda", "DESPESA", "CMV"),
+            ("11002", "Embalagens, Sacolas e Etiquetas", "DESPESA", "CMV"),
+            ("11003", "Taxas de Maquininha (Cartão / PIX)", "DESPESA", "FINANCEIRO"),
+            ("11004", "Entregas e Motoboy", "DESPESA", "LOGISTICA"),
+            ("21001", "Aluguel do Ponto", "DESPESA", "OCUPACAO"),
+            ("21002", "Energia Elétrica, Água e Internet", "DESPESA", "OCUPACAO"),
+            ("21003", "Salários, Comissões e Encargos", "DESPESA", "PESSOAL"),
+            ("21004", "Retirada de Sócios (Pró-Labore)", "DESPESA", "PESSOAL"),
+            ("21005", "Impostos (Simples Nacional / MEI / DAS)", "DESPESA", "TRIBUTOS"),
+            ("21006", "Contabilidade e Jurídico", "DESPESA", "ADMINISTRATIVO"),
+            ("21007", "Manutenção, Limpeza e Despesas da Loja", "DESPESA", "ADMINISTRATIVO"),
+            ("21008", "Divulgação, Redes Sociais e Panfletos", "DESPESA", "MARKETING"),
+        ],
+    },
+    "MERCADINHO": {
+        "nome": "Mercadinho, Mercearia & Padaria",
+        "descricao": "Pensado para mercados de bairro: atacadão, hortifruti, açougue, energia de freezers e quebras.",
+        "contas": [
+            ("11301", "Mercadorias (Atacadão / Mercearia / Secos)", "DESPESA", "CMV"),
+            ("11302", "Hortifruti, Açougue, Frios e Padaria", "DESPESA", "CMV"),
+            ("11303", "Sacolas, Bandejas e Embalagens", "DESPESA", "CMV"),
+            ("11304", "Perdas e Quebras de Estoque", "DESPESA", "CMV"),
+            ("11305", "Taxas de Maquininha / Vale-Alimentação", "DESPESA", "FINANCEIRO"),
+            ("21301", "Energia Elétrica (Freezers / Câmara Fria)", "DESPESA", "OCUPACAO"),
+            ("21302", "Aluguel e Água do Ponto", "DESPESA", "OCUPACAO"),
+            ("21303", "Funcionários (Caixa / Repositor / Açougue)", "DESPESA", "PESSOAL"),
+            ("21304", "Manutenção de Freezers, Balanças e PDV", "DESPESA", "ADMINISTRATIVO"),
+            ("21305", "Impostos (DAS / Simples / ICMS)", "DESPESA", "TRIBUTOS"),
+            ("21306", "Contador e Sistemas", "DESPESA", "ADMINISTRATIVO"),
+            ("21307", "Pró-Labore (Retirada dos Donos)", "DESPESA", "PESSOAL"),
+        ],
+    },
+    "DEPOSITO_BEBIDAS": {
+        "nome": "Depósito de Bebidas & Conveniência",
+        "descricao": "Ideal para distribuidoras e adegas: bebidas, gelo, câmara fria, motoboys e apps de entrega.",
+        "contas": [
+            ("11401", "Compra de Bebidas (Distribuidoras / Ambev)", "DESPESA", "CMV"),
+            ("11402", "Gelo, Carvão, Petiscos e Conveniência", "DESPESA", "CMV"),
+            ("11403", "Motoboys e Entregas Delivery", "DESPESA", "LOGISTICA"),
+            ("11404", "Taxas de Maquininha e Apps (Zé / iFood)", "DESPESA", "FINANCEIRO"),
+            ("21410", "Energia Elétrica (Câmara Fria / Freezers)", "DESPESA", "OCUPACAO"),
+            ("21411", "Aluguel do Galpão / Ponto", "DESPESA", "OCUPACAO"),
+            ("21412", "Funcionários e Balconistas", "DESPESA", "PESSOAL"),
+            ("21413", "Combustível e Manutenção de Motos/Veículos", "DESPESA", "LOGISTICA"),
+            ("21414", "Impostos (Simples / ICMS-ST)", "DESPESA", "TRIBUTOS"),
+            ("21415", "Contador e Despesas Administrativas", "DESPESA", "ADMINISTRATIVO"),
+            ("21416", "Pró-Labore (Retirada dos Donos)", "DESPESA", "PESSOAL"),
+        ],
+    },
+    "MATERIAL_CONSTRUCAO": {
+        "nome": "Material de Construção & Ferragens",
+        "descricao": "Focado em lojas de construção: cimento/ferragens, frete, caminhão de entrega e avarias.",
+        "contas": [
+            ("11501", "Compra de Materiais (Cimento, Ferragens, Tintas)", "DESPESA", "CMV"),
+            ("11502", "Frete e Carreto de Materiais", "DESPESA", "LOGISTICA"),
+            ("11503", "Taxas de Cartão e Boletos", "DESPESA", "FINANCEIRO"),
+            ("11504", "Perdas e Avarias de Material", "DESPESA", "CMV"),
+            ("21510", "Combustível e Manutenção do Caminhão/Frota", "DESPESA", "LOGISTICA"),
+            ("21511", "Aluguel do Depósito / Loja", "DESPESA", "OCUPACAO"),
+            ("21512", "Funcionários (Balcão, Vendedores e Motoristas)", "DESPESA", "PESSOAL"),
+            ("21513", "Energia, Água e Internet", "DESPESA", "OCUPACAO"),
+            ("21514", "Impostos (Simples Nacional / ICMS)", "DESPESA", "TRIBUTOS"),
+            ("21515", "Contador e Sistemas", "DESPESA", "ADMINISTRATIVO"),
+            ("21516", "Marketing Local e Divulgação", "DESPESA", "MARKETING"),
+            ("21517", "Pró-Labore (Retirada dos Donos)", "DESPESA", "PESSOAL"),
+        ],
+    },
     "MODA_VAREJO": {
         "nome": "Moda & Varejo Multi-Loja (Shopping)",
         "descricao": "Estrutura completa para redes de moda com produção/facção, aluguel/FPP de shopping e logística.",
@@ -185,6 +277,11 @@ def obter_resumo_assinatura(db: Session, tenant_id: str) -> dict[str, Any]:
         .count()
     )
 
+    cfg_json = tenant.config_json if isinstance(tenant.config_json, dict) else {}
+    perfil_mod = str(cfg_json.get("perfil_modulos") or "EMPRESARIAL_COMPLETO").strip().upper()
+    if perfil_mod not in PERFIS_MODULOS:
+        perfil_mod = "EMPRESARIAL_COMPLETO"
+
     return {
         "tenant_id": tenant.id,
         "nome_fantasia": tenant.nome_fantasia,
@@ -195,6 +292,11 @@ def obter_resumo_assinatura(db: Session, tenant_id: str) -> dict[str, Any]:
         "asaas_subscription_id": tenant.asaas_subscription_id,
         "is_bpo_partner": bool(tenant.is_bpo_partner),
         "preco_mensal_brl": cfg["preco_mensal_brl"],
+        "perfil_modulos": perfil_mod,
+        "perfis_disponiveis": [
+            {"codigo": k, "nome": v["nome"], "descricao": v["descricao"]}
+            for k, v in PERFIS_MODULOS.items()
+        ],
         "uso": {
             "empresas_ativas": empresas_ativas,
             "max_empresas": cfg["max_empresas"],

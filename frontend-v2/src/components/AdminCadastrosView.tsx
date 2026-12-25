@@ -20,6 +20,7 @@ import {
   manifestarSefazNfe,
   salvarContaBancaria,
   salvarFornecedor,
+  salvarPerfilModulos,
   sincronizarSefazDfe,
   uploadCertificadoSefaz,
 } from "../lib/api";
@@ -848,7 +849,62 @@ export function AdminCadastrosView({ tenantId, userRole = "FINANCEIRO" }: { tena
           <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-3">
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-emerald-600" />
-              <h3 className="text-sm font-bold text-slate-900">Templates de Plano de Contas por Vertical (Onboarding Rápido)</h3>
+              <h3 className="text-sm font-bold text-slate-900">Perfil do Negócio & Módulos do Menu</h3>
+            </div>
+            <p className="text-xs text-slate-500">
+              Escolha o nível de simplicidade ideal para este workspace. Comércios de bairro ficam com menu enxuto (só 7 telas essenciais); operações maiores ativam todos os módulos.
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+              {(assinatura?.perfis_disponiveis || []).map((pf) => {
+                const ativo = (assinatura?.perfil_modulos || "EMPRESARIAL_COMPLETO") === pf.codigo;
+                return (
+                  <div
+                    key={pf.codigo}
+                    className={`rounded-xl border p-4 flex flex-col justify-between gap-3 ${
+                      ativo ? "border-emerald-400 bg-emerald-50/50" : "border-slate-200 bg-white"
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-900">{pf.nome}</span>
+                        {ativo && (
+                          <span className="rounded-full bg-emerald-600 text-white px-2 py-0.5 text-[10px] font-bold">
+                            ATIVO
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-1">{pf.descricao}</p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={ativo}
+                      onClick={async () => {
+                        try {
+                          const r = await salvarPerfilModulos(pf.codigo);
+                          setMsgAdmin({ tipo: "ok", texto: `Perfil alterado para "${r.nome}". O menu lateral já foi atualizado!` });
+                          queryClient.invalidateQueries({ queryKey: ["assinatura", tenantId] });
+                        } catch (e) {
+                          setMsgAdmin({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao salvar perfil." });
+                        }
+                      }}
+                      className={`w-full py-2 px-3 rounded-lg text-xs font-semibold cursor-pointer ${
+                        ativo
+                          ? "bg-emerald-100 text-emerald-800 cursor-default"
+                          : "bg-slate-900 hover:bg-slate-800 text-white"
+                      }`}
+                    >
+                      {ativo ? "Perfil Selecionado" : "Ativar este Perfil"}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-3">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-emerald-600" />
+              <h3 className="text-sm font-bold text-slate-900">Templates de Plano de Contas por Segmento (Onboarding Rápido)</h3>
             </div>
             <p className="text-xs text-slate-500">
               Aplique contas padronizadas para o segmento deste workspace sem duplicar códigos já existentes.

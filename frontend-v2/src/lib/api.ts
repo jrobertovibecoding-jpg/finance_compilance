@@ -1236,6 +1236,12 @@ export interface AssinaturaResumo {
   status_assinatura: string;
   is_bpo_partner: boolean;
   preco_mensal_brl: number;
+  perfil_modulos?: "COMERCIO_BAIRRO" | "MODA_CONFECCAO" | "EMPRESARIAL_COMPLETO" | string;
+  perfis_disponiveis?: Array<{
+    codigo: string;
+    nome: string;
+    descricao: string;
+  }>;
   uso: {
     empresas_ativas: number;
     max_empresas: number;
@@ -1252,6 +1258,46 @@ export interface AssinaturaResumo {
 
 export async function fetchAssinatura(): Promise<AssinaturaResumo> {
   const resp = await apiFetch("/api/v2/assinatura");
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function salvarPerfilModulos(perfilModulos: string): Promise<{ perfil_modulos: string; nome: string }> {
+  const resp = await apiFetch("/api/v2/billing/perfil-modulos", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ perfil_modulos: perfilModulos }),
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
+export async function fecharCaixaDoDia(payload: {
+  data_caixa: string;
+  dinheiro: number;
+  pix: number;
+  cartao_debito: number;
+  cartao_credito: number;
+  taxa_debito_pct?: number;
+  taxa_credito_pct?: number;
+  sangria?: number;
+  sangria_descricao?: string;
+  centro_custo_id?: string;
+  observacao?: string;
+}): Promise<{
+  success: boolean;
+  qtd_lancamentos: number;
+  total_bruto: number;
+  total_taxas: number;
+  total_liquido: number;
+  sangria: number;
+  mensagem: string;
+}> {
+  const resp = await apiFetch("/api/v2/receber/fechamento-caixa-dia", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
   if (!resp.ok) throw new Error(await parseError(resp));
   return resp.json();
 }
