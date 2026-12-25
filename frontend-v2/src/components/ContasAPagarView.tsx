@@ -8,7 +8,6 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock,
-  Download,
   FileCheck2,
   FolderArchive,
   Paperclip,
@@ -38,7 +37,6 @@ import type { TituloCompat } from "../types/api";
 import { AnexosTituloModal } from "./AnexosTituloModal";
 import { AutorizacaoPagamentoModal } from "./AutorizacaoPagamentoModal";
 import { EditarTituloModal } from "./EditarTituloModal";
-import { MicrovixExportModal } from "./MicrovixExportModal";
 
 type TabStatus = "ABERTOS" | "PAGOS" | "TODOS";
 type SortMode =
@@ -70,7 +68,6 @@ export function ContasAPagarView({
   const [kpiFiltro, setKpiFiltro] = useState<null | "VENCIDOS" | "HOJE" | "PROX7" | "MES">(null);
   const [busca, setBusca] = useState("");
   const [meioFiltro, setMeioFiltro] = useState("TODOS");
-  const [soNaoExportadosMicrovix, setSoNaoExportadosMicrovix] = useState(false);
   const [dataIni, setDataIni] = useState("");
   const [dataFim, setDataFim] = useState("");
   const [ordem, setOrdem] = useState<SortMode>("VENC_ASC");
@@ -80,7 +77,6 @@ export function ContasAPagarView({
   const [editando, setEditando] = useState<TituloCompat | null>(null);
   const [anexosDe, setAnexosDe] = useState<TituloCompat | null>(null);
   const [autorizacaoAberta, setAutorizacaoAberta] = useState(false);
-  const [microvixAberto, setMicrovixAberto] = useState(false);
   const [banner, setBanner] = useState<{ tipo: "ok" | "erro"; texto: string } | null>(null);
 
   const { data: titulos = [], isLoading, isFetching, error, refetch } = useQuery({
@@ -176,7 +172,6 @@ export function ContasAPagarView({
         if (tab === "ABERTOS" && !isTituloAberto(t.status)) return false;
         if (tab === "PAGOS" && isTituloAberto(t.status)) return false;
         if (meioFiltro !== "TODOS" && (t.meio_pgto || "") !== meioFiltro) return false;
-        if (soNaoExportadosMicrovix && t.exportado_microvix_em) return false;
         if (kpiFiltro) {
           if (!isTituloAberto(t.status)) return false;
           const venc = t.vencimento || "";
@@ -209,7 +204,7 @@ export function ContasAPagarView({
         if (ordem === "STATUS_DESC") return (b.status || "").localeCompare(a.status || "", "pt-BR");
         return (a.vencimento || "").localeCompare(b.vencimento || "");
       });
-  }, [titulos, tab, kpiFiltro, hoje, em7Dias, fimMes, busca, meioFiltro, soNaoExportadosMicrovix, dataIni, dataFim, ordem]);
+  }, [titulos, tab, kpiFiltro, hoje, em7Dias, fimMes, busca, meioFiltro, dataIni, dataFim, ordem]);
 
   const subtotalFiltrado = useMemo(
     () => filtrados.reduce((acc, t) => acc + Number(t.valor || 0), 0),
@@ -268,12 +263,6 @@ export function ContasAPagarView({
     } else {
       setSelecionados(new Set(visiveis.map((t) => t.id)));
     }
-  }
-
-  function handleExportarMicrovix() {
-    const lista = selecionados.size > 0 ? filtrados.filter((t) => selecionados.has(t.id)) : filtrados;
-    if (!lista.length) return;
-    setMicrovixAberto(true);
   }
 
   function renderSituacao(t: TituloCompat) {
@@ -482,15 +471,6 @@ export function ContasAPagarView({
 
             <button
               type="button"
-              onClick={handleExportarMicrovix}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5 text-emerald-600" />
-              Microvix (.xlsx)
-            </button>
-
-            <button
-              type="button"
               onClick={async () => {
                 try {
                   await baixarFechamentoContabilZip(dataIni || undefined, dataFim || undefined);
@@ -528,16 +508,6 @@ export function ContasAPagarView({
               <option key={m} value={m}>{m}</option>
             ))}
           </select>
-
-          <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 font-medium cursor-pointer">
-            <input
-              type="checkbox"
-              checked={soNaoExportadosMicrovix}
-              onChange={(e) => setSoNaoExportadosMicrovix(e.target.checked)}
-              className="rounded border-slate-300"
-            />
-            Só não exportados Microvix
-          </label>
 
           <span className="text-slate-400">Venc:</span>
           <input
@@ -689,14 +659,6 @@ export function ContasAPagarView({
                       <div className="font-semibold text-emerald-700 text-xs">{t.doc || "—"}</div>
                       <div className="flex items-center gap-1.5 mt-0.5">
                         <span className="text-[11px] text-slate-500">{t.tipo || "OUTROS"}</span>
-                        {t.exportado_microvix_em && (
-                          <span
-                            title={`Exportado para Linx Microvix em ${formatDateBR(t.exportado_microvix_em.slice(0, 10))}`}
-                            className="inline-flex items-center rounded bg-emerald-50 border border-emerald-200 px-1.5 py-0.2 text-[9px] font-bold text-emerald-700"
-                          >
-                            Microvix ✓
-                          </span>
-                        )}
                       </div>
                     </td>
                     <td className="px-3 py-3 align-top">
@@ -804,20 +766,6 @@ export function ContasAPagarView({
             : filtrados
         }
         onClose={() => setAutorizacaoAberta(false)}
-      />
-      <MicrovixExportModal
-        open={microvixAberto}
-        workspaceNome={workspaceNome}
-        titulos={
-          selecionados.size > 0
-            ? filtrados.filter((t) => selecionados.has(t.id))
-            : filtrados
-        }
-        onClose={() => setMicrovixAberto(false)}
-        onSuccess={(msg) => {
-          setBanner({ tipo: "ok", texto: msg });
-          queryClient.invalidateQueries({ queryKey: ["titulos", tenantId] });
-        }}
       />
     </div>
   );
