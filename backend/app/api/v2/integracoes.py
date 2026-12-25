@@ -157,13 +157,6 @@ def listar_integracoes(
                 "Extrato Eletrônico V10.0 ou API OAuth 2.0 (requer habilitação de Conciliação na Getnet).",
                 disponivel=True,
             ),
-            _serialize_ext(
-                "MICROVIX",
-                "Linx Microvix (B2C NF-e)",
-                "ERP Fiscal / Faturamento",
-                "Consulta NF-es emitidas (B2CConsultaNFe) por CNPJ para alimentar o faturamento real da DRE/CFO e cruzar com Pagar.me.",
-                disponivel=True,
-            ),
             {
                 "provedor": "SEFAZ_A1",
                 "nome": "SEFAZ DF-e (Certificado A1)",
@@ -217,7 +210,7 @@ def salvar_integracao(
     db: Session = Depends(get_db),
 ):
     prov = provedor.strip().upper()
-    if prov not in ("PAGARME", "GETNET", "MICROVIX"):
+    if prov not in ("PAGARME", "GETNET"):
         raise HTTPException(status_code=422, detail=f"Provedor não suportado para configuração direta: {prov}")
 
     cfg = (

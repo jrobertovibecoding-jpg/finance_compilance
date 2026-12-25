@@ -2192,24 +2192,3 @@ export async function conciliarRepassesPagarme(diasAtras = 30): Promise<{
   if (!resp.ok) throw new Error(await parseError(resp));
   return resp.json();
 }
-
-export async function testarIntegracaoMicrovix(): Promise<{ status: string; mensagem: string }> {
-  const resp = await apiFetch("/api/v2/integracoes/microvix/testar", { method: "POST" });
-  if (!resp.ok) throw new Error(await parseError(resp));
-  return resp.json();
-}
-
-export async function sincronizarIntegracaoMicrovix(diasAtras = 30): Promise<{
-  notas_lidas: number;
-  vendas_validas: number;
-  total_faturado: number;
-  mensagem: string;
-}> {
-  const resp = await apiFetch("/api/v2/integracoes/microvix/sincronizar-nfe", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ dias_atras: diasAtras }),
-  });
-  if (!resp.ok) throw new Error(await parseError(resp));
-  return resp.json();
-}

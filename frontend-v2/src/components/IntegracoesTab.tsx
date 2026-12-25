@@ -17,9 +17,7 @@ import {
   fetchCentrosCusto,
   fetchIntegracoes,
   salvarIntegracao,
-  sincronizarIntegracaoMicrovix,
   sincronizarIntegracaoPagarme,
-  testarIntegracaoMicrovix,
   testarIntegracaoPagarme,
   type IntegracaoItem,
 } from "../lib/api";
@@ -105,33 +103,6 @@ export function IntegracoesTab({ tenantId }: { tenantId: string }) {
     },
     onError: (e) => {
       setBanner({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao conciliar TEDs da Pagar.me." });
-    },
-  });
-
-  const testarMicrovixMut = useMutation({
-    mutationFn: testarIntegracaoMicrovix,
-    onSuccess: (res) => {
-      setBanner({ tipo: "ok", texto: res.mensagem });
-      queryClient.invalidateQueries({ queryKey: ["integracoes", tenantId] });
-    },
-    onError: (e) => {
-      setBanner({ tipo: "erro", texto: e instanceof Error ? e.message : "Falha no teste Linx Microvix." });
-      queryClient.invalidateQueries({ queryKey: ["integracoes", tenantId] });
-    },
-  });
-
-  const syncMicrovixMut = useMutation({
-    mutationFn: () => sincronizarIntegracaoMicrovix(diasAtras),
-    onSuccess: (res) => {
-      setBanner({ tipo: "ok", texto: res.mensagem });
-      queryClient.invalidateQueries({ queryKey: ["integracoes", tenantId] });
-      queryClient.invalidateQueries({ queryKey: ["cockpit-cfo", tenantId] });
-      queryClient.invalidateQueries({ queryKey: ["consolidado-holding", tenantId] });
-      queryClient.invalidateQueries({ queryKey: ["dre-gerencial", tenantId] });
-    },
-    onError: (e) => {
-      setBanner({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao sincronizar Linx Microvix." });
-      queryClient.invalidateQueries({ queryKey: ["integracoes", tenantId] });
     },
   });
 
@@ -239,7 +210,7 @@ export function IntegracoesTab({ tenantId }: { tenantId: string }) {
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {integracoes.map((item) => {
-            const editavelDireto = item.provedor === "PAGARME" || item.provedor === "GETNET" || item.provedor === "MICROVIX";
+            const editavelDireto = item.provedor === "PAGARME" || item.provedor === "GETNET";
             return (
               <div
                 key={item.provedor}
@@ -347,38 +318,6 @@ export function IntegracoesTab({ tenantId }: { tenantId: string }) {
                             </button>
                           </>
                         )}
-
-                        {item.provedor === "MICROVIX" && item.configurado && (
-                          <>
-                            <button
-                              type="button"
-                              disabled={testarMicrovixMut.isPending}
-                              onClick={() => testarMicrovixMut.mutate()}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer disabled:opacity-50"
-                            >
-                              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                              {testarMicrovixMut.isPending ? "Testando..." : "Testar"}
-                            </button>
-                            <select
-                              value={diasAtras}
-                              onChange={(e) => setDiasAtras(Number(e.target.value))}
-                              className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-semibold"
-                            >
-                              <option value={7}>Últ. 7d</option>
-                              <option value={30}>Últ. 30d</option>
-                              <option value={90}>Últ. 90d</option>
-                            </select>
-                            <button
-                              type="button"
-                              disabled={syncMicrovixMut.isPending}
-                              onClick={() => syncMicrovixMut.mutate()}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-                            >
-                              <RefreshCw className={`w-3.5 h-3.5 ${syncMicrovixMut.isPending ? "animate-spin" : ""}`} />
-                              {syncMicrovixMut.isPending ? "Sincronizando..." : "Sincronizar NF-es"}
-                            </button>
-                          </>
-                        )}
                       </div>
 
                       {item.configurado && (
@@ -444,54 +383,6 @@ export function IntegracoesTab({ tenantId }: { tenantId: string }) {
                     Detecção automática: aceita tanto API v4 (<code>ak_live_...</code>) quanto API v5 (<code>sk_...</code>) — não precisa mudar a versão na Pagar.me.
                   </p>
                 </div>
-              ) : editando.provedor === "MICROVIX" ? (
-                <>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">Usuário WebAPI (ex: linx_b2c)</label>
-                      <input
-                        type="text"
-                        value={clientId}
-                        onChange={(e) => setClientId(e.target.value)}
-                        placeholder="linx_b2c"
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">Senha WebAPI</label>
-                      <input
-                        type="password"
-                        value={clientSecret}
-                        onChange={(e) => setClientSecret(e.target.value)}
-                        placeholder={editando.configurado ? "Deixe vazio para manter atual" : "Senha do WebAPI"}
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono"
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">Chave de Integração Linx (`chave`)</label>
-                    <input
-                      type="password"
-                      value={apiKey}
-                      onChange={(e) => setApiKey(e.target.value)}
-                      placeholder={editando.configurado ? "Deixe vazio para manter a chave atual" : "Chave UUID fornecida pela Linx"}
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">CNPJ(s) das Lojas (separados por vírgula)</label>
-                    <input
-                      type="text"
-                      value={sellerId}
-                      onChange={(e) => setSellerId(e.target.value)}
-                      placeholder="10436619000105, 10436619000288, ..."
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono"
-                    />
-                    <p className="text-[10px] text-slate-500 mt-1">
-                      Informe 1 ou vários CNPJs (Matriz e Filiais) para puxar o faturamento fiscal de todas as lojas direto para a DRE e o Painel CFO.
-                    </p>
-                  </div>
-                </>
               ) : (
                 <>
                   <div>

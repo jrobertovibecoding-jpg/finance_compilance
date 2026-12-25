@@ -5,7 +5,6 @@ import {
   ArrowRight,
   CalendarClock,
   CheckCircle2,
-  FileSpreadsheet,
   Landmark,
   RefreshCw,
   ShieldAlert,
@@ -425,18 +424,6 @@ export function CockpitCfoView({ tenantId, onNavigate }: CockpitCfoViewProps) {
                 OFX aguardando conciliação
               </span>
               <span className="font-bold text-slate-900">{alertas.ofx_pendentes}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onNavigate("contas-a-pagar")}
-              className="w-full flex items-center justify-between p-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer"
-            >
-              <span className="inline-flex items-center gap-2 font-medium text-slate-700">
-                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
-                Não exportados p/ Microvix
-              </span>
-              <span className="font-bold text-slate-900">{alertas.nao_exportados_microvix}</span>
             </button>
 
             <button
