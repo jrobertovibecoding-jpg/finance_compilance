@@ -93,6 +93,7 @@ def resetar_base_e_criar_demo_comercio(
         DespesaRecorrente,
         Empresa,
         Fornecedor,
+        OrcamentoMeta,
         PlanoConta,
         Titulo,
         UsuarioTenantRole,
@@ -393,6 +394,22 @@ def resetar_base_e_criar_demo_comercio(
             ativo=True,
         )
     )
+
+    # Metas de Orçamento mensais realistas para as 6 áreas do comércio
+    from ...core.orcamento_engine import ORCAMENTO_METAS_PADRAO_BOAH
+    for m_def in ORCAMENTO_METAS_PADRAO_BOAH:
+        db.add(
+            OrcamentoMeta(
+                tenant_id=novo_tenant.id,
+                ano=hoje.year,
+                gestor_area=m_def["gestor_area"],
+                grupo_codigo=m_def["grupo_codigo"],
+                grupo_nome=m_def["grupo_nome"],
+                subcategoria_codigo="",
+                tipo_despesa=m_def["tipo_despesa"],
+                orcamento_mensal=m_def["orcamento_mensal"],
+            )
+        )
 
     # Atualiza refresh token cookie para apontar direto para o novo workspace Demo
     from ...core.auth_v2 import emitir_par_tokens, set_refresh_cookie

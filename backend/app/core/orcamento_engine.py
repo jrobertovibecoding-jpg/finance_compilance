@@ -29,37 +29,22 @@ from openpyxl.utils import get_column_letter
 MESES_PT = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"]
 
 GESTORES_ORDEM = [
-    "Compras",
-    "Coordenadora de E-commerce",
-    "Coordenação de Estilo",
-    "Coordenação de Marketing",
-    "Diretoria",
-    "Administrativo/Financeiro",
-    "Planejamento",
-    "Supervisão de Lojas",
-    "Gerente de Produção",
+    "Mercadorias & Compras",
+    "Equipe & Salários",
+    "Ponto & Estrutura",
+    "Impostos & Taxas",
+    "Entregas & Marketing",
+    "Administrativo & Outros",
 ]
 
-# Metas padrão mensais (editáveis por ano/grupo diretamente na interface)
+# Metas padrão mensais universais para PMEs e Comércio Local (editáveis por ano/área)
 ORCAMENTO_METAS_PADRAO_BOAH: list[dict[str, Any]] = [
-    {"gestor_area": "Compras", "grupo_codigo": "121", "grupo_nome": "121 - Custo Variável - Produção (Matéria-Prima)", "tipo_despesa": "VARIAVEL", "orcamento_mensal": Decimal("184521.45")},
-    {"gestor_area": "Coordenadora de E-commerce", "grupo_codigo": "222", "grupo_nome": "222 - Despesa Variável - Com Vendas", "tipo_despesa": "VARIAVEL", "orcamento_mensal": Decimal("8666.67")},
-    {"gestor_area": "Coordenação de Estilo", "grupo_codigo": "111", "grupo_nome": "111 - Custo Fixo - Desenvolvimento de Produto (Estilo)", "tipo_despesa": "FIXA", "orcamento_mensal": Decimal("1766.67")},
-    {"gestor_area": "Coordenação de Marketing", "grupo_codigo": "217", "grupo_nome": "217 - Despesa Fixa - Marketing", "tipo_despesa": "FIXA", "orcamento_mensal": Decimal("30000.00")},
-    {"gestor_area": "Coordenação de Marketing", "grupo_codigo": "218", "grupo_nome": "218 - Despesa Fixa - Endomarketing", "tipo_despesa": "FIXA", "orcamento_mensal": Decimal("2523.31")},
-    {"gestor_area": "Diretoria", "grupo_codigo": "211D", "grupo_nome": "211 - Despesa Fixa - Administrativas (Diretoria)", "tipo_despesa": "FIXA", "orcamento_mensal": Decimal("2118.62")},
-    {"gestor_area": "Diretoria", "grupo_codigo": "224", "grupo_nome": "224 - Despesa Variável - Investimentos", "tipo_despesa": "VARIAVEL", "orcamento_mensal": Decimal("0.00")},
-    {"gestor_area": "Administrativo/Financeiro", "grupo_codigo": "214", "grupo_nome": "214 - Despesa Fixa - Pessoal", "tipo_despesa": "FIXA", "orcamento_mensal": Decimal("260000.00")},
-    {"gestor_area": "Administrativo/Financeiro", "grupo_codigo": "212", "grupo_nome": "212 - Despesa Fixa - Operacional", "tipo_despesa": "FIXA", "orcamento_mensal": Decimal("145000.00")},
-    {"gestor_area": "Administrativo/Financeiro", "grupo_codigo": "211", "grupo_nome": "211 - Despesa Fixa - Administrativas", "tipo_despesa": "FIXA", "orcamento_mensal": Decimal("55000.00")},
-    {"gestor_area": "Administrativo/Financeiro", "grupo_codigo": "215", "grupo_nome": "215 - Despesa Fixa - Manutenção", "tipo_despesa": "FIXA", "orcamento_mensal": Decimal("12000.00")},
-    {"gestor_area": "Administrativo/Financeiro", "grupo_codigo": "216", "grupo_nome": "216 - Despesa Fixa - Financeiras", "tipo_despesa": "FIXA", "orcamento_mensal": Decimal("6867.58")},
-    {"gestor_area": "Administrativo/Financeiro", "grupo_codigo": "219", "grupo_nome": "219 - Despesa Fixa - Tributos", "tipo_despesa": "FIXA", "orcamento_mensal": Decimal("4000.00")},
-    {"gestor_area": "Administrativo/Financeiro", "grupo_codigo": "223", "grupo_nome": "223 - Despesa Variável - Impostos", "tipo_despesa": "VARIAVEL", "orcamento_mensal": Decimal("250000.00")},
-    {"gestor_area": "Planejamento", "grupo_codigo": "213", "grupo_nome": "213 - Despesa Fixa - Logística", "tipo_despesa": "FIXA", "orcamento_mensal": Decimal("600.00")},
-    {"gestor_area": "Supervisão de Lojas", "grupo_codigo": "221", "grupo_nome": "221 - Despesa Variável - Pessoal / Lojas", "tipo_despesa": "VARIAVEL", "orcamento_mensal": Decimal("130.00")},
-    {"gestor_area": "Gerente de Produção", "grupo_codigo": "112", "grupo_nome": "112 - Custo Fixo - Produção Atelier", "tipo_despesa": "FIXA", "orcamento_mensal": Decimal("1320.51")},
-    {"gestor_area": "Gerente de Produção", "grupo_codigo": "121P", "grupo_nome": "121 - Custo Variável - Produção (Facção & Serviços)", "tipo_despesa": "VARIAVEL", "orcamento_mensal": Decimal("93032.33")},
+    {"gestor_area": "Mercadorias & Compras", "grupo_codigo": "110", "grupo_nome": "Compra de Mercadorias & Estoque", "tipo_despesa": "VARIAVEL", "orcamento_mensal": Decimal("48000.00")},
+    {"gestor_area": "Equipe & Salários", "grupo_codigo": "214", "grupo_nome": "Salários, Comissões & Pró-Labore", "tipo_despesa": "FIXA", "orcamento_mensal": Decimal("7500.00")},
+    {"gestor_area": "Ponto & Estrutura", "grupo_codigo": "211", "grupo_nome": "Aluguel, Energia, Água & Manutenção", "tipo_despesa": "FIXA", "orcamento_mensal": Decimal("5800.00")},
+    {"gestor_area": "Impostos & Taxas", "grupo_codigo": "223", "grupo_nome": "Simples Nacional, ICMS & Taxas Maquininha", "tipo_despesa": "VARIAVEL", "orcamento_mensal": Decimal("3500.00")},
+    {"gestor_area": "Entregas & Marketing", "grupo_codigo": "217", "grupo_nome": "Entregas, Motoboy, Frete & Divulgação", "tipo_despesa": "VARIAVEL", "orcamento_mensal": Decimal("1200.00")},
+    {"gestor_area": "Administrativo & Outros", "grupo_codigo": "215", "grupo_nome": "Contador, Sistemas & Despesas Gerais", "tipo_despesa": "FIXA", "orcamento_mensal": Decimal("1000.00")},
 ]
 
 _CATS_ORC_CACHE: Optional[dict[str, dict[str, str]]] = None
@@ -145,51 +130,40 @@ def classificar_gestor_orcamento(
     prefix3 = cod[:3] if len(cod) >= 3 else ""
     up_sub = _norm_upper(f"{grp_nome} {sub_nome}")
 
-    # Determina tipo FIXA vs VARIAVEL
-    if prefix3 in ("111", "112", "211", "212", "213", "214", "215", "216", "217", "218", "219", "122") or "FIXA" in up_sub or "FIXO" in up_sub:
+    # Classificação universal por área de negócio (Comércio Local / PME)
+    if (
+        prefix3 in ("110", "111", "112", "113", "114", "115", "121")
+        or any(k in up_sub for k in ("MERCADORIA", "ATACAD", "BEBIDA", "HORTIFRUTI", "ACOUGUE", "MATERIAL", "CIMENTO", "EMBALAG", "SACOLA", "QUEBRA", "AVARIA", "CMV", "REVENDA", "ESTOQUE"))
+    ):
+        gestor = "Mercadorias & Compras"
+        grp_cod = "110"
+        grp_nome = "Compra de Mercadorias & Estoque"
+        tipo_despesa = "VARIAVEL"
+    elif any(k in up_sub for k in ("SALARIO", "FUNCIONAR", "FOLHA", "PRO-LABORE", "PRO LABORE", "PESSOAL", "FGTS", "INSS", "COMISSAO", "BALCONISTA")):
+        gestor = "Equipe & Salários"
+        grp_cod = "214"
+        grp_nome = "Salários, Comissões & Pró-Labore"
         tipo_despesa = "FIXA"
-    elif prefix3 in ("121", "221", "222", "223", "224", "225", "226", "227") or "VARIAV" in up_sub or "VARIÁV" in macro_up:
+    elif any(k in up_sub for k in ("ALUGUEL", "ENERGIA", "LUZ", "AGUA", "FREEZER", "CAMARA FRIA", "PONTO", "OCUPACAO", "CONDOMINIO")):
+        gestor = "Ponto & Estrutura"
+        grp_cod = "211"
+        grp_nome = "Aluguel, Energia, Água & Manutenção"
+        tipo_despesa = "FIXA"
+    elif prefix3 in ("219", "223") or any(k in up_sub for k in ("IMPOSTO", "SIMPLES", "DAS", "ICMS", "TRIBUT", "MAQUININHA", "TAXA", "TARIFA", "CARTAO", "MDR")):
+        gestor = "Impostos & Taxas"
+        grp_cod = "223"
+        grp_nome = "Simples Nacional, ICMS & Taxas Maquininha"
+        tipo_despesa = "VARIAVEL"
+    elif prefix3 in ("217", "218", "222") or any(k in up_sub for k in ("MOTOBOY", "ENTREGA", "FRETE", "CARRETO", "COMBUSTIVEL", "CAMINHAO", "MARKETING", "DIVULGACAO", "PANFLETO", "DELIVERY")):
+        gestor = "Entregas & Marketing"
+        grp_cod = "217"
+        grp_nome = "Entregas, Motoboy, Frete & Divulgação"
         tipo_despesa = "VARIAVEL"
     else:
+        gestor = "Administrativo & Outros"
+        grp_cod = "215"
+        grp_nome = "Contador, Sistemas & Despesas Gerais"
         tipo_despesa = "FIXA"
-
-    # Determina gestor responsável + grupo_codigo
-    if prefix3 == "111":
-        gestor = "Coordenação de Estilo"
-        grp_cod = "111"
-    elif prefix3 == "112":
-        gestor = "Gerente de Produção"
-        grp_cod = "112"
-    elif prefix3 == "121":
-        if cod in _CODS_PRODUCAO_SERVICOS or any(k in up_sub for k in ("FACCIONISTA", "FACCAO", "CORTE", "CONSERTO", "LAVANDERIA", "ESTAMPARIA", "BORDADO", "SERVICO")):
-            gestor = "Gerente de Produção"
-            grp_cod = "121P"
-            grp_nome = "121 - Custo Variável - Produção (Facção & Serviços)"
-        else:
-            gestor = "Compras"
-            grp_cod = "121"
-            grp_nome = "121 - Custo Variável - Produção (Matéria-Prima)"
-    elif prefix3 in ("217", "218"):
-        gestor = "Coordenação de Marketing"
-        grp_cod = prefix3
-    elif prefix3 == "222":
-        gestor = "Coordenadora de E-commerce"
-        grp_cod = "222"
-    elif prefix3 == "213":
-        gestor = "Planejamento"
-        grp_cod = "213"
-    elif prefix3 == "221":
-        gestor = "Supervisão de Lojas"
-        grp_cod = "221"
-    elif prefix3 in ("224", "225"):
-        gestor = "Diretoria"
-        grp_cod = prefix3
-    else:
-        gestor = "Administrativo/Financeiro"
-        grp_cod = prefix3 or "211"
-        if prefix3 == "122":
-            grp_cod = "214"
-            grp_nome = "214 - Despesa Fixa - Pessoal"
 
     return {
         "gestor_area": gestor,
