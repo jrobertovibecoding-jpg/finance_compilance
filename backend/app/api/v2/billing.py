@@ -150,17 +150,19 @@ def resetar_base_e_criar_demo_comercio(
         "centros_custo",
         "plano_contas",
         "empresas",
+        "refresh_tokens",
         "usuario_tenant_roles",
     ]
     for tid in tenant_ids_antigos:
         set_rls_context(db, tid)
         for tbl in tabelas_filhas:
             try:
-                db.execute(text(f"DELETE FROM {tbl} WHERE tenant_id = :tid"), {"tid": tid})
+                with db.begin_nested():
+                    db.execute(text(f"DELETE FROM {tbl} WHERE tenant_id = :tid"), {"tid": tid})
             except Exception:
-                db.rollback()
-                set_rls_context(db, tid)
-        db.execute(text("DELETE FROM tenants WHERE id = :tid"), {"tid": tid})
+                pass
+        with db.begin_nested():
+            db.execute(text("DELETE FROM tenants WHERE id = :tid"), {"tid": tid})
     db.flush()
 
     # Cria o novo Workspace Demo realista: Mercado & Adega Modelo
@@ -271,23 +273,25 @@ def resetar_base_e_criar_demo_comercio(
 
     # Gastos Fixos recorrentes
     fixas_spec = [
-        ("Imobiliária Ponto Comercial", "Aluguel do Ponto", "21302", 10, Decimal("3800.00"), "PIX"),
-        ("Energia Elétrica Local S/A", "Energia (Freezers / Câmara Fria)", "21301", 15, Decimal("1450.00"), "BOLETO"),
-        ("Escritório Contábil Parceiro", "Honorários Contábeis", "21306", 20, Decimal("550.00"), "PIX"),
-        ("Internet & Telefonia Loja", "Internet Fibra e Telefone", "21306", 12, Decimal("220.00"), "BOLETO"),
+        ("Imobiliária Ponto Comercial", "Aluguel do Ponto", "21302", 10, Decimal("3800.00")),
+        ("Energia Elétrica Local S/A", "Energia (Freezers / Câmara Fria)", "21301", 15, Decimal("1450.00")),
+        ("Escritório Contábil Parceiro", "Honorários Contábeis", "21306", 20, Decimal("550.00")),
+        ("Internet & Telefonia Loja", "Internet Fibra e Telefone", "21306", 12, Decimal("220.00")),
     ]
-    for forn_n, desc_f, pc_cod, dia_v, val_f, fp_f in fixas_spec:
+    for forn_n, desc_f, pc_cod, dia_v, val_f in fixas_spec:
         db.add(
             DespesaRecorrente(
                 tenant_id=novo_tenant.id,
                 empresa_id=emp.id,
                 centro_custo_id=cc_loja.id,
                 plano_conta_id=pc_map[pc_cod].id,
+                nome=desc_f,
                 favorecido_nome=forn_n,
-                descricao=desc_f,
+                ccusto_nome=cc_loja.nome,
                 dia_vencimento=dia_v,
                 valor_estimado=val_f,
-                forma_pgto=fp_f,
+                mes_ref=hoje.strftime("%Y-%m"),
+                status="PREVISAO",
                 ativo=True,
             )
         )
