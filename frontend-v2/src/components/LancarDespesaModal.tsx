@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileCode2, Plus, Save, Scissors, Sparkles, Trash2, Upload, X } from "lucide-react";
-import { fetchCentrosCusto, fetchMemoriaFornecedor, gravarDocumento, importarArquivoFaccao } from "../lib/api";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { FileCode2, Plus, Save, Sparkles, Trash2, X } from "lucide-react";
+import { fetchMemoriaFornecedor, gravarDocumento } from "../lib/api";
 import { formatBRL, todayISO } from "../lib/format";
 import { parseXmlFiscal, type XmlImpostoParsed, type XmlParcelaParsed } from "../lib/xmlParser";
 import { CentroCustoSelect } from "./CentroCustoSelect";
@@ -17,7 +17,7 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
   const xmlInputRef = useRef<HTMLInputElement | null>(null);
   const hoje = todayISO();
 
-  const [tipoDoc, setTipoDoc] = useState("NFSE");
+  const [tipoDoc, setTipoDoc] = useState("FATURA");
   const [numeroDoc, setNumeroDoc] = useState("");
   const [dataEmissao, setDataEmissao] = useState(hoje);
   const [favorecido, setFavorecido] = useState("");
@@ -30,32 +30,17 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
   const [descricao, setDescricao] = useState("");
   const [pixOuBarras, setPixOuBarras] = useState("");
   const [modoRetencao, setModoRetencao] = useState<"PROPORCIONAL" | "PRIMEIRA">("PROPORCIONAL");
+  const [mostrarRetencoes, setMostrarRetencoes] = useState(false);
   const [impostos, setImpostos] = useState<XmlImpostoParsed[]>([]);
   const [parcelas, setParcelas] = useState<XmlParcelaParsed[]>([]);
   const [xmlInfo, setXmlInfo] = useState("");
   const [memoriaInfo, setMemoriaInfo] = useState("");
   const [erro, setErro] = useState("");
 
-  // Bloco Facção / NF de Industrialização (5901) — aparece só quando Romaneio ou ativado
-  const [mostrarFaccao, setMostrarFaccao] = useState(false);
-  const [facNf5901, setFacNf5901] = useState("");
-  const [facModelo, setFacModelo] = useState("");
-  const [facQtdPecas, setFacQtdPecas] = useState("");
-  const [facVlrPeca, setFacVlrPeca] = useState("");
-  const [facVlrMp, setFacVlrMp] = useState("");
-  const [importando5901, setImportando5901] = useState(false);
-  const remessa5901Ref = useRef<HTMLInputElement | null>(null);
-
-  const { data: centrosCusto = [] } = useQuery({
-    queryKey: ["centros-custo", tenantId],
-    queryFn: fetchCentrosCusto,
-    enabled: open,
-    staleTime: 60_000,
-  });
-
   // Limpa formulário ao fechar e permite fechar com tecla Escape
   useEffect(() => {
     if (!open) {
+      setTipoDoc("FATURA");
       setNumeroDoc("");
       setFavorecido("");
       setCnpj("");
@@ -63,17 +48,12 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
       setCategoriaDre("AUTO");
       setDescricao("");
       setPixOuBarras("");
+      setMostrarRetencoes(false);
       setImpostos([]);
       setParcelas([]);
       setXmlInfo("");
       setMemoriaInfo("");
       setErro("");
-      setMostrarFaccao(false);
-      setFacNf5901("");
-      setFacModelo("");
-      setFacQtdPecas("");
-      setFacVlrPeca("");
-      setFacVlrMp("");
       return;
     }
     const onKey = (ev: KeyboardEvent) => {
@@ -137,57 +117,16 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
       setDescricao(parsed.descricao);
       setImpostos(parsed.impostos);
       setParcelas(parsed.parcelas);
-      if (parsed.eh_faccao) {
-        setMostrarFaccao(true);
-        setCategoriaDre("CMV_PRODUCAO");
-        if (parsed.qtd_pecas) setFacQtdPecas(String(parsed.qtd_pecas));
-        if (parsed.nf_remessa_ref) setFacNf5901(parsed.nf_remessa_ref);
+      if (parsed.impostos.length > 0) {
+        setMostrarRetencoes(true);
       }
       setXmlInfo(
-        `XML ${parsed.tipo_doc} #${parsed.numero_doc} lido (${parsed.parcelas.length} parcela(s), ${parsed.impostos.length} retenção(ões))${parsed.eh_faccao ? " • CFOP Facção detectado!" : ""}.`
+        `XML ${parsed.tipo_doc} #${parsed.numero_doc} lido (${parsed.parcelas.length} parcela(s)${parsed.impostos.length > 0 ? `, ${parsed.impostos.length} retenção(ões)` : ""}).`
       );
     } catch (e) {
       setErro(e instanceof Error ? e.message : "Erro ao ler XML.");
     } finally {
       if (xmlInputRef.current) xmlInputRef.current.value = "";
-    }
-  }
-
-  const facAtivo = tipoDoc === "FACCAO_ROMANEIO" || mostrarFaccao;
-  const facPecasNum = Number(facQtdPecas.replace(",", ".")) || 0;
-  const facVlrPecaNum = Number(facVlrPeca.replace(",", ".")) || 0;
-  const facMpNum = Number(facVlrMp.replace(",", ".")) || 0;
-  const facCmvUnit = facPecasNum > 0 ? (facMpNum + valorNum) / facPecasNum : 0;
-
-  async function handleUploadRemessa5901(file: File | undefined) {
-    if (!file) return;
-    setImportando5901(true);
-    setErro("");
-    try {
-      const res = await importarArquivoFaccao(file);
-      const nfe = res.nfe || {};
-      if (nfe.numero_nf) setFacNf5901(String(nfe.numero_nf));
-      if (nfe.destinatario_nome && !favorecido.trim()) setFavorecido(nfe.destinatario_nome);
-      if (nfe.destinatario_cnpj && !cnpj.trim()) setCnpj(nfe.destinatario_cnpj);
-      if (nfe.valor_total) setFacVlrMp(Number(nfe.valor_total).toFixed(2));
-      setXmlInfo(`Remessa 5901 #${nfe.numero_nf || "—"} vinculada (MP ${formatBRL(nfe.valor_total || 0)}).`);
-    } catch (e) {
-      setErro(e instanceof Error ? e.message : "Falha ao ler arquivo da remessa 5901.");
-    } finally {
-      setImportando5901(false);
-      if (remessa5901Ref.current) remessa5901Ref.current.value = "";
-    }
-  }
-
-  function handleTipoDocChange(novoTipo: string) {
-    setTipoDoc(novoTipo);
-    if (novoTipo === "FACCAO_ROMANEIO") {
-      setMostrarFaccao(true);
-      setCategoriaDre("CMV_PRODUCAO");
-      if (ccusto === "Geral") {
-        const ccFac = centrosCusto.find((c) => /facc|prod/i.test(c.nome));
-        setCcusto(ccFac ? ccFac.nome : "12111 - Faccionista - Mão de Obra");
-      }
     }
   }
 
@@ -199,23 +138,8 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
       return;
     }
     const isBoleto = formaPgto.includes("BOLETO");
-    const moCalc = facVlrPecaNum > 0 ? facVlrPecaNum : facPecasNum > 0 ? valorNum / facPecasNum : 0;
-    const tagFac =
-      facAtivo && (facNf5901.trim() || facModelo.trim() || facPecasNum > 0)
-        ? ` [FACCAO|modelo=${facModelo.trim() || "Geral"}|pecas=${facPecasNum}|mo=${moCalc.toFixed(2)}|mp=${facMpNum.toFixed(2)}|nf5901=${facNf5901.trim()}]`
-        : "";
-    const descBase =
-      descricao.trim() ||
-      (facAtivo
-        ? `Facção ${facModelo.trim() || "Produção"}${facPecasNum > 0 ? ` — ${facPecasNum} pçs` : ""}${facNf5901.trim() ? ` (Ref. NF Ind. ${facNf5901.trim()})` : ""}`
-        : "");
-    const numDocFinal =
-      numeroDoc.trim() ||
-      (tipoDoc === "FACCAO_ROMANEIO"
-        ? facNf5901.trim()
-          ? `ROM-${facNf5901.trim()}`
-          : `ROM-${Date.now().toString().slice(-6)}`
-        : `DOC-${Date.now().toString().slice(-6)}`);
+    const descBase = descricao.trim();
+    const numDocFinal = numeroDoc.trim() || `DOC-${Date.now().toString().slice(-6)}`;
 
     mutation.mutate({
       tipo_doc: tipoDoc,
@@ -226,29 +150,14 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
       vencimento,
       valor_bruto: valorNum,
       descricao: descBase.slice(0, 260),
-      historico: `${descBase}${tagFac}`.slice(0, 480),
-      ccusto: ccusto.trim() || (facAtivo ? "12111 - Faccionista - Mão de Obra" : "Geral"),
-      categoria_dre: categoriaDre !== "AUTO" ? categoriaDre : facAtivo ? "CMV_PRODUCAO" : undefined,
-      cod_operacao: facAtivo ? "1.124 - Industrialização efetuada por outra empresa" : undefined,
+      historico: descBase.slice(0, 480),
+      ccusto: ccusto.trim() || "Geral",
+      categoria_dre: categoriaDre !== "AUTO" ? categoriaDre : undefined,
       forma_pgto: formaPgto,
       linha_dig: isBoleto ? pixOuBarras.trim() : "",
       pix_chave: !isBoleto ? pixOuBarras.trim() : "",
       modo_retencao_parcelas: modoRetencao,
       impostos: impostos.filter((i) => i.valor > 0),
-      itens:
-        facAtivo && facPecasNum > 0
-          ? [
-              {
-                numero_item: 1,
-                descricao: facModelo.trim() || "Mão de Obra Facção",
-                cfop: "1124",
-                unidade: "PC",
-                quantidade: facPecasNum,
-                valor_unitario: moCalc,
-                valor_total: valorNum,
-              },
-            ]
-          : undefined,
       parcelas: parcelas.filter((p) => p.valor > 0),
     });
   }
@@ -258,8 +167,8 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
       <div className="w-full max-w-3xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-auto">
         <div className="bg-slate-900 px-6 py-4 flex items-center justify-between text-white">
           <div>
-            <h2 className="text-base font-bold">Lançar Despesa / Nota Fiscal (XML ou Manual)</h2>
-            <p className="text-xs text-slate-400">Suporta NF-e, NFS-e com retenções editáveis e múltiplas parcelas</p>
+            <h2 className="text-base font-bold">Lançar Despesa / Nota Fiscal</h2>
+            <p className="text-xs text-slate-400">Importe o XML da nota fiscal ou preencha manualmente com múltiplas parcelas</p>
           </div>
           <div className="flex items-center gap-2">
             <input
@@ -310,17 +219,16 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
               <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">Tipo</label>
               <select
                 value={tipoDoc}
-                onChange={(e) => handleTipoDocChange(e.target.value)}
+                onChange={(e) => setTipoDoc(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
               >
-                <option value="NFSE">NFS-e (Serviço)</option>
-                <option value="NFE">NF-e (Produto)</option>
-                <option value="FACCAO_ROMANEIO">Romaneio de Facção (Sem NF)</option>
-                <option value="CTE">CT-e (Frete / Transporte)</option>
                 <option value="FATURA">Fatura / Boleto</option>
-                <option value="TRIBUTO">Imposto / Tributo (DARF, Guia, Taxa)</option>
-                <option value="RECIBO">Recibo / RPA</option>
-                <option value="DESPESA_INTERNA">Despesa Interna</option>
+                <option value="NFE">NF-e (Mercadoria / Produto)</option>
+                <option value="NFSE">NFS-e (Serviço)</option>
+                <option value="RECIBO">Recibo / Pagamento Avulso</option>
+                <option value="TRIBUTO">Imposto / Guia (DAS, DARF, Taxa)</option>
+                <option value="CTE">Frete / Transporte (CT-e)</option>
+                <option value="DESPESA_INTERNA">Despesa da Loja</option>
               </select>
             </div>
             <div>
@@ -399,159 +307,48 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
               >
                 <option value="PIX">PIX</option>
                 <option value="BOLETO">BOLETO</option>
-                <option value="BOLETO OUTROS BANCOS">BOLETO OUTROS BANCOS</option>
+                <option value="DINHEIRO">DINHEIRO (CAIXA)</option>
+                <option value="CARTAO">CARTÃO / DÉBITO</option>
                 <option value="TRANSFERENCIA">TRANSFERÊNCIA</option>
                 <option value="DEBITO AUTOMATICO">DÉBITO AUTOMÁTICO</option>
               </select>
             </div>
             <div>
-              <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">Centro de Custo</label>
+              <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">Categoria / Conta</label>
               <CentroCustoSelect tenantId={tenantId} value={ccusto} onChange={setCcusto} />
             </div>
             <div>
-              <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">Linha DRE (Margem)</label>
+              <label className="block text-[11px] font-semibold uppercase text-slate-600 mb-1">Tipo de Gasto (Lucro)</label>
               <select
                 value={categoriaDre}
                 onChange={(e) => setCategoriaDre(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
               >
-                <option value="AUTO">Automático (pelo CC)</option>
-                <option value="CMV_PRODUCAO">CMV / Produção / Facção</option>
-                <option value="DEDUCOES_IMPOSTOS">Impostos s/ Vendas</option>
-                <option value="VARIAVEIS_VENDAS">Despesa Variável / Vendas</option>
-                <option value="PESSOAL_FIXO">Pessoal & Folha</option>
-                <option value="FIXAS_OPERACIONAIS">Despesa Fixa / Adm.</option>
-                <option value="FINANCEIRAS">Financeira / Bancária</option>
-                <option value="INVESTIMENTOS">Investimento / CAPEX</option>
-                <option value="RETIRADA_SOCIOS">Retirada de Sócios</option>
+                <option value="AUTO">Automático (pela categoria)</option>
+                <option value="CMV_PRODUCAO">Mercadorias / Compras (CMV)</option>
+                <option value="DEDUCOES_IMPOSTOS">Impostos (Simples / ICMS)</option>
+                <option value="VARIAVEIS_VENDAS">Entregas / Vendas / Maquininha</option>
+                <option value="PESSOAL_FIXO">Equipe & Salários</option>
+                <option value="FIXAS_OPERACIONAIS">Gastos Fixos (Aluguel / Luz / Adm.)</option>
+                <option value="FINANCEIRAS">Taxas / Juros Bancários</option>
+                <option value="INVESTIMENTOS">Investimentos / Equipamentos</option>
+                <option value="RETIRADA_SOCIOS">Retirada de Sócios (Pró-Labore)</option>
               </select>
             </div>
           </div>
 
-          {/* Facção & NF de Industrialização (5901) — compacto e opcional */}
-          {!facAtivo ? (
+          {/* Retenções na Fonte — oculto por padrão para manter o formulário enxuto */}
+          {!mostrarRetencoes && impostos.length === 0 ? (
             <div className="flex justify-end">
               <button
                 type="button"
-                onClick={() => {
-                  setMostrarFaccao(true);
-                  setCategoriaDre("CMV_PRODUCAO");
-                }}
-                className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 hover:underline cursor-pointer"
+                onClick={() => setMostrarRetencoes(true)}
+                className="text-[11px] font-semibold text-slate-500 hover:text-emerald-700 hover:underline cursor-pointer"
               >
-                <Scissors className="w-3.5 h-3.5" />
-                + Referenciar NF de Industrialização / Facção (5901)
+                + Adicionar retenção de imposto na fonte (opcional)
               </button>
             </div>
           ) : (
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
-                  <Scissors className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>Facção & NF de Industrialização (Remessa 5901)</span>
-                  {facCmvUnit > 0 && (
-                    <span className="ml-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
-                      CMV/pç: {formatBRL(facCmvUnit)}
-                    </span>
-                  )}
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    ref={remessa5901Ref}
-                    type="file"
-                    accept=".xml,.pdf"
-                    className="hidden"
-                    onChange={(e) => handleUploadRemessa5901(e.target.files?.[0])}
-                  />
-                  <button
-                    type="button"
-                    disabled={importando5901}
-                    onClick={() => remessa5901Ref.current?.click()}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-100 text-[11px] font-semibold cursor-pointer"
-                  >
-                    <Upload className="w-3 h-3" />
-                    {importando5901 ? "Lendo..." : "Ler XML/PDF 5901"}
-                  </button>
-                  {tipoDoc !== "FACCAO_ROMANEIO" && (
-                    <button
-                      type="button"
-                      onClick={() => setMostrarFaccao(false)}
-                      className="text-[11px] text-slate-500 hover:text-slate-700 cursor-pointer"
-                    >
-                      Ocultar
-                    </button>
-                  )}
-                </div>
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-                <div>
-                  <label className="block text-[10px] font-semibold uppercase text-emerald-900/80 mb-1">NF Ind. / 5901</label>
-                  <input
-                    type="text"
-                    value={facNf5901}
-                    onChange={(e) => setFacNf5901(e.target.value)}
-                    placeholder="Ex: 54711"
-                    className="w-full rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-xs font-mono"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="block text-[10px] font-semibold uppercase text-emerald-900/80 mb-1">Modelo / Peça</label>
-                  <input
-                    type="text"
-                    value={facModelo}
-                    onChange={(e) => setFacModelo(e.target.value)}
-                    placeholder="Ex: Vestido Midi Linho"
-                    className="w-full rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-semibold uppercase text-emerald-900/80 mb-1">Qtd. Peças</label>
-                  <input
-                    type="text"
-                    value={facQtdPecas}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      setFacQtdPecas(v);
-                      const q = Number(v.replace(",", ".")) || 0;
-                      const mo = Number(facVlrPeca.replace(",", ".")) || 0;
-                      if (q > 0 && mo > 0) setValorBruto((q * mo).toFixed(2));
-                    }}
-                    placeholder="Ex: 120"
-                    className="w-full rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-xs tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-semibold uppercase text-emerald-900/80 mb-1">MO / Peça (R$)</label>
-                  <input
-                    type="text"
-                    value={facVlrPeca}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      setFacVlrPeca(v);
-                      const mo = Number(v.replace(",", ".")) || 0;
-                      const q = Number(facQtdPecas.replace(",", ".")) || 0;
-                      if (q > 0 && mo > 0) setValorBruto((q * mo).toFixed(2));
-                    }}
-                    placeholder="0,00"
-                    className="w-full rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-xs tabular-nums"
-                  />
-                </div>
-              </div>
-              <div className="flex items-center gap-2 text-[11px] text-emerald-800">
-                <label className="font-semibold whitespace-nowrap">Matéria-Prima (MP) R$ (opcional):</label>
-                <input
-                  type="text"
-                  value={facVlrMp}
-                  onChange={(e) => setFacVlrMp(e.target.value)}
-                  placeholder="0,00"
-                  className="w-28 rounded-md border border-emerald-200 bg-white px-2 py-1 text-xs tabular-nums"
-                />
-                <span className="text-[10px] text-emerald-700/80">Alimenta automaticamente o Relatório Facção & Produção, BI e DRE (CMV).</span>
-              </div>
-            </div>
-          )}
-
-          {/* Retenções na Fonte */}
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-bold text-slate-800">
@@ -574,6 +371,15 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
                   <Plus className="w-3 h-3" />
                   Retenção
                 </button>
+                {impostos.length === 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setMostrarRetencoes(false)}
+                    className="text-[11px] text-slate-400 hover:text-slate-700 px-1.5 cursor-pointer"
+                  >
+                    Ocultar
+                  </button>
+                )}
               </div>
             </div>
 
@@ -612,6 +418,7 @@ export function LancarDespesaModal({ open, tenantId, onClose }: LancarDespesaMod
               </div>
             ))}
           </div>
+          )}
 
           {/* Parcelas */}
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
