@@ -58,7 +58,7 @@ type SortCol = "DOC" | "FAV" | "PGTO" | "VENC" | "VALOR" | "STATUS";
 
 export function ContasAPagarView({
   tenantId,
-  workspaceNome = "JR FinCloud",
+  workspaceNome = "Brocollis Gestão",
   workspaceCnpj,
 }: {
   tenantId: string;

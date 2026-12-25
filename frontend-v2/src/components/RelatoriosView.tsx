@@ -58,7 +58,7 @@ const TITULOS_RELATORIO: Record<RelatorioTipo, string> = {
 
 export function RelatoriosView({
   tenantId,
-  workspaceNome = "JR FinCloud",
+  workspaceNome = "Brocollis Gestão",
   workspaceCnpj,
 }: {
   tenantId: string;
@@ -355,9 +355,11 @@ export function RelatoriosView({
       {/* CABEÇALHO OFICIAL PARA IMPRESSÃO A4 / PDF */}
       <div className="hidden print:flex items-center justify-between border-b-2 border-slate-900 pb-3 mb-3">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-lg bg-emerald-600 text-white font-bold flex items-center justify-center text-xs">
-            JR
-          </div>
+          <img
+            src="/logo-brocollis.webp"
+            alt="Brocollis Gestão"
+            className="w-9 h-9 rounded-lg object-cover border border-emerald-700/30 bg-[#06382B]"
+          />
           <div>
             <div className="text-sm font-extrabold text-slate-900 uppercase tracking-tight">
               {TITULOS_RELATORIO[tipo]}

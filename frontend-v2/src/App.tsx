@@ -237,8 +237,8 @@ export function App() {
 
   if (booting) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-300 flex items-center justify-center text-sm">
-        Conectando sessão segura JR FinCloud...
+      <div className="min-h-screen bg-[#06382B] text-emerald-100 flex items-center justify-center text-sm font-medium">
+        Conectando sessão segura Brocollis Gestão...
       </div>
     );
   }
@@ -249,7 +249,7 @@ export function App() {
 
   const tenantId = session.tenant?.id || "default";
   const activeWs = session.workspaces.find((w) => w.id === tenantId) || session.tenant;
-  const workspaceNomeAtivo = activeWs?.nome || "JR FinCloud";
+  const workspaceNomeAtivo = activeWs?.nome || "Brocollis Gestão";
   const workspaceCnpjAtivo = activeWs?.cnpj || null;
   const userRole = String(activeWs?.role || session.usuario.role || "FINANCEIRO").toUpperCase();
   const isContador = userRole === "CONTADOR_LEITURA";
@@ -297,11 +297,13 @@ export function App() {
       >
         <div className="p-4 border-b border-slate-800 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-emerald-600 text-white font-bold flex items-center justify-center text-sm">
-              JR
-            </div>
+            <img
+              src="/logo-brocollis.webp"
+              alt="Brocollis Gestão"
+              className="w-10 h-10 rounded-xl object-cover border border-emerald-500/30 bg-[#06382B] shrink-0"
+            />
             <div>
-              <div className="text-sm font-bold text-white leading-tight">JR FinCloud</div>
+              <div className="text-sm font-extrabold text-white leading-tight tracking-tight">Brocollis Gestão</div>
               <div className="text-[11px] text-emerald-400 font-medium">Gestão Estratégica & Comercial</div>
             </div>
           </div>

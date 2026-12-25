@@ -822,7 +822,7 @@ export function AdminCadastrosView({ tenantId, userRole = "FINANCEIRO" }: { tena
               {podeGerirUsuarios && (
                 <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs text-slate-600 font-medium">
-                    Licenças oficiais JR FinCloud (PIX, Boleto ou Cartão):
+                    Licenças oficiais Brocollis Gestão (PIX, Boleto ou Cartão):
                   </span>
                   <div className="flex flex-wrap items-center gap-2">
                     {[

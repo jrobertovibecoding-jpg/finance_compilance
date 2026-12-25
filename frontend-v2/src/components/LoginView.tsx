@@ -103,16 +103,18 @@ export function LoginView({ onSuccess }: LoginViewProps) {
   return (
     <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
       <div className="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-12 rounded-2xl overflow-hidden shadow-2xl border border-slate-800 bg-white">
-        {/* Painel Esquerdo: Posicionamento Comercial JR FinCloud */}
-        <div className="hidden lg:flex lg:col-span-5 bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950 p-8 text-white flex-col justify-between">
+        {/* Painel Esquerdo: Posicionamento Comercial Brocollis Gestão */}
+        <div className="hidden lg:flex lg:col-span-5 bg-gradient-to-br from-[#06382B] via-[#06382B] to-slate-950 p-8 text-white flex-col justify-between">
           <div className="space-y-6">
             <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-xl bg-emerald-600 flex items-center justify-center font-extrabold text-lg tracking-tight shadow-lg shadow-emerald-900/40">
-                JR
-              </div>
+              <img
+                src="/logo-brocollis.webp"
+                alt="Brocollis Gestão"
+                className="w-12 h-12 rounded-xl object-cover border border-emerald-400/30 shadow-lg shadow-emerald-950/50"
+              />
               <div>
-                <div className="text-lg font-bold leading-tight">JR FinCloud</div>
-                <div className="text-[11px] text-emerald-400 font-semibold">Gestão Estratégica & Comercial</div>
+                <div className="text-lg font-extrabold leading-tight tracking-tight">Brocollis Gestão</div>
+                <div className="text-[11px] text-emerald-300 font-semibold">por Brocollis Tecnologia</div>
               </div>
             </div>
 
@@ -141,20 +143,22 @@ export function LoginView({ onSuccess }: LoginViewProps) {
             </div>
           </div>
 
-          <div className="pt-6 border-t border-slate-800/80 text-[11px] text-slate-400 flex items-center justify-between">
-            <span>Dados isolados e criptografados</span>
-            <span className="text-emerald-400 font-semibold">100% na nuvem</span>
+          <div className="pt-6 border-t border-emerald-800/60 text-[11px] text-emerald-100/70 flex items-center justify-between">
+            <span>Brocollis Tecnologia • Dados criptografados</span>
+            <span className="text-emerald-300 font-semibold">100% na nuvem</span>
           </div>
         </div>
 
         {/* Painel Direito: Login / Trial */}
         <div className="lg:col-span-7 bg-white flex flex-col justify-center">
-          <div className="bg-slate-900 lg:bg-white px-6 py-5 lg:pt-7 lg:pb-2 text-white lg:text-slate-900 border-b border-slate-800 lg:border-b-0">
+          <div className="bg-[#06382B] lg:bg-white px-6 py-5 lg:pt-7 lg:pb-2 text-white lg:text-slate-900 border-b border-emerald-900 lg:border-b-0">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex lg:hidden items-center justify-center font-bold text-lg tracking-tight">
-                  JR
-                </div>
+                <img
+                  src="/logo-brocollis.webp"
+                  alt="Brocollis Gestão"
+                  className="w-10 h-10 rounded-xl object-cover border border-emerald-400/30 lg:hidden"
+                />
                 <div>
                   <h1 className="text-lg font-bold leading-tight">
                     {modo === "LOGIN" ? "Acessar sua conta" : modo === "TRIAL" ? "Criar conta grátis (14 dias)" : "Redefinir senha"}
