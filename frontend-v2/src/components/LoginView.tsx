@@ -9,19 +9,34 @@ interface LoginViewProps {
 
 const SEGMENTOS_WIZARD = [
   {
-    codigo: "MODA_VAREJO",
-    titulo: "Moda & Varejo Multi-Loja",
-    desc: "CMV, facção, aluguel/FPP de shopping, fretes e GNRE.",
+    codigo: "COMERCIO_BAIRRO",
+    titulo: "Comércio Local / Loja de Bairro",
+    desc: "Categorias simples para qualquer loja começar em 2 minutos.",
   },
   {
-    codigo: "ECOMMERCE",
-    titulo: "E-commerce & D2C",
-    desc: "Mídia paga, marketplaces, gateway MDR, fulfillment e logística.",
+    codigo: "MERCADINHO",
+    titulo: "Mercadinho, Mercearia & Padaria",
+    desc: "Atacadão, hortifruti, açougue, energia de freezers e quebras.",
+  },
+  {
+    codigo: "DEPOSITO_BEBIDAS",
+    titulo: "Depósito de Bebidas & Conveniência",
+    desc: "Distribuidoras, gelo, câmara fria, motoboys e entregas.",
+  },
+  {
+    codigo: "MATERIAL_CONSTRUCAO",
+    titulo: "Material de Construção & Ferragens",
+    desc: "Materiais, frete, caminhão, funcionários e avarias.",
+  },
+  {
+    codigo: "MODA_VAREJO",
+    titulo: "Moda, Roupas & Acessórios",
+    desc: "Fornecedores de moda, embalagens, aluguel e comissões.",
   },
   {
     codigo: "SERVICOS_BPO",
-    titulo: "Serviços, Agências & BPO",
-    desc: "Prestadores PJ, folha enxuta, ISS/Simples e recorrência.",
+    titulo: "Serviços & Oficinas",
+    desc: "Prestadores, equipe, aluguel e impostos mensais.",
   },
 ];
 
@@ -44,7 +59,7 @@ export function LoginView({ onSuccess }: LoginViewProps) {
   const [nomeEmpresa, setNomeEmpresa] = useState("");
   const [cnpj, setCnpj] = useState("");
   const [regime, setRegime] = useState("SIMPLES_NACIONAL");
-  const [segmento, setSegmento] = useState("MODA_VAREJO");
+  const [segmento, setSegmento] = useState("COMERCIO_BAIRRO");
 
   const [loading, setLoading] = useState(false);
   const [erro, setErro] = useState("");
@@ -87,27 +102,79 @@ export function LoginView({ onSuccess }: LoginViewProps) {
 
   return (
     <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
-        <div className="bg-slate-900 px-6 py-6 text-white">
-          <div className="flex items-center justify-between gap-3">
+      <div className="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-12 rounded-2xl overflow-hidden shadow-2xl border border-slate-800 bg-white">
+        {/* Painel Esquerdo: Posicionamento Comercial JR FinCloud */}
+        <div className="hidden lg:flex lg:col-span-5 bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950 p-8 text-white flex-col justify-between">
+          <div className="space-y-6">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-600 flex items-center justify-center font-bold text-lg tracking-tight">
+              <div className="w-11 h-11 rounded-xl bg-emerald-600 flex items-center justify-center font-extrabold text-lg tracking-tight shadow-lg shadow-emerald-900/40">
                 JR
               </div>
               <div>
-                <h1 className="text-lg font-semibold leading-tight">JR FinCloud</h1>
-                <p className="text-xs text-slate-400">
-                  {modo === "LOGIN" ? "Gestão Financeira & Controladoria" : `Criar Conta Grátis (14 dias) • Passo ${passo}/3`}
-                </p>
+                <div className="text-lg font-bold leading-tight">JR FinCloud</div>
+                <div className="text-[11px] text-emerald-400 font-semibold">Gestão Estratégica & Comercial</div>
               </div>
             </div>
-            {modo === "TRIAL" && (
-              <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-bold uppercase">
-                Trial 14d
-              </span>
-            )}
+
+            <div className="space-y-2.5 pt-2">
+              <h2 className="text-2xl font-extrabold leading-snug tracking-tight">
+                Saiba em 10 segundos se a sua empresa está dando lucro de verdade.
+              </h2>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Feito para donos de comércio, mercadinhos, depósitos, lojas e serviços que querem sair das planilhas e dominar o caixa sem complicação.
+              </p>
+            </div>
+
+            <div className="space-y-3 pt-2 text-xs text-slate-200">
+              <div className="flex items-start gap-2.5">
+                <Sparkles className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                <span><strong>Fechamento de Caixa em 30s:</strong> Dinheiro, PIX e Cartões direto no Lucro do Mês.</span>
+              </div>
+              <div className="flex items-start gap-2.5">
+                <Building2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                <span><strong>Contas a Pagar & Fluxo 30d:</strong> saiba antes se vai faltar ou sobrar dinheiro.</span>
+              </div>
+              <div className="flex items-start gap-2.5">
+                <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                <span><strong>Preço fixo justo:</strong> sem cobrar mais caro quando a sua loja cresce.</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="pt-6 border-t border-slate-800/80 text-[11px] text-slate-400 flex items-center justify-between">
+            <span>Dados isolados e criptografados</span>
+            <span className="text-emerald-400 font-semibold">100% na nuvem</span>
           </div>
         </div>
+
+        {/* Painel Direito: Login / Trial */}
+        <div className="lg:col-span-7 bg-white flex flex-col justify-center">
+          <div className="bg-slate-900 lg:bg-white px-6 py-5 lg:pt-7 lg:pb-2 text-white lg:text-slate-900 border-b border-slate-800 lg:border-b-0">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex lg:hidden items-center justify-center font-bold text-lg tracking-tight">
+                  JR
+                </div>
+                <div>
+                  <h1 className="text-lg font-bold leading-tight">
+                    {modo === "LOGIN" ? "Acessar sua conta" : modo === "TRIAL" ? "Criar conta grátis (14 dias)" : "Redefinir senha"}
+                  </h1>
+                  <p className="text-xs text-slate-400 lg:text-slate-500">
+                    {modo === "LOGIN"
+                      ? "Entre com seu e-mail e senha para abrir o Painel do Dono"
+                      : modo === "TRIAL"
+                        ? `Passo ${passo} de 3 — pronto para usar em 2 minutos`
+                        : "Recupere o acesso ao seu workspace"}
+                  </p>
+                </div>
+              </div>
+              {modo === "TRIAL" && (
+                <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 lg:bg-emerald-100 text-emerald-300 lg:text-emerald-800 text-[10px] font-bold uppercase">
+                  Trial 14d
+                </span>
+              )}
+            </div>
+          </div>
 
         {modo === "LOGIN" ? (
           <form onSubmit={handleLogin} className="p-6 space-y-4">
@@ -506,6 +573,7 @@ export function LoginView({ onSuccess }: LoginViewProps) {
             </div>
           </form>
         )}
+        </div>
       </div>
     </div>
   );

@@ -172,20 +172,20 @@ export function CockpitCfoView({ tenantId, onNavigate }: CockpitCfoViewProps) {
 
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
             <div className="rounded-lg bg-slate-50 p-3 border border-slate-100">
-              <div className="text-[10px] font-semibold uppercase text-slate-500">Receita Bruta Mês</div>
+              <div className="text-[10px] font-semibold uppercase text-slate-500">Vendas do Mês</div>
               <div className="text-base font-extrabold text-slate-900 tabular-nums mt-0.5">
                 {formatBRL(resultado_mes.receita_bruta)}
               </div>
             </div>
-            <div className="rounded-lg bg-slate-50 p-3 border border-slate-100">
-              <div className="text-[10px] font-semibold uppercase text-slate-500">Margem de Contribuição</div>
+            <div className="rounded-lg bg-slate-50 p-3 border border-slate-100" title="Quanto sobra das vendas depois de pagar mercadorias, taxas e impostos diretos">
+              <div className="text-[10px] font-semibold uppercase text-slate-500">Sobra após Mercadoria</div>
               <div className="text-base font-extrabold text-slate-900 tabular-nums mt-0.5">
                 {formatBRL(resultado_mes.margem_contribuicao)}{" "}
                 <span className="text-xs font-bold text-emerald-700">({resultado_mes.margem_contribuicao_pct}%)</span>
               </div>
             </div>
-            <div className="rounded-lg bg-slate-50 p-3 border border-slate-100">
-              <div className="text-[10px] font-semibold uppercase text-slate-500">EBITDA</div>
+            <div className="rounded-lg bg-slate-50 p-3 border border-slate-100" title="Resultado operacional da loja antes de juros e investimentos">
+              <div className="text-[10px] font-semibold uppercase text-slate-500">Resultado Operacional</div>
               <div
                 className={`text-base font-extrabold tabular-nums mt-0.5 ${
                   resultado_mes.ebitda < 0 ? "text-red-600" : "text-slate-900"
@@ -203,7 +203,7 @@ export function CockpitCfoView({ tenantId, onNavigate }: CockpitCfoViewProps) {
                     : "bg-slate-50 border-slate-100"
               }`}
             >
-              <div className="text-[10px] font-semibold uppercase text-slate-600">Lucro / Prejuízo Líquido</div>
+              <div className="text-[10px] font-semibold uppercase text-slate-600">Lucro Real do Mês</div>
               <div
                 className={`text-base font-extrabold tabular-nums mt-0.5 ${
                   resultado_mes.lucro_liquido < 0 ? "text-red-700" : "text-emerald-700"
@@ -213,8 +213,8 @@ export function CockpitCfoView({ tenantId, onNavigate }: CockpitCfoViewProps) {
                 <span className="text-xs font-bold">({resultado_mes.margem_liquida_pct}%)</span>
               </div>
             </div>
-            <div className="rounded-lg bg-slate-50 p-3 border border-slate-100">
-              <div className="text-[10px] font-semibold uppercase text-slate-500">Ponto de Equilíbrio</div>
+            <div className="rounded-lg bg-slate-50 p-3 border border-slate-100" title="Mínimo que a loja precisa vender no mês para empatar as contas">
+              <div className="text-[10px] font-semibold uppercase text-slate-500">Meta Mínima (Empate)</div>
               <div className="text-base font-extrabold text-slate-900 tabular-nums mt-0.5">
                 {resultado_mes.ponto_equilibrio > 0 ? formatBRL(resultado_mes.ponto_equilibrio) : "—"}
               </div>
@@ -223,9 +223,67 @@ export function CockpitCfoView({ tenantId, onNavigate }: CockpitCfoViewProps) {
         </div>
       )}
 
-      {/* KPIs CFO (Ciclo Financeiro) & Consolidação Holding */}
+      {/* Gráfico Visual Vendas × Gastos + Saúde do Prazo (e Consolidado só quando houver 2+ lojas) */}
       {holding && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Gráfico Visual: Vendas × Gastos do Mês */}
+          {(() => {
+            const vendasMes = Math.max(0, resultado_mes?.receita_bruta ?? holding.consolidado.receita_mes ?? 0);
+            const gastosMes = Math.max(0, holding.consolidado.despesa_mes ?? 0);
+            const maxBar = Math.max(vendasMes, gastosMes, 1);
+            const pctVendas = Math.min(100, Math.round((vendasMes / maxBar) * 100));
+            const pctGastos = Math.min(100, Math.round((gastosMes / maxBar) * 100));
+            const pe = resultado_mes?.ponto_equilibrio || 0;
+            const pctPe = pe > 0 ? Math.min(150, Math.round((vendasMes / pe) * 100)) : 0;
+
+            return (
+              <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase text-slate-500">
+                    Raio-X Visual do Mês (Entradas × Saídas)
+                  </span>
+                  {pe > 0 && (
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                        pctPe >= 100 ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
+                      }`}
+                    >
+                      {pctPe >= 100 ? `Meta de empate batida (${pctPe}%)` : `${pctPe}% da meta mínima`}
+                    </span>
+                  )}
+                </div>
+
+                <div className="space-y-2.5">
+                  <div>
+                    <div className="flex justify-between text-xs mb-1">
+                      <span className="font-semibold text-emerald-800">Vendas / Entradas</span>
+                      <span className="font-bold text-slate-900 tabular-nums">{formatBRL(vendasMes)}</span>
+                    </div>
+                    <div className="h-3 rounded-full bg-slate-100 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-emerald-500 transition-all duration-500"
+                        style={{ width: `${pctVendas}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between text-xs mb-1">
+                      <span className="font-semibold text-rose-700">Compras & Despesas</span>
+                      <span className="font-bold text-slate-900 tabular-nums">{formatBRL(gastosMes)}</span>
+                    </div>
+                    <div className="h-3 rounded-full bg-slate-100 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-rose-500 transition-all duration-500"
+                        style={{ width: `${pctGastos}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
           <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-2">
             <div className="text-[11px] font-bold uppercase text-slate-500">
               Saúde do Prazo (Receber × Pagar)
@@ -253,32 +311,34 @@ export function CockpitCfoView({ tenantId, onNavigate }: CockpitCfoViewProps) {
             <p className="text-[11px] text-slate-500">{holding.kpis_cfo.diagnostico_ciclo}</p>
           </div>
 
-          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase text-slate-500">
-                Visão Consolidada do Grupo ({holding.consolidado.qtd_empresas} workspace{holding.consolidado.qtd_empresas > 1 ? "s" : ""})
-              </span>
-              <span className="text-xs font-bold text-emerald-700">
-                Caixa Total: {formatBRL(holding.consolidado.saldo_caixa_total)}
-              </span>
-            </div>
-            <div className="grid grid-cols-3 gap-3 pt-1 text-xs">
-              <div>
-                <div className="text-[10px] text-slate-500">Receita Mês</div>
-                <div className="font-bold text-slate-900 tabular-nums">{formatBRL(holding.consolidado.receita_mes)}</div>
+          {holding.consolidado.qtd_empresas > 1 && (
+            <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase text-slate-500">
+                  Visão Consolidada do Grupo ({holding.consolidado.qtd_empresas} empresas)
+                </span>
+                <span className="text-xs font-bold text-emerald-700">
+                  Caixa Total: {formatBRL(holding.consolidado.saldo_caixa_total)}
+                </span>
               </div>
-              <div>
-                <div className="text-[10px] text-slate-500">Despesa Mês</div>
-                <div className="font-bold text-rose-700 tabular-nums">{formatBRL(holding.consolidado.despesa_mes)}</div>
-              </div>
-              <div>
-                <div className="text-[10px] text-slate-500">Resultado ({holding.consolidado.margem_pct}%)</div>
-                <div className={`font-bold tabular-nums ${holding.consolidado.resultado_mes < 0 ? "text-red-700" : "text-emerald-700"}`}>
-                  {formatBRL(holding.consolidado.resultado_mes)}
+              <div className="grid grid-cols-3 gap-3 pt-1 text-xs">
+                <div>
+                  <div className="text-[10px] text-slate-500">Receita Mês</div>
+                  <div className="font-bold text-slate-900 tabular-nums">{formatBRL(holding.consolidado.receita_mes)}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-slate-500">Despesa Mês</div>
+                  <div className="font-bold text-rose-700 tabular-nums">{formatBRL(holding.consolidado.despesa_mes)}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-slate-500">Resultado ({holding.consolidado.margem_pct}%)</div>
+                  <div className={`font-bold tabular-nums ${holding.consolidado.resultado_mes < 0 ? "text-red-700" : "text-emerald-700"}`}>
+                    {formatBRL(holding.consolidado.resultado_mes)}
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
