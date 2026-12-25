@@ -39,9 +39,9 @@ logger = logging.getLogger("jrfincloud.main")
 _PAGE_CSP = (
     "default-src 'self'; "
     "script-src 'self' 'unsafe-inline'; "
-    "style-src 'self' 'unsafe-inline'; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
     "img-src 'self' data: blob: https:; "
-    "font-src 'self' data:; "
+    "font-src 'self' data: https://fonts.gstatic.com; "
     "connect-src 'self' https://brasilapi.com.br https://*.onrender.com https://*.supabase.co https://*.brocollis.com.br https://*.r2.cloudflarestorage.com https://*.amazonaws.com http://localhost:* http://127.0.0.1:*; "
     "object-src 'none'; "
     "base-uri 'self'; "
@@ -245,6 +245,39 @@ def root():
         "status": "online",
         "docs": "/docs" if ENABLE_API_DOCS else None,
     }
+
+
+def _resolver_brocollis_dir():
+    for cand in (BASE_DIR / "brocollis", BASE_DIR.parent / "brocollis"):
+        if (cand / "landing-page-brocollis.html").exists():
+            return cand
+    return None
+
+
+@app.get("/site")
+@app.get("/site/")
+def landing_page_brocollis():
+    bdir = _resolver_brocollis_dir()
+    if bdir is None:
+        return JSONResponse({"detail": "Landing page não encontrada."}, status_code=404)
+    return FileResponse(
+        bdir / "landing-page-brocollis.html",
+        media_type="text/html",
+        headers={"Cache-Control": "public, max-age=300"},
+    )
+
+
+@app.get("/site/logo-brocollis.webp")
+@app.get("/logo-brocollis.webp")
+def landing_page_logo():
+    bdir = _resolver_brocollis_dir()
+    if bdir is None or not (bdir / "logo-brocollis.webp").exists():
+        return JSONResponse({"detail": "Logo não encontrada."}, status_code=404)
+    return FileResponse(
+        bdir / "logo-brocollis.webp",
+        media_type="image/webp",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 @app.get("/classic")

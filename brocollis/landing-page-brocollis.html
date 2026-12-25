@@ -1,0 +1,981 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <title>Brocollis Tecnologia — Sistemas prontos para fazer seu comércio lucrar</title>
+    <meta
+      name="description"
+      content="Brocollis Gestão (a partir de R$ 97/mês) e Brocollis Loja: controle de caixa em 30 segundos, contas a pagar/receber, fluxo de caixa e lucro real para comércios de bairro. Salvador/BA e todo o Brasil."
+    />
+    <link rel="icon" type="image/webp" href="./logo-brocollis.webp" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Sora:wght@700;800&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --bg: #042b21;
+        --bg-deep: #021f18;
+        --panel: rgba(255, 255, 255, 0.045);
+        --panel-strong: rgba(255, 255, 255, 0.075);
+        --line: rgba(126, 217, 87, 0.28);
+        --line-soft: rgba(255, 255, 255, 0.1);
+        --green: #7ed957;
+        --green-2: #2ecc71;
+        --ink: #f4fbf7;
+        --muted: #cbe4d6;
+        --faint: #8eb7a2;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-behavior: smooth;
+      }
+      body {
+        margin: 0;
+        font-family: "Inter", system-ui, -apple-system, sans-serif;
+        background: var(--bg);
+        color: var(--ink);
+        line-height: 1.6;
+        -webkit-font-smoothing: antialiased;
+      }
+      h1, h2, h3, .font-display {
+        font-family: "Sora", system-ui, sans-serif;
+        margin: 0;
+        letter-spacing: -0.02em;
+      }
+      p {
+        margin: 0;
+      }
+      a {
+        color: inherit;
+      }
+      .wrap {
+        width: min(1100px, calc(100% - 36px));
+        margin: 0 auto;
+      }
+
+      /* Topbar */
+      .topbar {
+        position: sticky;
+        top: 0;
+        z-index: 50;
+        background: rgba(2, 31, 24, 0.88);
+        backdrop-filter: blur(12px);
+        border-bottom: 1px solid var(--line-soft);
+      }
+      .topbar-in {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 12px 0;
+      }
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 12px;
+        text-decoration: none;
+      }
+      .brand img {
+        width: 42px;
+        height: 42px;
+        border-radius: 12px;
+        object-fit: cover;
+        border: 1px solid var(--line);
+        background: #06382b;
+      }
+      .brand-name {
+        font-family: "Sora", sans-serif;
+        font-weight: 800;
+        font-size: 1.08rem;
+        line-height: 1.1;
+      }
+      .brand-sub {
+        display: block;
+        font-size: 0.72rem;
+        font-weight: 700;
+        color: var(--green);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+      .nav-links {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .nav-links a {
+        text-decoration: none;
+        font-size: 0.9rem;
+        font-weight: 600;
+        color: var(--muted);
+        padding: 8px 12px;
+        border-radius: 10px;
+      }
+      .nav-links a:hover {
+        color: var(--ink);
+        background: var(--panel);
+      }
+
+      /* Buttons */
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        padding: 14px 24px;
+        border-radius: 14px;
+        font-weight: 800;
+        font-size: 0.98rem;
+        text-decoration: none;
+        cursor: pointer;
+        border: 1px solid transparent;
+        transition: transform 0.15s ease, filter 0.15s ease, background 0.15s ease;
+      }
+      .btn:hover {
+        transform: translateY(-1px);
+      }
+      .btn-primary {
+        background: linear-gradient(135deg, var(--green) 0%, var(--green-2) 100%);
+        color: #03221a;
+        box-shadow: 0 12px 28px rgba(46, 204, 113, 0.25);
+      }
+      .btn-primary:hover {
+        filter: brightness(1.06);
+      }
+      .btn-ghost {
+        background: var(--panel);
+        border-color: var(--line);
+        color: var(--ink);
+      }
+      .btn-ghost:hover {
+        background: var(--panel-strong);
+      }
+      .btn-sm {
+        padding: 10px 16px;
+        font-size: 0.88rem;
+        border-radius: 11px;
+      }
+
+      /* Hero */
+      .hero {
+        padding: 72px 0 64px;
+        background: radial-gradient(760px 440px at 80% 0%, rgba(126, 217, 87, 0.18), transparent 62%),
+          radial-gradient(600px 400px at 10% 90%, rgba(46, 204, 113, 0.12), transparent 60%),
+          var(--bg);
+        border-bottom: 1px solid var(--line-soft);
+      }
+      .hero-grid {
+        display: grid;
+        grid-template-columns: 1.2fr 0.8fr;
+        gap: 44px;
+        align-items: center;
+      }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 14px;
+        border-radius: 999px;
+        background: rgba(126, 217, 87, 0.12);
+        border: 1px solid var(--line);
+        color: var(--green);
+        font-size: 0.8rem;
+        font-weight: 700;
+        margin-bottom: 18px;
+      }
+      .hero h1 {
+        font-size: clamp(2rem, 4.4vw, 3.25rem);
+        line-height: 1.12;
+        font-weight: 800;
+      }
+      .hero h1 span {
+        color: var(--green);
+      }
+      .hero-sub {
+        margin-top: 18px;
+        font-size: 1.08rem;
+        color: var(--muted);
+        max-width: 56ch;
+      }
+      .hero-ctas {
+        margin-top: 28px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+      }
+      .hero-trust {
+        margin-top: 24px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 18px;
+        font-size: 0.86rem;
+        color: var(--faint);
+        font-weight: 600;
+      }
+      .hero-card {
+        background: linear-gradient(155deg, #084233 0%, #03261d 100%);
+        border: 1px solid var(--line);
+        border-radius: 24px;
+        padding: 28px;
+        box-shadow: 0 28px 60px rgba(0, 0, 0, 0.45);
+        text-align: center;
+      }
+      .hero-card img {
+        width: 170px;
+        height: 170px;
+        border-radius: 24px;
+        object-fit: cover;
+        margin: 0 auto 14px;
+        display: block;
+      }
+      .hero-card h3 {
+        font-size: 1.25rem;
+      }
+      .hero-card p {
+        color: var(--muted);
+        font-size: 0.92rem;
+        margin-top: 8px;
+      }
+      .hero-mini-stats {
+        margin-top: 18px;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+        text-align: left;
+      }
+      .mini-stat {
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid var(--line-soft);
+        border-radius: 14px;
+        padding: 12px;
+      }
+      .mini-stat small {
+        display: block;
+        color: var(--faint);
+        font-size: 0.72rem;
+        font-weight: 700;
+        text-transform: uppercase;
+      }
+      .mini-stat strong {
+        display: block;
+        font-family: "Sora", sans-serif;
+        font-size: 1.05rem;
+        color: var(--green);
+        margin-top: 2px;
+      }
+
+      /* Sections */
+      section {
+        padding: 72px 0;
+      }
+      .section-alt {
+        background: var(--bg-deep);
+        border-block: 1px solid var(--line-soft);
+      }
+      .eyebrow {
+        color: var(--green);
+        font-weight: 800;
+        font-size: 0.78rem;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        margin-bottom: 10px;
+      }
+      .section-title {
+        font-size: clamp(1.65rem, 3.4vw, 2.35rem);
+        font-weight: 800;
+        line-height: 1.18;
+      }
+      .section-sub {
+        color: var(--muted);
+        margin-top: 12px;
+        max-width: 62ch;
+        font-size: 1rem;
+      }
+
+      /* Products */
+      .products {
+        margin-top: 36px;
+        display: grid;
+        grid-template-columns: 1.15fr 0.85fr;
+        gap: 22px;
+      }
+      .prod-card {
+        background: var(--panel);
+        border: 1px solid var(--line-soft);
+        border-radius: 22px;
+        padding: 28px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 20px;
+      }
+      .prod-card.featured {
+        background: linear-gradient(155deg, rgba(126, 217, 87, 0.12), rgba(4, 43, 33, 0.8));
+        border-color: var(--line);
+      }
+      .badge {
+        display: inline-block;
+        padding: 4px 11px;
+        border-radius: 999px;
+        font-size: 0.74rem;
+        font-weight: 800;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        background: rgba(126, 217, 87, 0.18);
+        color: var(--green);
+        margin-bottom: 12px;
+      }
+      .prod-card h3 {
+        font-size: 1.45rem;
+      }
+      .prod-card p {
+        color: var(--muted);
+        margin-top: 8px;
+        font-size: 0.96rem;
+      }
+      .check-list {
+        list-style: none;
+        padding: 0;
+        margin: 18px 0 0;
+        display: grid;
+        gap: 9px;
+      }
+      .check-list li {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        font-size: 0.94rem;
+        color: var(--ink);
+      }
+      .check-list li::before {
+        content: "✓";
+        color: var(--green);
+        font-weight: 900;
+        flex: none;
+      }
+
+      /* Steps */
+      .steps {
+        margin-top: 36px;
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 18px;
+      }
+      .step {
+        background: var(--panel);
+        border: 1px solid var(--line-soft);
+        border-radius: 20px;
+        padding: 24px;
+      }
+      .step-num {
+        width: 38px;
+        height: 38px;
+        border-radius: 12px;
+        background: rgba(126, 217, 87, 0.16);
+        border: 1px solid var(--line);
+        color: var(--green);
+        font-family: "Sora", sans-serif;
+        font-weight: 800;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        margin-bottom: 14px;
+      }
+      .step h3 {
+        font-size: 1.1rem;
+        margin-bottom: 8px;
+      }
+      .step p {
+        color: var(--muted);
+        font-size: 0.94rem;
+      }
+
+      /* Pricing */
+      .pricing-grid {
+        margin-top: 36px;
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 22px;
+      }
+      .price-card {
+        background: var(--panel);
+        border: 1px solid var(--line-soft);
+        border-radius: 22px;
+        padding: 30px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 22px;
+      }
+      .price-card.pro {
+        background: linear-gradient(155deg, rgba(46, 204, 113, 0.15), rgba(4, 43, 33, 0.88));
+        border: 2px solid var(--green-2);
+      }
+      .price-val {
+        margin-top: 12px;
+        font-family: "Sora", sans-serif;
+        font-size: 2.35rem;
+        font-weight: 800;
+        color: var(--ink);
+      }
+      .price-val small {
+        font-size: 0.95rem;
+        font-weight: 600;
+        color: var(--muted);
+      }
+      .price-note {
+        margin-top: 20px;
+        text-align: center;
+        font-size: 0.92rem;
+        color: var(--muted);
+      }
+
+      /* Compare */
+      .compare {
+        margin-top: 34px;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 20px;
+      }
+      .compare-col {
+        border-radius: 20px;
+        padding: 26px;
+        border: 1px solid var(--line-soft);
+        background: var(--panel);
+      }
+      .compare-col.us {
+        background: linear-gradient(155deg, rgba(126, 217, 87, 0.13), rgba(4, 43, 33, 0.7));
+        border-color: var(--line);
+      }
+      .compare-col h3 {
+        font-size: 1.15rem;
+        margin-bottom: 14px;
+      }
+      .compare-col ul {
+        list-style: none;
+        padding: 0;
+        margin: 0;
+        display: grid;
+        gap: 10px;
+        font-size: 0.94rem;
+        color: var(--muted);
+      }
+      .compare-col.them li::before {
+        content: "✕ ";
+        color: #f87171;
+        font-weight: 800;
+      }
+      .compare-col.us li {
+        color: var(--ink);
+      }
+      .compare-col.us li::before {
+        content: "✓ ";
+        color: var(--green);
+        font-weight: 800;
+      }
+
+      /* FAQ */
+      .faq {
+        margin-top: 34px;
+        display: grid;
+        gap: 12px;
+        max-width: 820px;
+      }
+      details {
+        background: var(--panel);
+        border: 1px solid var(--line-soft);
+        border-radius: 16px;
+        padding: 4px 20px;
+      }
+      summary {
+        cursor: pointer;
+        font-weight: 800;
+        font-family: "Sora", sans-serif;
+        font-size: 1rem;
+        padding: 16px 0;
+        list-style: none;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 16px;
+      }
+      summary::-webkit-details-marker {
+        display: none;
+      }
+      summary::after {
+        content: "+";
+        color: var(--green);
+        font-size: 1.4rem;
+      }
+      details[open] summary::after {
+        content: "–";
+      }
+      details p {
+        color: var(--muted);
+        padding: 0 0 18px;
+        font-size: 0.95rem;
+      }
+
+      /* Final CTA & Footer */
+      .final {
+        text-align: center;
+        padding: 78px 0;
+        background: radial-gradient(640px 380px at 50% 100%, rgba(126, 217, 87, 0.2), transparent 65%), var(--bg);
+      }
+      .final h2 {
+        font-size: clamp(1.8rem, 4.2vw, 2.7rem);
+        max-width: 22ch;
+        margin: 0 auto;
+      }
+      .final p {
+        color: var(--muted);
+        max-width: 54ch;
+        margin: 16px auto 0;
+      }
+      .final .hero-ctas {
+        justify-content: center;
+      }
+      footer {
+        border-top: 1px solid var(--line-soft);
+        background: var(--bg-deep);
+        padding: 32px 0 40px;
+      }
+      .footer-in {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        font-size: 0.88rem;
+        color: var(--faint);
+      }
+
+      /* Sticky Mobile CTA */
+      .sticky-cta {
+        display: none;
+      }
+      @media (max-width: 880px) {
+        .hero-grid, .products, .steps, .pricing-grid, .compare {
+          grid-template-columns: 1fr;
+        }
+        .nav-links {
+          display: none;
+        }
+      }
+      @media (max-width: 720px) {
+        section {
+          padding: 52px 0;
+        }
+        .hero {
+          padding: 46px 0 48px;
+        }
+        .sticky-cta {
+          display: block;
+          position: fixed;
+          left: 0;
+          right: 0;
+          bottom: 0;
+          z-index: 60;
+          padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+          background: rgba(2, 31, 24, 0.94);
+          backdrop-filter: blur(12px);
+          border-top: 1px solid var(--line);
+        }
+        .sticky-cta .btn {
+          width: 100%;
+        }
+        body {
+          padding-bottom: 84px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="wrap topbar-in">
+        <a class="brand" href="#inicio">
+          <img src="./logo-brocollis.webp" alt="Logo Brocollis Tecnologia" />
+          <div>
+            <span class="brand-name">Brocollis</span>
+            <span class="brand-sub">Tecnologia</span>
+          </div>
+        </a>
+        <nav class="nav-links" aria-label="Navegação">
+          <a href="#produtos">Produtos</a>
+          <a href="#como-funciona">Como funciona</a>
+          <a href="#planos">Planos</a>
+          <a href="#duvidas">Dúvidas</a>
+        </nav>
+        <a
+          class="btn btn-primary btn-sm"
+          href="https://wa.me/5571991045869?text=Ol%C3%A1%20Jos%C3%A9%20Roberto!%20Vi%20o%20site%20da%20Brocollis%20Tecnologia%20e%20quero%20ver%20uma%20demonstra%C3%A7%C3%A3o."
+          target="_blank"
+          rel="noopener"
+        >
+          Falar no WhatsApp
+        </a>
+      </div>
+    </header>
+
+    <main id="inicio">
+      <!-- HERO -->
+      <section class="hero">
+        <div class="wrap hero-grid">
+          <div>
+            <span class="pill">🌱 Salvador/BA • Atendimento para todo o Brasil</span>
+            <h1>Saiba em 10 segundos se o seu comércio está dando <span>lucro de verdade.</span></h1>
+            <p class="hero-sub">
+              Sistemas prontos para donos de mercadinhos, depósitos de bebidas, lojas de roupas, material de
+              construção e serviços. Controle o caixa, os boletos e o lucro limpo sem mensalidade abusiva e com
+              suporte direto de quem construiu.
+            </p>
+            <div class="hero-ctas">
+              <a
+                class="btn btn-primary"
+                href="https://wa.me/5571991045869?text=Ol%C3%A1%20Jos%C3%A9%20Roberto!%20Quero%20ver%20uma%20demonstra%C3%A7%C3%A3o%20do%20Brocollis%20Gest%C3%A3o."
+                target="_blank"
+                rel="noopener"
+              >
+                Pedir demonstração grátis (5 min)
+              </a>
+              <a class="btn btn-ghost" href="#planos">Ver planos a partir de R$ 97/mês</a>
+            </div>
+            <div class="hero-trust">
+              <span>✓ Sem multa de fidelidade</span>
+              <span>✓ Funciona no celular e no computador</span>
+              <span>✓ Não precisa trocar seu sistema de caixa</span>
+            </div>
+          </div>
+
+          <div class="hero-card">
+            <img src="./logo-brocollis.webp" alt="Brocollis Tecnologia" />
+            <h3>Um tronco, muitos galhos.</h3>
+            <p>
+              Tecnologia simples que cresce junto com a sua empresa — do financeiro do dia a dia até a sua loja online.
+            </p>
+            <div class="hero-mini-stats">
+              <div class="mini-stat">
+                <small>Fechamento de caixa</small>
+                <strong>30 segundos/dia</strong>
+              </div>
+              <div class="mini-stat">
+                <small>Planos a partir de</small>
+                <strong>R$ 97 / mês</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PRODUTOS -->
+      <section id="produtos">
+        <div class="wrap">
+          <div class="eyebrow">Nossos sistemas prontos</div>
+          <h2 class="section-title">Soluções diretas para organizar o seu dinheiro e vender mais</h2>
+          <p class="section-sub">
+            Sem telas complicadas de fábrica ou contabilidade. Você contrata pronto, a gente configura as categorias
+            do seu ramo e você já começa usando no mesmo dia.
+          </p>
+
+          <div class="products">
+            <div class="prod-card featured">
+              <div>
+                <span class="badge">Carro-chefe • Gestão Financeira</span>
+                <h3>Brocollis Gestão</h3>
+                <p>
+                  O painel do dono para sair do caderninho e da planilha. Saiba quanto entrou, quanto vence na semana
+                  e quanto sobrou de lucro limpo no mês.
+                </p>
+                <ul class="check-list">
+                  <li><strong>Fechamento de Caixa em 30s:</strong> lance só os totais de Dinheiro, PIX e Cartões no fim do dia</li>
+                  <li><strong>Contas a Pagar & Boletos:</strong> importe XML da nota fiscal sem digitar na mão</li>
+                  <li><strong>Fluxo de Caixa 30/60/90 dias:</strong> veja antes se vai sobrar ou faltar dinheiro</li>
+                  <li><strong>Bancos & Extrato (OFX):</strong> confira entradas e saídas em 1 clique</li>
+                  <li><strong>Lucro Real (DRE) & Relatórios:</strong> descubra para onde está indo cada real</li>
+                  <li><strong>Pacote Contábil (.ZIP):</strong> envie notas e comprovantes organizados pro contador em 1 clique</li>
+                </ul>
+              </div>
+              <div>
+                <a class="btn btn-primary" style="width: 100%" href="#planos">Ver planos do Brocollis Gestão</a>
+              </div>
+            </div>
+
+            <div class="prod-card">
+              <div>
+                <span class="badge">Vendas & Balcão</span>
+                <h3>Brocollis Loja</h3>
+                <p>
+                  Para lojas de bairro (cosméticos, roupas, acessórios) que querem vender no balcão e pelo WhatsApp
+                  com estoque sempre batendo.
+                </p>
+                <ul class="check-list">
+                  <li>Catálogo / Loja online pronta para o celular</li>
+                  <li>PDV rápido no balcão da loja</li>
+                  <li>Controle automático de estoque</li>
+                  <li>Pagamento online e pedidos direto no WhatsApp</li>
+                </ul>
+                <p style="margin-top: 18px; font-size: 0.85rem; color: var(--faint)">
+                  *Também fazemos automações de alerta (WhatsApp/Telegram) sob consulta para clientes da base.
+                </p>
+              </div>
+              <div>
+                <a
+                  class="btn btn-ghost"
+                  style="width: 100%"
+                  href="https://wa.me/5571991045869?text=Ol%C3%A1!%20Quero%20conhecer%20o%20Brocollis%20Loja%20(PDV%20%2B%20Estoque)."
+                  target="_blank"
+                  rel="noopener"
+                >
+                  Consultar Brocollis Loja
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- COMO FUNCIONA (QUEBRA OBJEÇÃO DO PDV) -->
+      <section class="section-alt" id="como-funciona">
+        <div class="wrap">
+          <div class="eyebrow">Zero retrabalho</div>
+          <h2 class="section-title">Já tem sistema no caixa (PDV)? Você não digita venda por venda!</h2>
+          <p class="section-sub">
+            O seu sistema do balcão serve para passar produto. O <strong>Brocollis Gestão</strong> cuida do seu
+            bolso em menos de 5 minutos por dia:
+          </p>
+
+          <div class="steps">
+            <div class="step">
+              <div class="step-num">1</div>
+              <h3>30 segundos no fim do dia</h3>
+              <p>
+                Olhe o fechamento do caixa e da maquininha e digite só os totais de Dinheiro, PIX, Débito e Crédito.
+                O sistema já calcula as taxas de cartão sozinho.
+              </p>
+            </div>
+            <div class="step">
+              <div class="step-num">2</div>
+              <h3>Notas e extrato sem digitação</h3>
+              <p>
+                Arraste o arquivo XML das compras dos fornecedores e o extrato OFX do banco. As parcelas, vencimentos
+                e conferências entram quase tudo no automático.
+              </p>
+            </div>
+            <div class="step">
+              <div class="step-num">3</div>
+              <h3>Lucro limpo na palma da mão</h3>
+              <p>
+                Abra no celular ou computador e veja na hora: contas que vencem hoje, fôlego de caixa para a semana e
+                o lucro real da sua empresa no mês.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PLANOS -->
+      <section id="planos">
+        <div class="wrap">
+          <div class="eyebrow">Preços transparentes</div>
+          <h2 class="section-title">Planos fixos que cabem no caixa do comércio</h2>
+          <p class="section-sub">
+            Sem surpresa, sem cobrar mais caro só porque sua loja vendeu mais, e sem multa de fidelidade.
+          </p>
+
+          <div class="pricing-grid">
+            <div class="price-card">
+              <div>
+                <span class="badge">Comércio Local</span>
+                <h3>Plano Essencial</h3>
+                <div class="price-val">R$ 97 <small>/ mês</small></div>
+                <p style="color: var(--muted); font-size: 0.92rem; margin-top: 6px">
+                  Ideal para 1 loja/empresa que quer dominar caixa, boletos e lucro real sem complicação.
+                </p>
+                <ul class="check-list">
+                  <li><strong>1 empresa (CNPJ)</strong> e até <strong>2 usuários</strong></li>
+                  <li>Painel do Dono + Fechamento de Caixa em 30s</li>
+                  <li>Contas a Pagar, Contas a Receber e Gastos Fixos</li>
+                  <li>Fluxo de Caixa 30/60/90d e Bancos (OFX)</li>
+                  <li>Lucro Real (DRE) + Relatórios + Pacote .ZIP Contábil</li>
+                  <li>Suporte direto comigo no WhatsApp</li>
+                </ul>
+              </div>
+              <a
+                class="btn btn-ghost"
+                style="width: 100%"
+                href="https://wa.me/5571991045869?text=Ol%C3%A1!%20Quero%20contratar%20ou%20ver%20uma%20demo%20do%20Plano%20Essencial%20(R%24%2097%2Fm%C3%AAs)."
+                target="_blank"
+                rel="noopener"
+              >
+                Quero o Plano Essencial
+              </a>
+            </div>
+
+            <div class="price-card pro">
+              <div>
+                <span class="badge">Mais escolhido • Estratégico</span>
+                <h3>Plano Gestão Pro</h3>
+                <div class="price-val">R$ 167 <small>/ mês</small></div>
+                <p style="color: var(--muted); font-size: 0.92rem; margin-top: 6px">
+                  Para quem tem mais de uma loja/equipe maior ou quer metas e notas fiscais automáticas da SEFAZ.
+                </p>
+                <ul class="check-list">
+                  <li>Até <strong>3 empresas (CNPJs)</strong> e até <strong>5 usuários</strong></li>
+                  <li><strong>Tudo do Plano Essencial</strong> incluso</li>
+                  <li>Metas & Orçamento mensal por área da loja</li>
+                  <li>Busca automática de Notas Fiscais na SEFAZ (Certificado A1)</li>
+                  <li>Integrações e conferência de maquininhas de cartão</li>
+                  <li>Visão consolidada do grupo de empresas</li>
+                </ul>
+              </div>
+              <a
+                class="btn btn-primary"
+                style="width: 100%"
+                href="https://wa.me/5571991045869?text=Ol%C3%A1!%20Quero%20contratar%20ou%20ver%20uma%20demo%20do%20Plano%20Gest%C3%A3o%20Pro%20(R%24%20167%2Fm%C3%AAs)."
+                target="_blank"
+                rel="noopener"
+              >
+                Quero o Plano Gestão Pro
+              </a>
+            </div>
+          </div>
+
+          <p class="price-note">
+            💡 <strong>Implantação única</strong> (configuração das categorias do seu segmento + treinamento direto
+            com você) combinada no fechamento, de acordo com o tamanho da sua loja.
+          </p>
+        </div>
+      </section>
+
+      <!-- COMPARATIVO -->
+      <section class="section-alt">
+        <div class="wrap">
+          <div class="eyebrow">Por que escolher a Brocollis</div>
+          <h2 class="section-title">Plataforma gigante ou Brocollis Tecnologia?</h2>
+
+          <div class="compare">
+            <div class="compare-col them">
+              <h3>Plataforma gigante</h3>
+              <ul>
+                <li>Mensalidade cara que sobe toda vez que você cresce</li>
+                <li>Suporte robô, protocolo e fila de espera</li>
+                <li>Dezenas de telas confusas feitas para indústria gigante</li>
+                <li>Contrato com multa se você quiser sair</li>
+              </ul>
+            </div>
+            <div class="compare-col us">
+              <h3>Brocollis Tecnologia</h3>
+              <ul>
+                <li>Preço fixo justo: R$ 97 ou R$ 167/mês</li>
+                <li>Você fala direto no WhatsApp com quem construiu o sistema</li>
+                <li>Tela limpa, em português simples, feita para dono de comércio</li>
+                <li>Sem multa de fidelidade — você fica porque gera resultado</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- FAQ -->
+      <section id="duvidas">
+        <div class="wrap">
+          <div class="eyebrow">Dúvidas frequentes</div>
+          <h2 class="section-title">Perguntas que todo dono de comércio faz</h2>
+
+          <div class="faq">
+            <details open>
+              <summary>Já tenho sistema no caixa (PDV). Vou ter que lançar venda por venda de novo?</summary>
+              <p>
+                Não! Você nunca digita venda por venda. No fim do dia, olha o fechamento do caixa e digita apenas os
+                totais de Dinheiro, PIX, Débito e Crédito em 30 segundos. O Brocollis Gestão cuida do financeiro,
+                boletos, banco e lucro real — coisas que o PDV do balcão não entrega.
+              </p>
+            </details>
+            <details>
+              <summary>Se acabar a luz ou a internet na minha loja, eu perco os dados?</summary>
+              <p>
+                Nunca. Tudo fica salvo na nuvem com criptografia e isolamento por empresa. Se a energia cair, você
+                abre no 4G do seu celular na mesma hora e continua exatamente de onde parou.
+              </p>
+            </details>
+            <details>
+              <summary>Funciona no celular?</summary>
+              <p>
+                Sim! O sistema é 100% online e adaptado para celular e computador — não precisa instalar programa
+                pesado nem comprar servidor.
+              </p>
+            </details>
+            <details>
+              <summary>Tem multa se eu quiser cancelar?</summary>
+              <p>
+                Não existe multa de fidelidade. Se um dia não fizer mais sentido para sua empresa, basta avisar com 15
+                dias de antecedência e você pode exportar todos os seus dados em Excel/ZIP.
+              </p>
+            </details>
+            <details>
+              <summary>Como funciona o pagamento e a implantação?</summary>
+              <p>
+                Após a demonstração de 5 minutos, combinamos a taxa única de implantação (eu configuro tudo com as
+                categorias do seu ramo e te ensino a usar) e a mensalidade vem todo mês por fatura digital (PIX,
+                Boleto ou Cartão).
+              </p>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <!-- FINAL CTA -->
+      <section class="final">
+        <div class="wrap">
+          <h2>Quer ver o Brocollis Gestão funcionando ao vivo em 5 minutos?</h2>
+          <p>
+            Sem slide, sem enrolação. Eu abro o sistema na tela, te mostro o Painel do Dono, o Fechamento de Caixa e
+            o Lucro Real, e você decide se faz sentido para o seu negócio.
+          </p>
+          <div class="hero-ctas">
+            <a
+              class="btn btn-primary"
+              href="https://wa.me/5571991045869?text=Ol%C3%A1%20Jos%C3%A9%20Roberto!%20Quero%20agendar%20uma%20demonstra%C3%A7%C3%A3o%20r%C3%A1pida%20do%20Brocollis%20Gest%C3%A3o."
+              target="_blank"
+              rel="noopener"
+            >
+              Chamar no WhatsApp — (71) 99104-5869
+            </a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="wrap footer-in">
+        <div class="brand">
+          <img src="./logo-brocollis.webp" alt="Brocollis Tecnologia" />
+          <div>
+            <span class="brand-name">Brocollis Tecnologia</span>
+            <span class="brand-sub">Salvador/BA • Todo o Brasil</span>
+          </div>
+        </div>
+        <div>
+          WhatsApp: <strong>(71) 99104-5869</strong> • brocollistecnologia@gmail.com • @brocollistecnologia
+        </div>
+      </div>
+    </footer>
+
+    <div class="sticky-cta">
+      <a
+        class="btn btn-primary"
+        href="https://wa.me/5571991045869?text=Ol%C3%A1%20Jos%C3%A9%20Roberto!%20Quero%20ver%20uma%20demonstra%C3%A7%C3%A3o%20do%20Brocollis%20Gest%C3%A3o."
+        target="_blank"
+        rel="noopener"
+      >
+        Pedir demonstração no WhatsApp
+      </a>
+    </div>
+  </body>
+</html>
