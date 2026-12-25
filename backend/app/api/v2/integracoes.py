@@ -994,7 +994,7 @@ def _chamar_microvix_b2c_nfe(
         MICROVIX_WEBAPI_URL,
         data=xml_body.encode("utf-8"),
         headers={"Content-Type": "text/xml; charset=utf-8", "User-Agent": "JRFinCloud/2.0"},
-        timeout=35,
+        timeout=20,
     )
     if resp.status_code >= 400:
         raise HTTPException(
@@ -1135,16 +1135,34 @@ def sincronizar_microvix_nfe_dre(
     dt_ini = (hoje - timedelta(days=body.dias_atras)).isoformat()
     dt_fim = hoje.isoformat()
 
-    # CFOPs de venda comercial (exclui remessas 59xx/69xx e devoluções de compra)
+    # Consulta todos os CNPJs em paralelo para evitar timeout no servidor (6x mais rápido)
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
     agrupado: dict[tuple[str, str], dict[str, Any]] = {}
     total_notas_lidas = 0
     total_vendas_validas = 0
     total_faturado = Decimal("0.00")
     chaves_vistas: set[str] = set()
+    cnpjs_ok: list[str] = []
+    cnpjs_erros: list[str] = []
 
-    try:
-        for cnpj in cnpjs:
-            notas = _chamar_microvix_b2c_nfe(cfg.client_id.strip(), senha, chave, cnpj, dt_ini, dt_fim)
+    def _buscar_cnpj(cnpj_alvo: str) -> tuple[str, list[dict[str, Any]], Optional[str]]:
+        try:
+            res = _chamar_microvix_b2c_nfe(cfg.client_id.strip(), senha, chave, cnpj_alvo, dt_ini, dt_fim)
+            return cnpj_alvo, res, None
+        except HTTPException as he:
+            return cnpj_alvo, [], str(he.detail)[:140]
+        except Exception as exc:
+            return cnpj_alvo, [], str(exc)[:140]
+
+    with ThreadPoolExecutor(max_workers=min(6, len(cnpjs))) as pool:
+        futs = [pool.submit(_buscar_cnpj, c) for c in cnpjs]
+        for fut in as_completed(futs):
+            cnpj, notas, err_msg = fut.result()
+            if err_msg:
+                cnpjs_erros.append(f"{cnpj[-6:]}: {err_msg}")
+                continue
+            cnpjs_ok.append(cnpj)
             total_notas_lidas += len(notas)
             for n in notas:
                 ch = str(n.get("chave_nfe") or n.get("chaveNFe") or n.get("documento") or "").strip()
@@ -1180,16 +1198,12 @@ def sincronizar_microvix_nfe_dre(
                     bucket["qtd"] += 1
                     total_vendas_validas += 1
                     total_faturado += v_nota
-    except HTTPException as he:
+
+    if not cnpjs_ok and cnpjs_erros:
         cfg.ultimo_status = "ERRO"
-        cfg.ultimo_erro = str(he.detail)[:490]
+        cfg.ultimo_erro = "; ".join(cnpjs_erros)[:490]
         db.commit()
-        raise
-    except requests.RequestException as exc:
-        cfg.ultimo_status = "ERRO"
-        cfg.ultimo_erro = f"Erro de conexão Microvix: {exc}"[:490]
-        db.commit()
-        raise HTTPException(status_code=502, detail=cfg.ultimo_erro)
+        raise HTTPException(status_code=502, detail=f"Falha ao consultar Linx Microvix: {cfg.ultimo_erro}")
 
     canais_atualizados = 0
     for (comp, canal), b in agrupado.items():
@@ -1244,8 +1258,11 @@ def sincronizar_microvix_nfe_dre(
         "vendas_validas": total_vendas_validas,
         "canais_atualizados": canais_atualizados,
         "total_faturado": float(total_faturado),
+        "cnpjs_ok": cnpjs_ok,
+        "cnpjs_erros": cnpjs_erros,
         "mensagem": (
-            f"Linx Microvix sincronizado: {total_vendas_validas} NF-e(s) de venda ({len(cnpjs)} CNPJ(s)) "
+            f"Linx Microvix sincronizado: {total_vendas_validas} NF-e(s) de venda ({len(cnpjs_ok)}/{len(cnpjs)} CNPJ(s)) "
             f"totalizando R$ {float(total_faturado):,.2f} lançadas na DRE / Visão Geral."
+            + (f" (Sem retorno/permissão: {', '.join(cnpjs_erros[:3])})" if cnpjs_erros else "")
         ),
     }
