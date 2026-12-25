@@ -49,8 +49,7 @@ export function CockpitCfoView({ tenantId, onNavigate }: CockpitCfoViewProps) {
   const totalAlertas =
     alertas.nfe_canceladas_abertas +
     alertas.aguardando_aprovacao +
-    alertas.ofx_pendentes +
-    alertas.gnre_pendentes;
+    alertas.ofx_pendentes;
   const contaNova =
     kpis.vence_hoje_valor === 0 &&
     kpis.pagar_7d_valor === 0 &&
@@ -229,19 +228,19 @@ export function CockpitCfoView({ tenantId, onNavigate }: CockpitCfoViewProps) {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-2">
             <div className="text-[11px] font-bold uppercase text-slate-500">
-              Indicadores de Ciclo Financeiro (CFO)
+              Saúde do Prazo (Receber × Pagar)
             </div>
             <div className="grid grid-cols-3 gap-3 pt-1">
               <div className="rounded-lg bg-slate-50 p-2.5 border border-slate-100">
-                <div className="text-[10px] font-semibold text-slate-500">PMR (Receber)</div>
+                <div className="text-[10px] font-semibold text-slate-500">Prazo p/ Receber</div>
                 <div className="text-lg font-extrabold text-slate-900 tabular-nums">{holding.kpis_cfo.pmr_dias}d</div>
               </div>
               <div className="rounded-lg bg-slate-50 p-2.5 border border-slate-100">
-                <div className="text-[10px] font-semibold text-slate-500">PMP (Pagar)</div>
+                <div className="text-[10px] font-semibold text-slate-500">Prazo p/ Pagar</div>
                 <div className="text-lg font-extrabold text-slate-900 tabular-nums">{holding.kpis_cfo.pmp_dias}d</div>
               </div>
               <div className="rounded-lg bg-slate-50 p-2.5 border border-slate-100">
-                <div className="text-[10px] font-semibold text-slate-500">Ciclo Financeiro</div>
+                <div className="text-[10px] font-semibold text-slate-500">Fôlego de Caixa</div>
                 <div
                   className={`text-lg font-extrabold tabular-nums ${
                     holding.kpis_cfo.ciclo_financeiro_dias <= 0 ? "text-emerald-700" : "text-amber-700"
@@ -428,14 +427,14 @@ export function CockpitCfoView({ tenantId, onNavigate }: CockpitCfoViewProps) {
 
             <button
               type="button"
-              onClick={() => onNavigate("gnre")}
+              onClick={() => onNavigate("contas-a-pagar")}
               className="w-full flex items-center justify-between p-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer"
             >
               <span className="inline-flex items-center gap-2 font-medium text-slate-700">
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
-                Guias GNRE / DIFAL pendentes
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                Contas aguardando aprovação
               </span>
-              <span className="font-bold text-slate-900">{alertas.gnre_pendentes}</span>
+              <span className="font-bold text-slate-900">{alertas.aguardando_aprovacao}</span>
             </button>
 
             <button

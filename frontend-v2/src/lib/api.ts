@@ -1272,6 +1272,14 @@ export async function salvarPerfilModulos(perfilModulos: string): Promise<{ perf
   return resp.json();
 }
 
+export async function resetarBaseCriarDemo(): Promise<{ success: boolean; tenant_id: string; nome_fantasia: string; mensagem: string }> {
+  const resp = await apiFetch("/api/v2/billing/reset-demo-comercio", {
+    method: "POST",
+  });
+  if (!resp.ok) throw new Error(await parseError(resp));
+  return resp.json();
+}
+
 export async function fecharCaixaDoDia(payload: {
   data_caixa: string;
   dinheiro: number;

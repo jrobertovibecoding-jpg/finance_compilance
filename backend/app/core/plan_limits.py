@@ -12,71 +12,87 @@ from ..db.models import Empresa, Tenant, UsuarioTenantRole
 
 PLANOS_SAAS: dict[str, dict[str, Any]] = {
     "TRIAL": {
-        "nome": "Trial (14 dias)",
+        "nome": "Teste Grátis (14 dias)",
         "preco_mensal_brl": 0.0,
-        "max_empresas": 2,
-        "max_usuarios": 3,
-        "modulos": ["CONTAS_PAGAR", "CONTAS_RECEBER", "FLUXO_CAIXA", "OFX", "DRE"],
+        "max_empresas": 1,
+        "max_usuarios": 2,
+        "modulos": ["CONTAS_PAGAR", "CONTAS_RECEBER", "CAIXA_DIA", "FIXAS", "FLUXO_CAIXA", "OFX", "DRE", "RELATORIOS"],
     },
-    "STARTER": {
-        "nome": "PME Essencial",
-        "preco_mensal_brl": 249.0,
-        "max_empresas": 2,
-        "max_usuarios": 4,
-        "modulos": ["CONTAS_PAGAR", "CONTAS_RECEBER", "FLUXO_CAIXA", "OFX", "DRE", "ORCAMENTO"],
+    "ESSENCIAL": {
+        "nome": "Plano Essencial",
+        "preco_mensal_brl": 97.0,
+        "max_empresas": 1,
+        "max_usuarios": 2,
+        "modulos": ["CONTAS_PAGAR", "CONTAS_RECEBER", "CAIXA_DIA", "FIXAS", "FLUXO_CAIXA", "OFX", "DRE", "RELATORIOS"],
     },
-    "CORE": {
-        "nome": "PME Core",
-        "preco_mensal_brl": 299.0,
+    "GESTAO_PRO": {
+        "nome": "Plano Gestão Pro",
+        "preco_mensal_brl": 167.0,
         "max_empresas": 3,
         "max_usuarios": 5,
-        "modulos": ["CONTAS_PAGAR", "CONTAS_RECEBER", "FLUXO_CAIXA", "CNAB_240", "OFX", "DRE", "ORCAMENTO"],
+        "modulos": [
+            "CONTAS_PAGAR", "CONTAS_RECEBER", "CAIXA_DIA", "FIXAS", "FLUXO_CAIXA",
+            "OFX", "DRE", "ORCAMENTO", "RELATORIOS", "INTEGRACOES", "SEFAZ_DFE",
+        ],
+    },
+    # Aliases legados mantidos para retrocompatibilidade
+    "STARTER": {
+        "nome": "Plano Essencial",
+        "preco_mensal_brl": 97.0,
+        "max_empresas": 1,
+        "max_usuarios": 2,
+        "modulos": ["CONTAS_PAGAR", "CONTAS_RECEBER", "CAIXA_DIA", "FIXAS", "FLUXO_CAIXA", "OFX", "DRE", "RELATORIOS"],
+    },
+    "CORE": {
+        "nome": "Plano Essencial",
+        "preco_mensal_brl": 97.0,
+        "max_empresas": 1,
+        "max_usuarios": 2,
+        "modulos": ["CONTAS_PAGAR", "CONTAS_RECEBER", "CAIXA_DIA", "FIXAS", "FLUXO_CAIXA", "OFX", "DRE", "RELATORIOS"],
     },
     "PRO": {
-        "nome": "Controladoria Pro",
-        "preco_mensal_brl": 549.0,
-        "max_empresas": 6,
-        "max_usuarios": 12,
+        "nome": "Plano Gestão Pro",
+        "preco_mensal_brl": 167.0,
+        "max_empresas": 3,
+        "max_usuarios": 5,
         "modulos": [
-            "CONTAS_PAGAR", "CONTAS_RECEBER", "FLUXO_CAIXA", "CNAB_240", "OFX", "DRE",
-            "ORCAMENTO", "COMPRAS_PO", "RETENCOES", "GNRE_DIFAL", "FOLHA_DP", "SEFAZ_DFE",
+            "CONTAS_PAGAR", "CONTAS_RECEBER", "CAIXA_DIA", "FIXAS", "FLUXO_CAIXA",
+            "OFX", "DRE", "ORCAMENTO", "RELATORIOS", "INTEGRACOES", "SEFAZ_DFE",
         ],
     },
     "ENTERPRISE": {
-        "nome": "Multi-Loja & Enterprise",
-        "preco_mensal_brl": 1190.0,
-        "max_empresas": 25,
-        "max_usuarios": 50,
+        "nome": "Multi-Loja (Sob Medida)",
+        "preco_mensal_brl": 297.0,
+        "max_empresas": 10,
+        "max_usuarios": 15,
         "modulos": ["*"],
     },
     "BPO_PARTNER": {
-        "nome": "BPO Partner (por CNPJ ativo)",
-        "preco_mensal_brl": 99.0,
-        "preco_por_cnpj_brl": 99.0,
-        "max_empresas": 100,
-        "max_usuarios": 50,
+        "nome": "Parceiro / Consultor (por CNPJ)",
+        "preco_mensal_brl": 69.0,
+        "preco_por_cnpj_brl": 69.0,
+        "max_empresas": 50,
+        "max_usuarios": 25,
         "modulos": ["*"],
     },
 }
 
 PERFIS_MODULOS: dict[str, dict[str, Any]] = {
     "COMERCIO_BAIRRO": {
-        "nome": "Comércio de Bairro (Enxuto)",
-        "descricao": "Menu simples e direto para mercadinhos, depósitos, lojas de bairro e serviços: só o essencial sem telas complexas.",
+        "nome": "Plano Essencial (Comércio Local)",
+        "descricao": "Gestão simples e direta: Painel do Dono, Contas a Pagar/Receber, Caixa do Dia, Gastos Fixos, Fluxo de Caixa, Bancos e Lucro Real.",
         "modulos_menu": [
-            "cockpit", "contas-a-pagar", "contas-a-receber", "fluxo-caixa",
-            "bancos-ofx", "dre", "relatorios", "admin",
+            "cockpit", "contas-a-pagar", "contas-a-receber", "fixas",
+            "fluxo-caixa", "bancos-ofx", "dre", "relatorios", "admin",
         ],
     },
-    "MODA_CONFECCAO": {
-        "nome": "Moda, Confecção & E-commerce",
-        "descricao": "Inclui Produção & Facção, Orçamento por Loja, Folha DP, Remessa CNAB 240, GNRE/DIFAL e Auditoria E-commerce.",
-        "modulos_menu": ["*"],
-    },
-    "EMPRESARIAL_COMPLETO": {
-        "nome": "Empresarial Completo",
-        "descricao": "Todos os módulos financeiros, controladoria, compras/alçadas, SEFAZ A1, retenções e tesouraria.",
-        "modulos_menu": ["*"],
+    "GESTAO_PRO": {
+        "nome": "Plano Gestão Pro (Estratégico)",
+        "descricao": "Tudo do Essencial + Metas & Orçamento por área, Notas Fiscais SEFAZ (A1) e Integrações automáticas de maquininhas.",
+        "modulos_menu": [
+            "cockpit", "contas-a-pagar", "contas-a-receber", "fixas",
+            "fluxo-caixa", "bancos-ofx", "dre", "orcamento", "relatorios", "sefaz", "admin",
+        ],
     },
 }
 
@@ -278,9 +294,9 @@ def obter_resumo_assinatura(db: Session, tenant_id: str) -> dict[str, Any]:
     )
 
     cfg_json = tenant.config_json if isinstance(tenant.config_json, dict) else {}
-    perfil_mod = str(cfg_json.get("perfil_modulos") or "EMPRESARIAL_COMPLETO").strip().upper()
+    perfil_mod = str(cfg_json.get("perfil_modulos") or "GESTAO_PRO").strip().upper()
     if perfil_mod not in PERFIS_MODULOS:
-        perfil_mod = "EMPRESARIAL_COMPLETO"
+        perfil_mod = "GESTAO_PRO"
 
     return {
         "tenant_id": tenant.id,

@@ -822,22 +822,25 @@ export function AdminCadastrosView({ tenantId, userRole = "FINANCEIRO" }: { tena
               {podeGerirUsuarios && (
                 <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs text-slate-600 font-medium">
-                    Assinatura recorrente automática via <strong>Asaas</strong> (PIX, Boleto ou Cartão):
+                    Licenças oficiais JR FinCloud (PIX, Boleto ou Cartão):
                   </span>
                   <div className="flex flex-wrap items-center gap-2">
-                    {(["CORE", "PRO", "ENTERPRISE"] as const).map((cod) => (
+                    {[
+                      { cod: "ESSENCIAL", label: "Essencial — R$ 97/mês" },
+                      { cod: "GESTAO_PRO", label: "Gestão Pro — R$ 167/mês" },
+                    ].map(({ cod, label }) => (
                       <button
                         key={cod}
                         type="button"
                         disabled={checkoutAsaasMut.isPending}
                         onClick={() => checkoutAsaasMut.mutate(cod)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                        className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
                           assinatura.plano_codigo === cod
                             ? "border border-emerald-300 bg-emerald-50 text-emerald-800"
                             : "bg-emerald-600 hover:bg-emerald-700 text-white"
                         }`}
                       >
-                        Assinar {cod}
+                        {label}
                       </button>
                     ))}
                   </div>
@@ -928,6 +931,40 @@ export function AdminCadastrosView({ tenantId, userRole = "FINANCEIRO" }: { tena
               ))}
             </div>
           </div>
+
+          {podeGerirUsuarios && (
+            <div className="bg-white rounded-xl border border-rose-200 p-5 shadow-xs flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-rose-900">Zerar Base & Criar Ambiente de Demonstração (Comércio Local)</h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Apaga os workspaces anteriores e cria o workspace <strong>Mercado & Adega Modelo (Demo)</strong> pronto para reuniões de venda (com lucro real, caixa positivo e contas do dia).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (
+                    !window.confirm(
+                      "ATENÇÃO: Isso vai apagar definitivamente todos os dados dos workspaces anteriores e criar o workspace limpo 'Mercado & Adega Modelo (Demo)'. Deseja continuar?"
+                    )
+                  ) {
+                    return;
+                  }
+                  try {
+                    const { resetarBaseCriarDemo } = await import("../lib/api");
+                    const res = await resetarBaseCriarDemo();
+                    setMsgAdmin({ tipo: "ok", texto: res.mensagem });
+                    setTimeout(() => window.location.reload(), 1200);
+                  } catch (e) {
+                    setMsgAdmin({ tipo: "erro", texto: e instanceof Error ? e.message : "Erro ao criar ambiente Demo." });
+                  }
+                }}
+                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
+              >
+                Zerar & Criar Demo Comercial
+              </button>
+            </div>
+          )}
 
           {podeGerirUsuarios && (
             <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs flex flex-wrap items-center justify-between gap-3">

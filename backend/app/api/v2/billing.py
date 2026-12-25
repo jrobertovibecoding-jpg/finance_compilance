@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -71,6 +71,344 @@ def salvar_perfil_modulos_tenant(
         "success": True,
         "perfil_modulos": perfil,
         "nome": PERFIS_MODULOS[perfil]["nome"],
+    }
+
+
+@router.post("/reset-demo-comercio")
+def resetar_base_e_criar_demo_comercio(
+    request: Request,
+    response: Response,
+    ctx: TenantContext = Depends(require_v2_roles("OWNER")),
+    db: Session = Depends(get_db),
+):
+    """Remove os workspaces legados (ex: BOAH/LALUA/SOLAR) do usuário OWNER e cria um
+    workspace limpo e realista de demonstração ('Mercado & Adega Modelo') pronto para reuniões de venda."""
+    from datetime import date, timedelta
+    from decimal import Decimal
+    from sqlalchemy import text
+    from ...core.plan_limits import TEMPLATES_PLANO_CONTAS
+    from ...db.models import (
+        CentroCusto,
+        ContaBancaria,
+        DespesaRecorrente,
+        Empresa,
+        Fornecedor,
+        PlanoConta,
+        Titulo,
+        UsuarioTenantRole,
+    )
+
+    if not ctx.usuario:
+        raise HTTPException(status_code=401, detail="Usuário não autenticado.")
+
+    # Localiza todos os workspaces onde o usuário é OWNER
+    roles_owner = (
+        db.query(UsuarioTenantRole)
+        .filter(UsuarioTenantRole.usuario_id == ctx.usuario.id, UsuarioTenantRole.role == "OWNER")
+        .all()
+    )
+    tenant_ids_antigos = list({r.tenant_id for r in roles_owner})
+
+    # Tabelas filhas por tenant_id (ordem segura de FK)
+    tabelas_filhas = [
+        "conciliacao_itens",
+        "extrato_transacoes",
+        "extratos_bancarios",
+        "titulo_aprovacoes",
+        "titulo_impostos",
+        "titulo_itens",
+        "titulo_rateios",
+        "documentos_anexos",
+        "titulos",
+        "despesas_recorrentes",
+        "dre_receitas_mensais",
+        "orcamento_metas",
+        "pedidos_compra",
+        "alcada_regras",
+        "adiantamento_comprovantes",
+        "adiantamentos",
+        "faccao_remessa_itens",
+        "faccao_remessas",
+        "faccao_insumo_depara",
+        "faccao_modelos_catalogo",
+        "gnre_guias",
+        "gnre_microvix_configs",
+        "marketing_anexos",
+        "marketing_solicitacoes",
+        "marketing_configs",
+        "sefaz_documentos_dfe",
+        "certificados_digitais",
+        "integracoes_externas_config",
+        "vnda_auditorias",
+        "vnda_configs",
+        "periodos_contabeis",
+        "background_jobs",
+        "audit_logs",
+        "idempotency_keys",
+        "fornecedores",
+        "contas_bancarias",
+        "centros_custo",
+        "plano_contas",
+        "empresas",
+        "usuario_tenant_roles",
+    ]
+    for tid in tenant_ids_antigos:
+        set_rls_context(db, tid)
+        for tbl in tabelas_filhas:
+            try:
+                db.execute(text(f"DELETE FROM {tbl} WHERE tenant_id = :tid"), {"tid": tid})
+            except Exception:
+                db.rollback()
+                set_rls_context(db, tid)
+        db.execute(text("DELETE FROM tenants WHERE id = :tid"), {"tid": tid})
+    db.flush()
+
+    # Cria o novo Workspace Demo realista: Mercado & Adega Modelo
+    demo_slug = "mercado-adega-modelo"
+    idx = 1
+    while db.query(Tenant).filter(Tenant.slug == demo_slug).first():
+        idx += 1
+        demo_slug = f"mercado-adega-modelo-{idx}"
+
+    novo_tenant = Tenant(
+        nome_fantasia="Mercado & Adega Modelo (Demo)",
+        slug=demo_slug,
+        documento="12345678000199",
+        plano="GESTAO_PRO",
+        status_assinatura="ACTIVE",
+        config_json={"perfil_modulos": "GESTAO_PRO", "demo": True},
+    )
+    db.add(novo_tenant)
+    db.flush()
+    set_rls_context(db, novo_tenant.id)
+
+    db.add(
+        UsuarioTenantRole(
+            tenant_id=novo_tenant.id,
+            usuario_id=ctx.usuario.id,
+            role="OWNER",
+            ativo=True,
+        )
+    )
+
+    emp = Empresa(
+        tenant_id=novo_tenant.id,
+        razao_social="MERCADO E ADEGA MODELO LTDA",
+        nome_fantasia="Mercado & Adega Modelo",
+        cnpj="12345678000199",
+        regime_tributario="SIMPLES_NACIONAL",
+        cidade="SALVADOR",
+        uf="BA",
+        cep="40000000",
+        ativo=True,
+    )
+    db.add(emp)
+    db.flush()
+
+    cc_loja = CentroCusto(
+        tenant_id=novo_tenant.id,
+        empresa_id=emp.id,
+        codigo="01",
+        nome="Loja Principal — Bairro",
+        tipo_unidade="LOJA_RUA",
+        bloco="LOJAS_CANAIS",
+        orcamento_mensal=Decimal("65000.00"),
+        ativo=True,
+    )
+    db.add(cc_loja)
+    db.flush()
+
+    # Plano de Contas simples (Receita + Template Mercadinho)
+    pc_rec = PlanoConta(
+        tenant_id=novo_tenant.id,
+        codigo="31101",
+        nome="Vendas do Balcão (Dinheiro / PIX / Cartão)",
+        macro_grupo="RECEITA OPERACIONAL",
+        tipo="RECEITA",
+        dre_grupo="RECEITA_BRUTA",
+        ativo=True,
+    )
+    db.add(pc_rec)
+    db.flush()
+
+    pc_map: dict[str, PlanoConta] = {}
+    for cod, nome, tipo, dre_g in TEMPLATES_PLANO_CONTAS["MERCADINHO"]["contas"]:
+        pc = PlanoConta(
+            tenant_id=novo_tenant.id,
+            codigo=cod,
+            nome=nome,
+            macro_grupo=dre_g,
+            tipo=tipo,
+            dre_grupo=dre_g,
+            ativo=True,
+        )
+        db.add(pc)
+        db.flush()
+        pc_map[cod] = pc
+
+    # Fornecedores realistas
+    forns_spec = [
+        ("Atacadão Distribuidora Ltda", "11222333000181", "BOLETO"),
+        ("Distribuidora de Bebidas Central", "22333444000172", "BOLETO"),
+        ("Hortifruti & Frios do Bairro", "33444555000163", "PIX"),
+        ("Energia Elétrica Local S/A", "44555666000154", "BOLETO"),
+        ("Imobiliária Ponto Comercial", "55666777000145", "PIX"),
+        ("Escritório Contábil Parceiro", "66777888000136", "PIX"),
+    ]
+    for nome_f, cnpj_f, fp_f in forns_spec:
+        db.add(
+            Fornecedor(
+                tenant_id=novo_tenant.id,
+                razao_social=nome_f,
+                cnpj_cpf=cnpj_f,
+                forma_pgto_padrao=fp_f,
+                ativo=True,
+            )
+        )
+
+    hoje = date.today()
+    inicio_mes = date(hoje.year, hoje.month, 1)
+
+    # Gastos Fixos recorrentes
+    fixas_spec = [
+        ("Imobiliária Ponto Comercial", "Aluguel do Ponto", "21302", 10, Decimal("3800.00"), "PIX"),
+        ("Energia Elétrica Local S/A", "Energia (Freezers / Câmara Fria)", "21301", 15, Decimal("1450.00"), "BOLETO"),
+        ("Escritório Contábil Parceiro", "Honorários Contábeis", "21306", 20, Decimal("550.00"), "PIX"),
+        ("Internet & Telefonia Loja", "Internet Fibra e Telefone", "21306", 12, Decimal("220.00"), "BOLETO"),
+    ]
+    for forn_n, desc_f, pc_cod, dia_v, val_f, fp_f in fixas_spec:
+        db.add(
+            DespesaRecorrente(
+                tenant_id=novo_tenant.id,
+                empresa_id=emp.id,
+                centro_custo_id=cc_loja.id,
+                plano_conta_id=pc_map[pc_cod].id,
+                favorecido_nome=forn_n,
+                descricao=desc_f,
+                dia_vencimento=dia_v,
+                valor_estimado=val_f,
+                forma_pgto=fp_f,
+                ativo=True,
+            )
+        )
+
+    # Entradas (Vendas do Mês — Fechamento de Caixa realista: ~R$ 86.400,00)
+    vendas_demo = [
+        (max(inicio_mes, hoje - timedelta(days=14)), "DINHEIRO", Decimal("14200.00"), Decimal("0.00"), True),
+        (max(inicio_mes, hoje - timedelta(days=10)), "PIX", Decimal("22800.00"), Decimal("0.00"), True),
+        (max(inicio_mes, hoje - timedelta(days=6)), "CARTAO_DEBITO", Decimal("18400.00"), Decimal("274.16"), True),
+        (max(inicio_mes, hoje - timedelta(days=2)), "PIX", Decimal("12600.00"), Decimal("0.00"), True),
+        (hoje + timedelta(days=1), "CARTAO_DEBITO", Decimal("6400.00"), Decimal("95.36"), False),
+        (hoje + timedelta(days=5), "CARTAO_CREDITO", Decimal("12000.00"), Decimal("418.80"), False),
+    ]
+    tot_rec_pago = Decimal("0.00")
+    for idx_v, (dt_v, forma_v, bruto_v, taxa_v, pago_v) in enumerate(vendas_demo, start=1):
+        liq_v = bruto_v - taxa_v
+        if pago_v:
+            tot_rec_pago += liq_v
+        db.add(
+            Titulo(
+                tenant_id=novo_tenant.id,
+                empresa_id=emp.id,
+                plano_conta_id=pc_rec.id,
+                centro_custo_id=cc_loja.id,
+                tipo_movimento="RECEBER",
+                tipo_documento="CAIXA_DIA",
+                numero_documento=f"CX-{dt_v.strftime('%Y%m%d')}-{idx_v:02d}",
+                favorecido_nome=f"Fechamento Caixa ({forma_v}) • {dt_v.strftime('%d/%m')}",
+                dt_emissao=min(dt_v, hoje),
+                dt_competencia=min(dt_v, hoje),
+                dt_vencimento=dt_v,
+                dt_pagamento=dt_v if pago_v else None,
+                valor_bruto=bruto_v,
+                desconto=taxa_v,
+                valor_liquido=liq_v,
+                valor_pago=liq_v if pago_v else Decimal("0.00"),
+                forma_pgto=forma_v,
+                cod_operacao="CAIXA_LOJA",
+                descricao=f"Vendas balcão — {forma_v}",
+                status="PAGO" if pago_v else "APROVADO",
+                conciliado=pago_v,
+            )
+        )
+
+    # Despesas do Mês (~R$ 61.950,00 -> Lucro Real ~R$ 23.660,00 / ~27%)
+    despesas_demo = [
+        ("Atacadão Distribuidora Ltda", "NF-4012", "11301", max(inicio_mes, hoje - timedelta(days=12)), Decimal("22400.00"), "BOLETO", True),
+        ("Distribuidora de Bebidas Central", "NF-8821", "11301", max(inicio_mes, hoje - timedelta(days=8)), Decimal("14800.00"), "BOLETO", True),
+        ("Hortifruti & Frios do Bairro", "REC-210", "11302", max(inicio_mes, hoje - timedelta(days=5)), Decimal("6450.00"), "PIX", True),
+        ("Imobiliária Ponto Comercial", "ALUG-12", "21302", max(inicio_mes, hoje - timedelta(days=10)), Decimal("3800.00"), "PIX", True),
+        ("Energia Elétrica Local S/A", "FAT-1226", "21301", max(inicio_mes, hoje - timedelta(days=4)), Decimal("1450.00"), "BOLETO", True),
+        ("Folha Equipe Loja (3 colaboradores)", "FOLHA-12", "21303", max(inicio_mes, hoje - timedelta(days=9)), Decimal("6800.00"), "PIX", True),
+        ("Escritório Contábil Parceiro", "HON-12", "21306", hoje, Decimal("550.00"), "PIX", False),
+        ("Atacadão Distribuidora Ltda", "NF-4098", "11301", hoje, Decimal("2950.00"), "BOLETO", False),
+        ("Simples Nacional (Guia DAS)", "DAS-12", "21305", hoje + timedelta(days=3), Decimal("2750.00"), "BOLETO", False),
+    ]
+    tot_pag_pago = Decimal("0.00")
+    for forn_d, doc_d, pc_cod, dt_v, val_d, fp_d, pago_d in despesas_demo:
+        if pago_d:
+            tot_pag_pago += val_d
+        db.add(
+            Titulo(
+                tenant_id=novo_tenant.id,
+                empresa_id=emp.id,
+                plano_conta_id=pc_map[pc_cod].id,
+                centro_custo_id=cc_loja.id,
+                tipo_movimento="PAGAR",
+                tipo_documento="NF" if doc_d.startswith("NF") else "BOLETO",
+                numero_documento=doc_d,
+                favorecido_nome=forn_d,
+                dt_emissao=max(inicio_mes, dt_v - timedelta(days=15)),
+                dt_competencia=min(dt_v, hoje),
+                dt_vencimento=dt_v,
+                dt_pagamento=dt_v if pago_d else None,
+                valor_bruto=val_d,
+                desconto=Decimal("0.00"),
+                valor_liquido=val_d,
+                valor_pago=val_d if pago_d else Decimal("0.00"),
+                forma_pgto=fp_d,
+                descricao=f"{forn_d} ({doc_d})",
+                status="PAGO" if pago_d else "APROVADO",
+                conciliado=pago_d,
+            )
+        )
+
+    # Calibra a conta bancária para o saldo real de hoje ficar em R$ 28.450,00 (saudável e realista!)
+    saldo_alvo_demo = Decimal("28450.00")
+    saldo_ini_calc = saldo_alvo_demo - (tot_rec_pago - tot_pag_pago)
+    db.add(
+        ContaBancaria(
+            tenant_id=novo_tenant.id,
+            empresa_id=emp.id,
+            banco_codigo="341",
+            banco_nome="Conta Principal — Movimento Loja",
+            agencia="0001",
+            conta="12345",
+            dac="6",
+            saldo_inicial=saldo_ini_calc,
+            ativo=True,
+        )
+    )
+
+    # Atualiza refresh token cookie para apontar direto para o novo workspace Demo
+    from ...core.auth_v2 import emitir_par_tokens, set_refresh_cookie
+
+    _, novo_raw_refresh, _ = emitir_par_tokens(
+        db=db,
+        usuario=ctx.usuario,
+        tenant_id=novo_tenant.id,
+        role="OWNER",
+        user_agent=request.headers.get("user-agent", ""),
+        ip_origem=extrair_ip(request),
+    )
+    db.commit()
+    set_refresh_cookie(response, novo_raw_refresh)
+    return {
+        "success": True,
+        "tenant_id": novo_tenant.id,
+        "nome_fantasia": novo_tenant.nome_fantasia,
+        "removidos": len(tenant_ids_antigos),
+        "mensagem": "Base limpa com sucesso! Workspace 'Mercado & Adega Modelo (Demo)' criado e pronto para demonstração.",
     }
 
 
