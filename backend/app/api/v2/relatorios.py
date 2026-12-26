@@ -334,16 +334,24 @@ def _carregar_dre_gerencial_db(
             # Taxa de maquininha/cartão (gravada em t.desconto) entra como despesa variável no DRE de Competência
             taxa_mdr = to_dec(t.desconto)
             if regime_norm != "CAIXA" and taxa_mdr > 0:
-                lanc_desp.append({
+                item_taxa = {
                     "mes": dt_ref.month,
                     "valor": taxa_mdr,
-                    "categoria": "VARIAVEIS_VENDAS",
-                    "codigo": "32101",
-                    "nome_conta": "Taxas de Cartão / Maquininha",
-                    "centro_custo_id": t.centro_custo_id,
-                    "cc_nome": cc_nomes.get(t.centro_custo_id, "Geral") if t.centro_custo_id else "Geral",
+                    "secao": "VARIAVEIS_VENDAS",
+                    "grupo": "Taxas de Cartão / Maquininha",
+                    "conta": "32101 - Taxas de Cartão / Maquininha",
+                    "titulo_id": t.id,
+                    "numero_documento": t.numero_documento,
                     "favorecido": t.favorecido_nome or "Operadora de Cartão",
-                })
+                    "dt_ref": dt_ref.isoformat(),
+                    "status": "CONCILIADO" if t.conciliado else t.status,
+                    "descricao": f"Taxa de maquininha — {t.descricao or t.forma_pgto or 'Cartão'}",
+                    "centro_custo_id": t.centro_custo_id,
+                    "centro_custo": ccustos.get(t.centro_custo_id, "") if t.centro_custo_id else "",
+                }
+                lanc_saidas_todos.append(item_taxa)
+                if not centro_custo_id or t.centro_custo_id == centro_custo_id:
+                    lanc_saidas.append(item_taxa)
             continue
 
         r_list = rateios_por_titulo.get(t.id)
