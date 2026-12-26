@@ -215,8 +215,7 @@ def register_tenant(
             banco_nome="Caixa / Conta Principal",
             agencia="0001",
             conta="00001",
-            digito="0",
-            apelido="Caixa / Conta Principal",
+            dac="0",
             saldo_inicial=Decimal("0.00"),
             ativo=True,
         )
