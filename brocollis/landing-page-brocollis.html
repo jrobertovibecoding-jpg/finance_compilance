@@ -480,6 +480,113 @@
         font-weight: 800;
       }
 
+      /* Vitrine de Telas Reais */
+      .showcase-main {
+        margin-top: 30px;
+        border-radius: 20px;
+        overflow: hidden;
+        border: 1px solid var(--line);
+        background: #03221a;
+        box-shadow: 0 26px 60px rgba(0, 0, 0, 0.45);
+      }
+      .showcase-bar {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        padding: 10px 16px;
+        background: rgba(255, 255, 255, 0.04);
+        border-bottom: 1px solid var(--line-soft);
+        font-size: 0.78rem;
+        font-weight: 700;
+        color: var(--muted);
+      }
+      .dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.2);
+      }
+      .dot.g {
+        background: var(--green);
+      }
+      .showcase-main img,
+      .showcase-card img {
+        width: 100%;
+        display: block;
+        height: auto;
+      }
+      .showcase-pair {
+        margin-top: 20px;
+        display: grid;
+        grid-template-columns: 0.88fr 1.12fr;
+        gap: 20px;
+        align-items: start;
+      }
+      .showcase-card {
+        border-radius: 18px;
+        overflow: hidden;
+        border: 1px solid var(--line-soft);
+        background: var(--panel);
+      }
+      .showcase-cap {
+        padding: 14px 18px;
+        border-top: 1px solid var(--line-soft);
+      }
+      .showcase-cap strong {
+        display: block;
+        font-family: "Sora", sans-serif;
+        font-size: 0.96rem;
+      }
+      .showcase-cap span {
+        display: block;
+        font-size: 0.85rem;
+        color: var(--muted);
+        margin-top: 3px;
+      }
+
+      /* Fundador */
+      .founder-box {
+        margin-top: 28px;
+        background: linear-gradient(150deg, rgba(126, 217, 87, 0.1), rgba(4, 43, 33, 0.9));
+        border: 1px solid var(--line);
+        border-radius: 22px;
+        padding: 28px;
+        display: flex;
+        align-items: center;
+        gap: 24px;
+      }
+      .founder-avatar {
+        width: 86px;
+        height: 86px;
+        border-radius: 22px;
+        background: #06382b;
+        border: 2px solid var(--green);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-family: "Sora", sans-serif;
+        font-size: 1.7rem;
+        font-weight: 800;
+        color: var(--green);
+        flex: none;
+      }
+      .founder-box h3 {
+        font-size: 1.3rem;
+      }
+      .founder-role {
+        color: var(--green);
+        font-size: 0.82rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        margin-top: 2px;
+      }
+      .founder-box p {
+        color: var(--muted);
+        margin-top: 10px;
+        font-size: 0.96rem;
+      }
+
       /* FAQ */
       .faq {
         margin-top: 34px;
@@ -561,8 +668,12 @@
         display: none;
       }
       @media (max-width: 880px) {
-        .hero-grid, .products, .steps, .pricing-grid, .compare {
+        .hero-grid, .products, .steps, .pricing-grid, .compare, .showcase-pair {
           grid-template-columns: 1fr;
+        }
+        .founder-box {
+          flex-direction: column;
+          text-align: center;
         }
         .nav-links {
           display: none;
@@ -667,6 +778,43 @@
               <div class="mini-stat">
                 <small>Planos a partir de</small>
                 <strong>R$ 97 / mês</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TELAS REAIS DO SISTEMA -->
+      <section class="section-alt" id="telas">
+        <div class="wrap">
+          <div class="eyebrow">Veja o sistema por dentro</div>
+          <h2 class="section-title">Telas reais do Brocollis Gestão — limpo, direto e em português claro</h2>
+          <p class="section-sub">
+            Nada de tela cinza complicada de contabilidade. Em uma olhada você vê se o mês está no azul, quanto tem
+            para pagar na semana e o fechamento de caixa dia por dia.
+          </p>
+
+          <div class="showcase-main">
+            <div class="showcase-bar">
+              <span class="dot g"></span><span class="dot"></span><span class="dot"></span>
+              <span style="margin-left: 6px">Painel do Dono — Brocollis Gestão</span>
+            </div>
+            <img src="./img/screen-painel.webp" alt="Tela real do Painel do Dono no Brocollis Gestão" loading="lazy" />
+          </div>
+
+          <div class="showcase-pair">
+            <div class="showcase-card">
+              <img src="./img/screen-caixa.webp" alt="Tela real do Fechamento de Caixa em 30 segundos" loading="lazy" />
+              <div class="showcase-cap">
+                <strong>Fechamento de Caixa em 30 segundos</strong>
+                <span>Digite só Dinheiro, PIX, Débito e Crédito — taxas de cartão e sangria entram automático.</span>
+              </div>
+            </div>
+            <div class="showcase-card">
+              <img src="./img/screen-relatorio.webp" alt="Tela real do Relatório de Fechamento de Caixa Diário e Mensal" loading="lazy" />
+              <div class="showcase-cap">
+                <strong>Relatório de Fechamento (PDF e Excel)</strong>
+                <span>Conferência dia por dia pronta para imprimir em A4, arquivar ou mandar pro sócio/contador.</span>
               </div>
             </div>
           </div>
@@ -847,8 +995,8 @@
           </div>
 
           <p class="price-note">
-            💡 <strong>Implantação única</strong> (configuração das categorias do seu segmento + treinamento direto
-            com você) combinada no fechamento, de acordo com o tamanho da sua loja.
+            💡 <strong>Implantação única a partir de R$ 250</strong> (inclui criação do ambiente, configuração das
+            categorias do seu ramo e treinamento direto comigo). Sem multa de fidelidade.
           </p>
         </div>
       </section>
@@ -926,6 +1074,27 @@
                 Boleto ou Cartão).
               </p>
             </details>
+          </div>
+        </div>
+      </section>
+
+      <!-- QUEM CONSTRUIU -->
+      <section class="section-alt">
+        <div class="wrap">
+          <div class="eyebrow">Atendimento humano de verdade</div>
+          <h2 class="section-title">Quem construiu a Brocollis e atende você</h2>
+          <div class="founder-box">
+            <div class="founder-avatar">JR</div>
+            <div>
+              <h3>José Roberto</h3>
+              <div class="founder-role">Fundador da Brocollis Tecnologia • Novo Horizonte / Salvador - BA</div>
+              <p>
+                Diferente das plataformas gigantes onde você abre chamado e fala com robô, aqui você fala direto no
+                WhatsApp com quem construiu o sistema. Conheço a rotina do comércio de bairro de perto — boleto
+                vencendo toda semana, taxa de maquininha e falta de tempo — e acompanho a implantação da sua loja
+                pessoalmente.
+              </p>
+            </div>
           </div>
         </div>
       </section>

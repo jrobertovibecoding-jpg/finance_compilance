@@ -280,6 +280,23 @@ def landing_page_logo():
     )
 
 
+@app.get("/site/img/{filename}")
+@app.get("/img/{filename}")
+def landing_page_img(filename: str):
+    permitidos = {"screen-painel.webp", "screen-caixa.webp", "screen-relatorio.webp"}
+    if filename not in permitidos:
+        return JSONResponse({"detail": "Imagem não encontrada."}, status_code=404)
+    bdir = _resolver_brocollis_dir()
+    alvo = (bdir / "img" / filename) if bdir else None
+    if alvo is None or not alvo.exists():
+        return JSONResponse({"detail": "Imagem não encontrada."}, status_code=404)
+    return FileResponse(
+        alvo,
+        media_type="image/webp",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
 @app.get("/classic")
 def frontend_classic():
     return _servir_asset_pwa("index.html", "text/html")
