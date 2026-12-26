@@ -15,6 +15,7 @@ import {
   baixarAnexoTitulo,
   baixarFechamentoContabilZip,
   fetchDrePorCentroCusto,
+  fetchReceber,
   fetchTitulos,
 } from "../lib/api";
 import { formatBRL, formatDateBR, todayISO } from "../lib/format";
@@ -47,6 +48,7 @@ const NAT_LABELS: Record<Exclude<PessoalNatureza, "TODAS">, string> = {
 
 const TITULOS_RELATORIO: Record<RelatorioTipo, string> = {
   GERENCIAL: "RELATÓRIO COMPLETO DE CONTAS A PAGAR",
+  FECHAMENTO_CAIXA: "RELATÓRIO DE FECHAMENTO DE CAIXA (DIÁRIO / MENSAL)",
   PESSOAL: "GASTOS COM EQUIPE & SALÁRIOS",
   EXTRATO_FORNECEDOR: "EXTRATO CONSOLIDADO POR FORNECEDOR",
   FACCAO: "PRODUÇÃO & TERCEIRIZAÇÃO",
@@ -106,6 +108,13 @@ export function RelatoriosView({
     queryKey: ["dre-ccusto", tenantId, anoCc, mesCc],
     queryFn: () => fetchDrePorCentroCusto(anoCc, mesCc),
     enabled: tipo === "CCUSTO",
+    staleTime: 30_000,
+  });
+
+  const { data: receberData, isLoading: loadingReceber } = useQuery({
+    queryKey: ["receber", tenantId],
+    queryFn: fetchReceber,
+    enabled: tipo === "FECHAMENTO_CAIXA",
     staleTime: 30_000,
   });
 
@@ -217,10 +226,125 @@ export function RelatoriosView({
     [tipo, basePeriodo, busca]
   );
 
+  const dadosFechamentoCaixa = useMemo(() => {
+    if (tipo !== "FECHAMENTO_CAIXA") return null;
+    const mapa = new Map<
+      string,
+      {
+        data: string;
+        dinheiro: number;
+        pix: number;
+        debito: number;
+        credito: number;
+        outros: number;
+        taxas: number;
+        sangrias: number;
+        bruto: number;
+        liquido: number;
+        qtd: number;
+        observacoes: string[];
+      }
+    >();
+    const ensure = (dt: string) => {
+      let row = mapa.get(dt);
+      if (!row) {
+        row = {
+          data: dt,
+          dinheiro: 0,
+          pix: 0,
+          debito: 0,
+          credito: 0,
+          outros: 0,
+          taxas: 0,
+          sangrias: 0,
+          bruto: 0,
+          liquido: 0,
+          qtd: 0,
+          observacoes: [],
+        };
+        mapa.set(dt, row);
+      }
+      return row;
+    };
+
+    const recList = receberData?.titulos || [];
+    for (const r of recList) {
+      const dt = (r.dt_emissao || r.dt_vencimento || "").slice(0, 10);
+      if (!dt) continue;
+      if (dataIni && dt < dataIni) continue;
+      if (dataFim && dt > dataFim) continue;
+      const row = ensure(dt);
+      const forma = (r.forma_pgto || "").toUpperCase();
+      const bruto = Number(r.valor_bruto || 0);
+      const taxa = Number(r.desconto_taxa || 0);
+      if (forma.includes("DINHEIRO") || forma.includes("ESPECIE")) row.dinheiro += bruto;
+      else if (forma.includes("PIX")) row.pix += bruto;
+      else if (forma.includes("DEBITO")) row.debito += bruto;
+      else if (forma.includes("CREDITO")) row.credito += bruto;
+      else row.outros += bruto;
+      row.taxas += taxa;
+      row.bruto += bruto;
+      row.qtd += 1;
+      if (r.observacao && !row.observacoes.includes(r.observacao)) {
+        row.observacoes.push(r.observacao);
+      }
+    }
+
+    for (const t of titulos) {
+      const ehSangria =
+        (t.tipo || "").toUpperCase() === "SANGRIA_CAIXA" ||
+        (t.doc || "").toUpperCase().startsWith("SANG-");
+      if (!ehSangria) continue;
+      const dt = (t.vencimento || "").slice(0, 10);
+      if (!dt) continue;
+      if (dataIni && dt < dataIni) continue;
+      if (dataFim && dt > dataFim) continue;
+      const row = ensure(dt);
+      row.sangrias += Number(t.valor || 0);
+    }
+
+    const linhas = Array.from(mapa.values())
+      .map((r) => ({ ...r, liquido: r.bruto - r.taxas - r.sangrias }))
+      .sort((a, b) => b.data.localeCompare(a.data));
+
+    const totais = linhas.reduce(
+      (acc, r) => ({
+        dinheiro: acc.dinheiro + r.dinheiro,
+        pix: acc.pix + r.pix,
+        debito: acc.debito + r.debito,
+        credito: acc.credito + r.credito,
+        outros: acc.outros + r.outros,
+        taxas: acc.taxas + r.taxas,
+        sangrias: acc.sangrias + r.sangrias,
+        bruto: acc.bruto + r.bruto,
+        liquido: acc.liquido + r.liquido,
+      }),
+      { dinheiro: 0, pix: 0, debito: 0, credito: 0, outros: 0, taxas: 0, sangrias: 0, bruto: 0, liquido: 0 }
+    );
+    return { linhas, totais };
+  }, [tipo, receberData, titulos, dataIni, dataFim]);
+
   function exportarCsv() {
     let header = "";
     let rows: string[] = [];
-    if (tipo === "PESSOAL" && dadosPessoal) {
+    if (tipo === "FECHAMENTO_CAIXA" && dadosFechamentoCaixa) {
+      header = "Data;Dinheiro;PIX;Cartao_Debito;Cartao_Credito;Outros;Total_Bruto;Taxas_Cartao;Sangrias;Liquido_Caixa;Observacoes\n";
+      rows = dadosFechamentoCaixa.linhas.map((r) =>
+        [
+          formatDateBR(r.data),
+          r.dinheiro.toFixed(2).replace(".", ","),
+          r.pix.toFixed(2).replace(".", ","),
+          r.debito.toFixed(2).replace(".", ","),
+          r.credito.toFixed(2).replace(".", ","),
+          r.outros.toFixed(2).replace(".", ","),
+          r.bruto.toFixed(2).replace(".", ","),
+          r.taxas.toFixed(2).replace(".", ","),
+          r.sangrias.toFixed(2).replace(".", ","),
+          r.liquido.toFixed(2).replace(".", ","),
+          r.observacoes.join(" | ").replace(/;/g, ","),
+        ].join(";")
+      );
+    } else if (tipo === "PESSOAL" && dadosPessoal) {
       header = "Colaborador;CPF;Filial;Salarios;Bonificacoes;Domingos;VT;Alimentacao;Ferias_Resc;Encargos;Total\n";
       rows = dadosPessoal.colaboradores.map((c) =>
         [
@@ -395,6 +519,7 @@ export function RelatoriosView({
             className="rounded-lg border-2 border-emerald-600/30 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-900 min-w-72 cursor-pointer focus:border-emerald-600 focus:outline-none"
           >
             <optgroup label="Financeiro & Lucro">
+              <option value="FECHAMENTO_CAIXA">Fechamento de Caixa (Diário / Mensal)</option>
               <option value="GERENCIAL">Relatório Completo de Contas a Pagar</option>
               <option value="CCUSTO">Lucro & Gastos por Categoria</option>
               <option value="RAIOX">Maiores Gastos (Para Onde Vai o Dinheiro)</option>
@@ -1451,6 +1576,127 @@ export function RelatoriosView({
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* 10. RELATÓRIO DE FECHAMENTO DE CAIXA (DIÁRIO / MENSAL)            */}
+      {/* ================================================================= */}
+      {tipo === "FECHAMENTO_CAIXA" && (
+        <div className="space-y-4">
+          {loadingReceber ? (
+            <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-xs text-slate-500">
+              Carregando fechamentos de caixa...
+            </div>
+          ) : !dadosFechamentoCaixa || dadosFechamentoCaixa.linhas.length === 0 ? (
+            <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-xs text-slate-500">
+              Nenhum fechamento de caixa encontrado no período selecionado. Use o botão <strong>Fechar Caixa do Dia</strong> no menu lateral para registrar as vendas do dia.
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="bg-white rounded-xl border border-slate-200 p-4">
+                  <div className="text-[11px] font-semibold uppercase text-slate-500">Total Vendido (Bruto)</div>
+                  <div className="text-xl font-extrabold text-slate-900 mt-1 tabular-nums">
+                    {formatBRL(dadosFechamentoCaixa.totais.bruto)}
+                  </div>
+                  <div className="text-[11px] text-slate-400">{dadosFechamentoCaixa.linhas.length} dia(s) com movimento</div>
+                </div>
+                <div className="bg-white rounded-xl border border-slate-200 p-4">
+                  <div className="text-[11px] font-semibold uppercase text-slate-500">Dinheiro + PIX</div>
+                  <div className="text-xl font-extrabold text-emerald-700 mt-1 tabular-nums">
+                    {formatBRL(dadosFechamentoCaixa.totais.dinheiro + dadosFechamentoCaixa.totais.pix)}
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    Din: {formatBRL(dadosFechamentoCaixa.totais.dinheiro)} • PIX: {formatBRL(dadosFechamentoCaixa.totais.pix)}
+                  </div>
+                </div>
+                <div className="bg-white rounded-xl border border-slate-200 p-4">
+                  <div className="text-[11px] font-semibold uppercase text-slate-500">Cartões (Déb + Créd)</div>
+                  <div className="text-xl font-extrabold text-indigo-700 mt-1 tabular-nums">
+                    {formatBRL(dadosFechamentoCaixa.totais.debito + dadosFechamentoCaixa.totais.credito)}
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    Taxas: -{formatBRL(dadosFechamentoCaixa.totais.taxas)}
+                  </div>
+                </div>
+                <div className="bg-white rounded-xl border border-emerald-200 bg-emerald-50/40 p-4">
+                  <div className="text-[11px] font-semibold uppercase text-emerald-800">Líquido do Caixa</div>
+                  <div className="text-xl font-extrabold text-emerald-700 mt-1 tabular-nums">
+                    {formatBRL(dadosFechamentoCaixa.totais.liquido)}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Sangrias: -{formatBRL(dadosFechamentoCaixa.totais.sangrias)}
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-900 text-white text-[10px] uppercase">
+                      <th className="px-3 py-2.5">Data</th>
+                      <th className="px-3 py-2.5 text-right">Dinheiro</th>
+                      <th className="px-3 py-2.5 text-right">PIX</th>
+                      <th className="px-3 py-2.5 text-right">Débito</th>
+                      <th className="px-3 py-2.5 text-right">Crédito</th>
+                      <th className="px-3 py-2.5 text-right">Taxas</th>
+                      <th className="px-3 py-2.5 text-right">Sangrias</th>
+                      <th className="px-3 py-2.5 text-right">Bruto</th>
+                      <th className="px-3 py-2.5 text-right">Líquido</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {dadosFechamentoCaixa.linhas.map((r) => (
+                      <tr key={r.data} className="hover:bg-slate-50">
+                        <td className="px-3 py-2.5 font-semibold text-slate-900 whitespace-nowrap">
+                          <div>{formatDateBR(r.data)}</div>
+                          {r.observacoes.length > 0 && (
+                            <div className="text-[10px] font-normal text-slate-500 max-w-44 truncate" title={r.observacoes.join(" • ")}>
+                              {r.observacoes.join(" • ")}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 text-right tabular-nums">{formatBRL(r.dinheiro)}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums">{formatBRL(r.pix)}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums">{formatBRL(r.debito)}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums">{formatBRL(r.credito)}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums text-rose-600">
+                          {r.taxas > 0 ? `-${formatBRL(r.taxas)}` : "—"}
+                        </td>
+                        <td className="px-3 py-2.5 text-right tabular-nums text-amber-700">
+                          {r.sangrias > 0 ? `-${formatBRL(r.sangrias)}` : "—"}
+                        </td>
+                        <td className="px-3 py-2.5 text-right tabular-nums font-semibold">{formatBRL(r.bruto)}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums font-extrabold text-emerald-700">
+                          {formatBRL(r.liquido)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="bg-slate-100 font-extrabold text-slate-900 border-t-2 border-slate-300">
+                      <td className="px-3 py-2.5">TOTAL DO PERÍODO</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">{formatBRL(dadosFechamentoCaixa.totais.dinheiro)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">{formatBRL(dadosFechamentoCaixa.totais.pix)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">{formatBRL(dadosFechamentoCaixa.totais.debito)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">{formatBRL(dadosFechamentoCaixa.totais.credito)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-rose-700">
+                        -{formatBRL(dadosFechamentoCaixa.totais.taxas)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-amber-700">
+                        -{formatBRL(dadosFechamentoCaixa.totais.sangrias)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">{formatBRL(dadosFechamentoCaixa.totais.bruto)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-emerald-700">
+                        {formatBRL(dadosFechamentoCaixa.totais.liquido)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </>
+          )}
         </div>
       )}
 

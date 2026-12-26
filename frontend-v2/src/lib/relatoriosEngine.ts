@@ -2,6 +2,7 @@ import type { TituloCompat } from "../types/api";
 
 export type RelatorioTipo =
   | "GERENCIAL"
+  | "FECHAMENTO_CAIXA"
   | "PESSOAL"
   | "EXTRATO_FORNECEDOR"
   | "FACCAO"
