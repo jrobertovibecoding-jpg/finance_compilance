@@ -6,6 +6,7 @@ import {
   CreditCard,
   DollarSign,
   FileCheck2,
+  HelpCircle,
   Landmark,
   LayoutDashboard,
   LogOut,
@@ -403,6 +404,15 @@ export function App() {
 
         <div className="p-3 border-t border-slate-800 space-y-1.5">
           <a
+            href="/ajuda"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold text-slate-200 hover:text-white hover:bg-slate-800 border border-slate-700/70 transition-colors"
+          >
+            <HelpCircle className="w-4 h-4 shrink-0 text-emerald-400" />
+            Ajuda &amp; Tutorial
+          </a>
+          <a
             href={`https://wa.me/5571991045869?text=${encodeURIComponent(
               `Olá José Roberto! Preciso de suporte no Brocollis Gestão (Empresa: ${workspaceNomeAtivo}).`
             )}`}
@@ -460,6 +470,17 @@ export function App() {
                 </select>
               </div>
             )}
+
+            <a
+              href="/ajuda"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Central de Ajuda & Tutorial"
+              className="inline-flex items-center gap-1.5 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors"
+            >
+              <HelpCircle className="w-3.5 h-3.5 text-emerald-600" />
+              <span className="hidden sm:inline">Ajuda</span>
+            </a>
 
             <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-700">
               <User className="w-3.5 h-3.5 text-slate-500" />

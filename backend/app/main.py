@@ -267,6 +267,20 @@ def landing_page_brocollis():
     )
 
 
+@app.get("/ajuda")
+@app.get("/ajuda/")
+def central_ajuda_brocollis():
+    bdir = _resolver_brocollis_dir()
+    alvo = (bdir / "ajuda-brocollis.html") if bdir else None
+    if alvo is None or not alvo.exists():
+        return JSONResponse({"detail": "Central de ajuda não encontrada."}, status_code=404)
+    return FileResponse(
+        alvo,
+        media_type="text/html",
+        headers={"Cache-Control": "public, max-age=300"},
+    )
+
+
 @app.get("/site/logo-brocollis.webp")
 @app.get("/logo-brocollis.webp")
 def landing_page_logo():
